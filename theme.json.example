@@ -1,0 +1,32 @@
+{
+  "bgBase": "#18181b",
+  "bgSurface": "#202023",
+  "bgElevated": "#27272a",
+  "bgActive": "#121214",
+  "bgHeaderActive": "#1e2430",
+  "bgHeaderInactive": "#18181b",
+
+  "textPrimary": "#ffffff",
+  "textSecondary": "#e4e4e7",
+  "textMuted": "#a1a1aa",
+  "textDim": "#71717a",
+
+  "borderDefault": "#27272a",
+  "borderHeader": "#27272a",
+  "borderActive": "#3b82f6",
+  "borderFocus": "#3b82f6",
+  "borderSubtle": "#3f3f46",
+
+  "accentBlue": "#3b82f6",
+  "accentBlueDark": "#2563eb",
+  "accentBlueHover": "#1d4ed8",
+  "accentBlueLight": "#93c5fd",
+
+  "statusGreen": "#22c55e",
+  "statusYellow": "#f59e0b",
+  "statusRed": "#ef4444",
+  "statusRedHover": "#dc2626",
+  "statusRedPressed": "#991b1b",
+  "statusGray": "#71717a"
+}
+

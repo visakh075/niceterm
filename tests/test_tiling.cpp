@@ -169,17 +169,16 @@ private slots:
         QVERIFY(header != nullptr);
         QCOMPARE(header->height(), 26);
 
-        // Icon and Title labels exist with translucent background attribute
+        // Title label exists with clean styling
         auto title = pane.findChild<QLabel*>("paneTitle");
         QVERIFY(title != nullptr);
         QCOMPARE(title->text(), QString("My Test Pane"));
         QVERIFY(title->testAttribute(Qt::WA_TranslucentBackground));
         QVERIFY(!title->autoFillBackground());
 
+        // Verify paneIcon (>_) and 2FA button clutter are removed from header
         auto icon = pane.findChild<QLabel*>("paneIcon");
-        QVERIFY(icon != nullptr);
-        QVERIFY(icon->testAttribute(Qt::WA_TranslucentBackground));
-        QVERIFY(!icon->autoFillBackground());
+        QVERIFY(icon == nullptr);
 
         // Inactive pane state
         pane.setActivePane(false);

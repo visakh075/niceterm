@@ -295,6 +295,9 @@ void SessionDialog::setupUi() {
 
     // Dialog Buttons
     auto btnBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    if (auto okBtn = btnBox->button(QDialogButtonBox::Ok)) {
+        okBtn->setDefault(true);
+    }
     connect(btnBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(btnBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     mainLayout->addWidget(btnBox);

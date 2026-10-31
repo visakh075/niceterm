@@ -58,7 +58,6 @@ private slots:
     void onLoggingStarted(const QString& filePath);
     void onLoggingStopped();
     void onAuthPromptDetected(const QString& prompt, bool isTwoFactor);
-    void updateTotpHeader();
 
 private:
     void setupUi();
@@ -70,12 +69,9 @@ private:
 
     // Header controls
     QWidget* m_headerWidget = nullptr;
-    QLabel* m_iconLabel = nullptr;
     QLabel* m_titleLabel = nullptr;
     QLabel* m_statusDot = nullptr;
     QLabel* m_logBadge = nullptr;
-    QToolButton* m_totpBtn = nullptr;
-    QTimer* m_totpTimer = nullptr;
 
     QToolButton* m_duplicateBtn = nullptr;
     QToolButton* m_splitVBtn = nullptr;

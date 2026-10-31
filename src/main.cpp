@@ -18,6 +18,9 @@ int main(int argc, char* argv[]) {
     app.setApplicationVersion("1.0.0");
     app.setOrganizationName("NiceTerm");
 
+    // Load theme from theme.json if present; falls back to built-in default dark palette
+    NiceTerm::Theme::loadTheme();
+
     // Use cross-platform Fusion style to prevent native GTK/X11 rendering glitches (e.g. black tab backgrounds)
     app.setStyle(QStyleFactory::create("Fusion"));
     app.setStyleSheet(NiceTerm::Theme::getDarkStyleSheet());

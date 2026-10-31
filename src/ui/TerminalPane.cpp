@@ -77,22 +77,8 @@ void TerminalPane::setupUi() {
     m_headerWidget->setAutoFillBackground(true);
 
     auto headerLayout = new QHBoxLayout(m_headerWidget);
-    headerLayout->setContentsMargins(6, 0, 4, 0);
+    headerLayout->setContentsMargins(8, 0, 4, 0);
     headerLayout->setSpacing(6);
-
-    // Protocol Icon
-    m_iconLabel = new QLabel(m_headerWidget);
-    m_iconLabel->setObjectName("paneIcon");
-    m_iconLabel->setAttribute(Qt::WA_TranslucentBackground, true);
-    m_iconLabel->setAutoFillBackground(false);
-    if (m_config.protocol == "SSH") {
-        m_iconLabel->setPixmap(IconHelper::sshIcon().pixmap(14, 14));
-    } else if (m_config.protocol == "Serial") {
-        m_iconLabel->setPixmap(IconHelper::serialIcon().pixmap(14, 14));
-    } else {
-        m_iconLabel->setPixmap(IconHelper::mockIcon().pixmap(14, 14));
-    }
-    headerLayout->addWidget(m_iconLabel);
 
     // Title
     m_titleLabel = new QLabel(m_config.name, m_headerWidget);
@@ -119,28 +105,6 @@ void TerminalPane::setupUi() {
     m_logBadge->setStyleSheet(Theme::paneLogBadgeStyle());
     m_logBadge->setVisible(false);
     headerLayout->addWidget(m_logBadge);
-
-    // Live 2FA / TOTP Button (if configured)
-    if (!m_config.totpSecret.isEmpty()) {
-        m_totpBtn = new QToolButton(m_headerWidget);
-        m_totpBtn->setFocusPolicy(Qt::NoFocus);
-        m_totpBtn->setIcon(IconHelper::sshIcon());
-        m_totpBtn->setStyleSheet(Theme::paneTotpButtonStyle());
-        m_totpBtn->setToolTip("Click to send live 2FA verification code to session");
-        connect(m_totpBtn, &QToolButton::clicked, this, [this]() {
-            QString code = TotpGenerator::generateTotp(m_config.totpSecret);
-            if (!code.isEmpty()) {
-                m_backend->writeData(code.toUtf8() + "\r");
-            }
-        });
-        headerLayout->addWidget(m_totpBtn);
-
-        m_totpTimer = new QTimer(this);
-        m_totpTimer->setInterval(1000);
-        connect(m_totpTimer, &QTimer::timeout, this, &TerminalPane::updateTotpHeader);
-        m_totpTimer->start();
-        updateTotpHeader();
-    }
 
     headerLayout->addStretch();
 
@@ -389,14 +353,6 @@ void TerminalPane::onAuthPromptDetected(const QString& prompt, bool isTwoFactor)
                 }
             }
         }
-    }
-}
-
-void TerminalPane::updateTotpHeader() {
-    if (m_totpBtn && !m_config.totpSecret.isEmpty()) {
-        QString code = TotpGenerator::generateTotp(m_config.totpSecret);
-        int remaining = TotpGenerator::secondsRemaining();
-        m_totpBtn->setText(QString("2FA: %1 (%2s)").arg(code).arg(remaining));
     }
 }
 
