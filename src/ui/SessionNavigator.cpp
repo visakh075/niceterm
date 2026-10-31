@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QAction>
 #include <QFileDialog>
+#include <QStyle>
 
 namespace NiceTerm {
 
@@ -26,6 +27,9 @@ enum ItemType {
 SessionNavigator::SessionNavigator(QWidget* parent)
     : QWidget(parent)
 {
+    setAttribute(Qt::WA_StyledBackground, true);
+    setObjectName("sessionNavigator");
+
     setupUi();
     refreshTree();
 
@@ -42,24 +46,24 @@ void SessionNavigator::setupUi() {
     layout->setContentsMargins(6, 6, 6, 6);
     layout->setSpacing(6);
 
-    // Sleek header bar
-    auto headerLayout = new QHBoxLayout();
-    headerLayout->setContentsMargins(2, 0, 2, 0);
-    headerLayout->setSpacing(4);
-
-    auto titleLabel = new QLabel("SESSIONS", this);
-    titleLabel->setStyleSheet(Theme::navigatorTitleStyle());
-    headerLayout->addWidget(titleLabel);
-    headerLayout->addStretch();
+    // Search Box with search icon
+    m_filterEdit = new QLineEdit(this);
+    m_filterEdit->setPlaceholderText("Filter sessions...");
+    m_filterEdit->setClearButtonEnabled(true);
+    m_searchAction = m_filterEdit->addAction(IconHelper::searchIcon(), QLineEdit::LeadingPosition);
+    connect(m_filterEdit, &QLineEdit::textChanged, this, &SessionNavigator::onFilterTextChanged);
 
     // Small '+' icon button with popup menu
-    auto addBtn = new QToolButton(this);
-    addBtn->setIcon(IconHelper::plusIcon(QColor(180, 180, 180)));
-    addBtn->setToolTip("Add Session or Folder...");
-    addBtn->setPopupMode(QToolButton::InstantPopup);
-    addBtn->setAutoRaise(true);
+    m_addBtn = new QToolButton(this);
+    m_addBtn->setObjectName("navigatorAddButton");
+    m_addBtn->setIcon(IconHelper::plusIcon());
+    m_addBtn->setIconSize(QSize(14, 14));
+    m_addBtn->setFixedSize(24, 24);
+    m_addBtn->setToolTip("Add Session or Folder...");
+    m_addBtn->setPopupMode(QToolButton::InstantPopup);
+    m_addBtn->setAutoRaise(true);
 
-    auto addMenu = new QMenu(addBtn);
+    auto addMenu = new QMenu(m_addBtn);
     auto addSessionAct = addMenu->addAction(IconHelper::sshIcon(), "New Session...", this, [this]() {
         onAddSessionTriggered();
     });
@@ -68,26 +72,26 @@ void SessionNavigator::setupUi() {
     });
     addMenu->addSeparator();
     auto importAct = addMenu->addAction(IconHelper::sshIcon(), "Import from ~/.ssh/config...", this, &SessionNavigator::onImportSshConfigTriggered);
-    addBtn->setMenu(addMenu);
-    headerLayout->addWidget(addBtn);
+    m_addBtn->setMenu(addMenu);
 
     // Refresh icon button
-    auto refreshBtn = new QToolButton(this);
-    refreshBtn->setIcon(IconHelper::refreshIcon(QColor(180, 180, 180)));
-    refreshBtn->setToolTip("Refresh List");
-    refreshBtn->setAutoRaise(true);
-    connect(refreshBtn, &QToolButton::clicked, this, &SessionNavigator::refreshTree);
-    headerLayout->addWidget(refreshBtn);
+    m_refreshBtn = new QToolButton(this);
+    m_refreshBtn->setObjectName("navigatorRefreshButton");
+    m_refreshBtn->setIcon(IconHelper::refreshIcon());
+    m_refreshBtn->setIconSize(QSize(14, 14));
+    m_refreshBtn->setFixedSize(24, 24);
+    m_refreshBtn->setToolTip("Refresh List");
+    m_refreshBtn->setAutoRaise(true);
+    connect(m_refreshBtn, &QToolButton::clicked, this, &SessionNavigator::refreshTree);
 
-    layout->addLayout(headerLayout);
-
-    // Search Box with search icon
-    m_filterEdit = new QLineEdit(this);
-    m_filterEdit->setPlaceholderText("Filter sessions...");
-    m_filterEdit->setClearButtonEnabled(true);
-    m_filterEdit->addAction(IconHelper::searchIcon(QColor(130, 130, 130)), QLineEdit::LeadingPosition);
-    connect(m_filterEdit, &QLineEdit::textChanged, this, &SessionNavigator::onFilterTextChanged);
-    layout->addWidget(m_filterEdit);
+    // Sleek single-line toolbar with filter input and action buttons
+    auto toolbarLayout = new QHBoxLayout();
+    toolbarLayout->setContentsMargins(0, 0, 0, 0);
+    toolbarLayout->setSpacing(4);
+    toolbarLayout->addWidget(m_filterEdit, 1);
+    toolbarLayout->addWidget(m_addBtn);
+    toolbarLayout->addWidget(m_refreshBtn);
+    layout->addLayout(toolbarLayout);
 
     // Tree Widget
     m_treeWidget = new QTreeWidget(this);
@@ -95,6 +99,9 @@ void SessionNavigator::setupUi() {
     m_treeWidget->setIndentation(14);
     m_treeWidget->setIconSize(QSize(16, 16));
     m_treeWidget->setContextMenuPolicy(Qt::CustomContextMenu);
+    QPalette pal = m_treeWidget->palette();
+    pal.setColor(QPalette::Highlight, Qt::transparent);
+    m_treeWidget->setPalette(pal);
     connect(m_treeWidget, &QTreeWidget::itemDoubleClicked, this, &SessionNavigator::onItemDoubleClicked);
     connect(m_treeWidget, &QTreeWidget::itemExpanded, this, &SessionNavigator::onItemExpanded);
     connect(m_treeWidget, &QTreeWidget::itemCollapsed, this, &SessionNavigator::onItemCollapsed);
@@ -153,6 +160,25 @@ void SessionNavigator::refreshTree() {
     }
 
     onFilterTextChanged(m_filterEdit->text());
+}
+
+void SessionNavigator::applyTheme() {
+    if (m_addBtn) {
+        m_addBtn->setIcon(IconHelper::plusIcon());
+    }
+    if (m_refreshBtn) {
+        m_refreshBtn->setIcon(IconHelper::refreshIcon());
+    }
+    if (m_searchAction) {
+        m_searchAction->setIcon(IconHelper::searchIcon());
+    }
+    refreshTree();
+    style()->unpolish(this);
+    style()->polish(this);
+    if (m_treeWidget) {
+        m_treeWidget->style()->unpolish(m_treeWidget);
+        m_treeWidget->style()->polish(m_treeWidget);
+    }
 }
 
 void SessionNavigator::onItemExpanded(QTreeWidgetItem* item) {

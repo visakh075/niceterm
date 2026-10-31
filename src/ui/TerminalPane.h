@@ -28,6 +28,7 @@ public:
 
     bool isActivePane() const { return m_isActive; }
     void setActivePane(bool active);
+    void applyTheme();
 
     void toggleLogging();
     void startLoggingWithDialog();
@@ -38,11 +39,13 @@ public:
 signals:
     void duplicateRequested(TerminalPane* pane);
     void splitRequested(TerminalPane* pane, Qt::Orientation orientation);
+    void detachRequested(TerminalPane* pane);
     void closeRequested(TerminalPane* pane);
     void paneFocused(TerminalPane* pane);
     void titleChanged(const QString& title);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
@@ -80,6 +83,7 @@ private:
     QToolButton* m_closeBtn = nullptr;
 
     bool m_isActive = false;
+    QPoint m_dragStartPos;
 };
 
 } // namespace NiceTerm

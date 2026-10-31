@@ -2,7 +2,9 @@
 #define NICETERM_THEME_H
 
 #include <QString>
+#include <QStringList>
 #include <QColor>
+#include <QFont>
 #include <QJsonObject>
 
 namespace NiceTerm {
@@ -12,6 +14,14 @@ enum class StatusState {
     Connecting,
     Disconnected,
     Idle
+};
+
+enum class ThemePreset {
+    NiceTermDark,
+    ArcDark,
+    ArcLight,
+    NordDark,
+    NordLight
 };
 
 struct ThemeColors {
@@ -54,6 +64,20 @@ struct ThemeColors {
     QString badgeTotpBg      = "#1e3a8a";
     QString badgeTotpBorder  = "#3b82f6";
     QString badgeTotpText    = "#93c5fd";
+
+    // Feels (Typography, Geometry & Icon Styling)
+    QString fontFamily           = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+    QString fontSize             = "12px";
+    QString fontWeight           = "normal"; // "normal", "medium", "bold", "400", "500", "600"
+    QString terminalFontFamily   = "Monospace";
+    int terminalFontSize         = 11;
+    QString terminalFontWeight   = "normal"; // "normal", "bold"
+    double terminalLineSpacing   = 1.0;      // 1.0, 1.1, 1.2
+    QString borderRadius         = "4px";
+    QString iconTheme            = "auto"; // "auto", "light", "dark", "monochrome", "accent"
+    QString iconColor            = "#d4d4d8";
+    QString iconColorMuted       = "#71717a";
+    QString iconColorAccent      = "#3b82f6";
 };
 
 class Theme {
@@ -67,14 +91,46 @@ public:
     static QString defaultThemePath();
     static void resetToDefault();
 
+    // Theme Presets
+    static ThemeColors getPresetColors(ThemePreset preset);
+    static bool applyPreset(ThemePreset preset);
+    static bool applyPreset(const QString& presetName);
+    static QStringList availablePresets();
+    static ThemePreset presetFromString(const QString& name);
+    static QString presetToString(ThemePreset preset);
+
+    // Look and feel mutators ("Feels")
+    static void setFeels(const QString& fontFamily,
+                         const QString& fontSize,
+                         const QString& terminalFontFamily,
+                         int terminalFontSize,
+                         const QString& iconTheme,
+                         const QString& borderRadius = QString());
+    static void setFontFamily(const QString& family);
+    static void setFontSize(const QString& size);
+    static void setFontWeight(const QString& weight);
+    static void setTerminalFont(const QString& family, int size);
+    static void setTerminalLineSpacing(double spacing);
+    static void setIconTheme(const QString& theme, const QString& baseColor = QString());
+    static void setBorderRadius(const QString& radius);
+
+    // Dynamic resolution for UI & icons
+    static QColor defaultIconColor();
+    static QColor defaultIconColorMuted();
+    static QColor defaultIconColorAccent();
+    static QFont defaultTerminalFont();
+    static QFont defaultGuiFont();
+    static bool isDarkTheme();
+
     // Global Root Application Stylesheet
     static QString getDarkStyleSheet();
+    static QString getStyleSheet(); // Alias for getDarkStyleSheet()
 
     // Specific GUI Element Stylesheets
     static QString statusDotStyle(StatusState state);
     static QString paneHeaderStyle(bool active);
     static QString paneBorderStyle(bool active);
-    static QString paneTitleStyle();
+    static QString paneTitleStyle(bool active = true);
     static QString paneLogBadgeStyle();
     static QString headerIconButtonStyle();
     static QString paneCloseButtonStyle();

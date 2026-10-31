@@ -22,16 +22,32 @@ public:
     void duplicateActivePane();
     void splitActivePane(Qt::Orientation orientation);
     void applyTilingToActiveTab(TilingMethod method);
+    void applyTheme();
+
+    void clubTabs(int sourceTabIndex, int targetTabIndex, DropZone zone = DropZone::Center);
+    TilingContainer* detachPaneToNewTab(TerminalPane* pane, int targetIndex = -1);
+    void updateTabHeader(int index);
+
+    void handleDrop(QDropEvent* event) { dropEvent(event); }
 
 signals:
     void activePaneChanged(TerminalPane* pane);
 
+protected:
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dragMoveEvent(QDragMoveEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private slots:
     void onTabCloseRequested(int index);
     void onCurrentTabChanged(int index);
+    void onPaneDropOnTabRequested(TerminalPane* pane, int targetTabIndex);
+    void onPaneDropOnNewTabRequested(TerminalPane* pane);
 
 private:
     void setupUi();
+    QToolButton* m_newTabBtn = nullptr;
 };
 
 } // namespace NiceTerm

@@ -106,6 +106,8 @@ bool ConfigManager::save(const QString& filePath) {
     }
 
     QJsonObject root;
+    root["formatVersion"] = 2;
+    root["encrypted"] = true;
     QJsonArray foldersArray;
     for (const auto& f : m_folders) {
         foldersArray.append(f);

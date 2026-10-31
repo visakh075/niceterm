@@ -16,6 +16,10 @@
 #include <QContextMenuEvent>
 #include <QStyleOption>
 #include <QPainter>
+#include <QDrag>
+#include <QMimeData>
+#include <QApplication>
+#include <QDataStream>
 
 namespace NiceTerm {
 
@@ -47,6 +51,7 @@ TerminalPane::TerminalPane(const SessionConfig& config, QWidget* parent)
     connect(m_terminalWidget, &TerminalWidget::terminalResized, this, &TerminalPane::onTerminalResized);
     connect(m_terminalWidget, &TerminalWidget::titleChanged, this, &TerminalPane::titleChanged);
 
+    setMinimumSize(120, 80);
     setupUi();
     setActivePane(false);
 }
@@ -75,6 +80,7 @@ void TerminalPane::setupUi() {
     m_headerWidget->setObjectName("paneHeader");
     m_headerWidget->setAttribute(Qt::WA_StyledBackground, true);
     m_headerWidget->setAutoFillBackground(true);
+    m_headerWidget->installEventFilter(this);
 
     auto headerLayout = new QHBoxLayout(m_headerWidget);
     headerLayout->setContentsMargins(8, 0, 4, 0);
@@ -84,13 +90,16 @@ void TerminalPane::setupUi() {
     m_titleLabel = new QLabel(m_config.name, m_headerWidget);
     m_titleLabel->setObjectName("paneTitle");
     m_titleLabel->setAttribute(Qt::WA_TranslucentBackground, true);
+    m_titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
     m_titleLabel->setAutoFillBackground(false);
+    m_titleLabel->setStyleSheet(Theme::paneTitleStyle(false));
     headerLayout->addWidget(m_titleLabel);
 
     // Status Dot
     m_statusDot = new QLabel(m_headerWidget);
     m_statusDot->setObjectName("paneStatusDot");
     m_statusDot->setAttribute(Qt::WA_TranslucentBackground, true);
+    m_statusDot->setAttribute(Qt::WA_TransparentForMouseEvents, true);
     m_statusDot->setAutoFillBackground(false);
     m_statusDot->setFixedSize(8, 8);
     m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Connecting));
@@ -101,6 +110,7 @@ void TerminalPane::setupUi() {
     m_logBadge = new QLabel(m_headerWidget);
     m_logBadge->setObjectName("paneLogBadge");
     m_logBadge->setAttribute(Qt::WA_TranslucentBackground, true);
+    m_logBadge->setAttribute(Qt::WA_TransparentForMouseEvents, true);
     m_logBadge->setAutoFillBackground(false);
     m_logBadge->setStyleSheet(Theme::paneLogBadgeStyle());
     m_logBadge->setVisible(false);
@@ -123,32 +133,32 @@ void TerminalPane::setupUi() {
     };
 
     // Duplicate Pane Icon Button
-    m_duplicateBtn = makeIconButton(IconHelper::duplicateIcon(QColor(190, 190, 190)), "Duplicate Pane (Ctrl+Shift+D)");
+    m_duplicateBtn = makeIconButton(IconHelper::duplicateIcon(), "Duplicate Pane (Ctrl+Shift+D)");
     connect(m_duplicateBtn, &QToolButton::clicked, this, [this]() {
         emit duplicateRequested(this);
     });
 
     // Split Vertical (Side-by-side)
-    m_splitVBtn = makeIconButton(IconHelper::splitVerticalIcon(QColor(190, 190, 190)), "Split Vertically (Ctrl+Shift+E)");
+    m_splitVBtn = makeIconButton(IconHelper::splitVerticalIcon(), "Split Vertically (Ctrl+Shift+E)");
     connect(m_splitVBtn, &QToolButton::clicked, this, [this]() {
         emit splitRequested(this, Qt::Horizontal);
     });
 
     // Split Horizontal (Top/bottom)
-    m_splitHBtn = makeIconButton(IconHelper::splitHorizontalIcon(QColor(190, 190, 190)), "Split Horizontally (Ctrl+Shift+O)");
+    m_splitHBtn = makeIconButton(IconHelper::splitHorizontalIcon(), "Split Horizontally (Ctrl+Shift+O)");
     connect(m_splitHBtn, &QToolButton::clicked, this, [this]() {
         emit splitRequested(this, Qt::Vertical);
     });
 
     // Session Log Toggle
-    m_logBtn = makeIconButton(IconHelper::logIcon(QColor(190, 190, 190)), "Toggle Session Logging");
+    m_logBtn = makeIconButton(IconHelper::logIcon(), "Toggle Session Logging");
     connect(m_logBtn, &QToolButton::clicked, this, &TerminalPane::toggleLogging);
 
     // Close Button with distinct red-hover style
     m_closeBtn = new QToolButton(m_headerWidget);
     m_closeBtn->setObjectName("paneCloseButton");
     m_closeBtn->setFocusPolicy(Qt::NoFocus);
-    m_closeBtn->setIcon(IconHelper::closeIcon(QColor(190, 190, 190)));
+    m_closeBtn->setIcon(IconHelper::closeIcon());
     m_closeBtn->setIconSize(QSize(12, 12));
     m_closeBtn->setFixedSize(22, 22);
     m_closeBtn->setAutoRaise(true);
@@ -168,8 +178,52 @@ void TerminalPane::setActivePane(bool active) {
     m_isActive = active;
     m_headerWidget->setStyleSheet(Theme::paneHeaderStyle(active));
     setStyleSheet(Theme::paneBorderStyle(active));
+    if (m_titleLabel) {
+        m_titleLabel->setStyleSheet(Theme::paneTitleStyle(active));
+    }
     if (active) {
         m_terminalWidget->setFocus();
+    }
+}
+
+void TerminalPane::applyTheme() {
+    m_headerWidget->setStyleSheet(Theme::paneHeaderStyle(m_isActive));
+    setStyleSheet(Theme::paneBorderStyle(m_isActive));
+    if (m_titleLabel) {
+        m_titleLabel->setStyleSheet(Theme::paneTitleStyle(m_isActive));
+    }
+    if (m_duplicateBtn) {
+        m_duplicateBtn->setIcon(IconHelper::duplicateIcon());
+        m_duplicateBtn->setStyleSheet(Theme::headerIconButtonStyle());
+    }
+    if (m_splitVBtn) {
+        m_splitVBtn->setIcon(IconHelper::splitVerticalIcon());
+        m_splitVBtn->setStyleSheet(Theme::headerIconButtonStyle());
+    }
+    if (m_splitHBtn) {
+        m_splitHBtn->setIcon(IconHelper::splitHorizontalIcon());
+        m_splitHBtn->setStyleSheet(Theme::headerIconButtonStyle());
+    }
+    if (m_logBtn) {
+        m_logBtn->setIcon(m_logger && m_logger->isLogging() ? IconHelper::logActiveIcon() : IconHelper::logIcon());
+        m_logBtn->setStyleSheet(Theme::headerIconButtonStyle());
+    }
+    if (m_closeBtn) {
+        m_closeBtn->setIcon(IconHelper::closeIcon());
+        m_closeBtn->setStyleSheet(Theme::paneCloseButtonStyle());
+    }
+    if (m_statusDot) {
+        StatusState st = StatusState::Disconnected;
+        if (m_backend) {
+            st = m_backend->isConnected() ? StatusState::Connected : StatusState::Disconnected;
+        }
+        m_statusDot->setStyleSheet(Theme::statusDotStyle(st));
+    }
+    if (m_logBadge) {
+        m_logBadge->setStyleSheet(Theme::paneLogBadgeStyle());
+    }
+    if (m_terminalWidget) {
+        m_terminalWidget->applyThemeFont();
     }
 }
 
@@ -187,6 +241,50 @@ QSize TerminalPane::minimumSizeHint() const {
         return QSize(termMin.width(), termMin.height() + 26);
     }
     return QSize(100, 80);
+}
+
+bool TerminalPane::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == m_headerWidget) {
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto me = static_cast<QMouseEvent*>(event);
+            if (me->button() == Qt::LeftButton) {
+                m_dragStartPos = me->pos();
+                emit paneFocused(this);
+            }
+        } else if (event->type() == QEvent::MouseMove) {
+            auto me = static_cast<QMouseEvent*>(event);
+            if ((me->buttons() & Qt::LeftButton) && !m_dragStartPos.isNull()) {
+                if ((me->pos() - m_dragStartPos).manhattanLength() >= QApplication::startDragDistance()) {
+                    auto drag = new QDrag(this);
+                    auto mime = new QMimeData;
+                    QByteArray data;
+                    QDataStream ds(&data, QIODevice::WriteOnly);
+                    ds << reinterpret_cast<quintptr>(this);
+                    mime->setData("application/x-niceterm-pane", data);
+                    drag->setMimeData(mime);
+
+                    QPixmap pixmap(140, 24);
+                    pixmap.fill(Qt::transparent);
+                    QPainter p(&pixmap);
+                    p.setRenderHint(QPainter::Antialiasing);
+                    p.setBrush(QColor(Theme::colors().bgHeaderActive));
+                    p.setPen(QColor(Theme::colors().borderFocus));
+                    p.drawRoundedRect(pixmap.rect().adjusted(1, 1, -1, -1), 4, 4);
+                    p.setPen(QColor(Theme::colors().textPrimary));
+                    p.drawText(pixmap.rect().adjusted(8, 0, -8, 0), Qt::AlignVCenter | Qt::AlignLeft, m_config.name);
+
+                    drag->setPixmap(pixmap);
+                    drag->setHotSpot(QPoint(pixmap.width() / 2, pixmap.height() / 2));
+                    m_dragStartPos = QPoint();
+                    drag->exec(Qt::MoveAction);
+                    return true;
+                }
+            }
+        } else if (event->type() == QEvent::MouseButtonRelease) {
+            m_dragStartPos = QPoint();
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void TerminalPane::paintEvent(QPaintEvent* event) {
@@ -212,6 +310,9 @@ void TerminalPane::contextMenuEvent(QContextMenuEvent* event) {
     });
     menu.addAction(IconHelper::splitHorizontalIcon(), "Split Horizontally", this, [this]() {
         emit splitRequested(this, Qt::Vertical);
+    });
+    menu.addAction(IconHelper::newTabIcon(), "Detach to New Tab", this, [this]() {
+        emit detachRequested(this);
     });
     menu.addSeparator();
     menu.addAction(m_logger->isLogging() ? IconHelper::logActiveIcon() : IconHelper::logIcon(),
@@ -305,7 +406,7 @@ void TerminalPane::onLoggingStarted(const QString& filePath) {
 
 void TerminalPane::onLoggingStopped() {
     m_logBadge->setVisible(false);
-    m_logBtn->setIcon(IconHelper::logIcon(QColor(190, 190, 190)));
+    m_logBtn->setIcon(IconHelper::logIcon());
 }
 
 void TerminalPane::onAuthPromptDetected(const QString& prompt, bool isTwoFactor) {

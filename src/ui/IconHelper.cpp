@@ -1,4 +1,5 @@
 #include "IconHelper.h"
+#include "Theme.h"
 #include <QSvgRenderer>
 #include <QPixmap>
 #include <QPainter>
@@ -6,15 +7,29 @@
 
 namespace NiceTerm {
 
+QColor IconHelper::resolveColor(const QColor& color, bool isMuted) {
+    if (color.isValid() &&
+        color != QColor(200, 200, 200) &&
+        color != QColor(190, 190, 190) &&
+        color != QColor(180, 180, 180) &&
+        color != QColor(170, 170, 170) &&
+        color != QColor(150, 150, 150) &&
+        color != QColor(130, 130, 130)) {
+        return color;
+    }
+    return isMuted ? Theme::defaultIconColorMuted() : Theme::defaultIconColor();
+}
+
 QIcon IconHelper::createIcon(const QString& svgTemplate, const QColor& color, const QSize& size) {
+    QColor effectiveColor = color.isValid() ? color : Theme::defaultIconColor();
     QString svgStr = svgTemplate;
-    svgStr.replace("currentColor", color.name(QColor::HexRgb));
+    svgStr.replace("currentColor", effectiveColor.name(QColor::HexRgb));
 
     QByteArray svgBytes = svgStr.toUtf8();
     QSvgRenderer renderer(svgBytes);
 
     QIcon icon;
-    // Render at multiple resolutions for high-DPI
+    // Render at multiple resolutions for high-DPI crispness
     const int scales[] = {1, 2, 3};
     for (int s : scales) {
         QSize renderSize = size * s;
@@ -31,8 +46,15 @@ QIcon IconHelper::createIcon(const QString& svgTemplate, const QColor& color, co
         icon.addPixmap(pixmap, QIcon::Normal);
     }
 
-    // Add active (hovered) state with bright high contrast
-    QColor activeColor = (color.lightness() < 240) ? QColor(255, 255, 255) : color;
+    // Add active (hovered) state with theme-adaptive contrast
+    QColor activeColor;
+    if (Theme::isDarkTheme()) {
+        activeColor = (effectiveColor.lightness() < 240) ? QColor(255, 255, 255) : effectiveColor;
+    } else {
+        // High contrast hover on light surfaces
+        activeColor = Theme::colors().accentBlueDark.isEmpty() ? QColor(20, 20, 20) : QColor(Theme::colors().accentBlueDark);
+    }
+
     QString activeSvg = svgTemplate;
     activeSvg.replace("currentColor", activeColor.name(QColor::HexRgb));
     QSvgRenderer activeRenderer(activeSvg.toUtf8());
@@ -52,8 +74,29 @@ QIcon IconHelper::createIcon(const QString& svgTemplate, const QColor& color, co
         icon.addPixmap(activePix, QIcon::Active);
     }
 
+    // Add selected state with crisp high-contrast white for selected items
+    QColor selectedColor(255, 255, 255);
+    QString selectedSvg = svgTemplate;
+    selectedSvg.replace("currentColor", selectedColor.name(QColor::HexRgb));
+    QSvgRenderer selectedRenderer(selectedSvg.toUtf8());
+
+    for (int s : scales) {
+        QSize renderSize = size * s;
+        QPixmap selectedPix(renderSize);
+        selectedPix.fill(Qt::transparent);
+
+        QPainter painter(&selectedPix);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        selectedRenderer.render(&painter);
+        painter.end();
+
+        selectedPix.setDevicePixelRatio(s);
+        icon.addPixmap(selectedPix, QIcon::Selected);
+    }
+
     // Add disabled state with muted alpha
-    QColor disabledColor = color;
+    QColor disabledColor = effectiveColor;
     disabledColor.setAlpha(80);
     QString disabledSvg = svgTemplate;
     disabledSvg.replace("currentColor", disabledColor.name(QColor::HexRgb));
@@ -71,71 +114,111 @@ QIcon IconHelper::createIcon(const QString& svgTemplate, const QColor& color, co
 }
 
 QIcon IconHelper::newTabIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::splitVerticalIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::splitHorizontalIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::duplicateIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::layoutIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::singlePaneIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::grid2x2Icon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="3" y1="12" x2="21" y2="12"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="3" y1="12" x2="21" y2="12"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::onePlusTwoIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="12" y1="12" x2="21" y2="12"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="12" y1="12" x2="21" y2="12"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::folderIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>)", color);
+    QColor c = color;
+    if (!c.isValid()) {
+        if (Theme::colors().iconTheme.trimmed().toLower() == "monochrome") {
+            c = Theme::defaultIconColor();
+        } else {
+            c = Theme::isDarkTheme() ? QColor(220, 180, 80) : QColor(180, 130, 20);
+        }
+    }
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>)", c);
 }
 
 QIcon IconHelper::folderOpenIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 19h14a2 2 0 0 0 2-1.6l1.6-8A2 2 0 0 0 20.6 7H4.4a2 2 0 0 0-2 2.4l1.6 8A2 2 0 0 0 5 19z"/><path d="M4 7V4a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v1"/></svg>)", color);
+    QColor c = color;
+    if (!c.isValid()) {
+        if (Theme::colors().iconTheme.trimmed().toLower() == "monochrome") {
+            c = Theme::defaultIconColor();
+        } else {
+            c = Theme::isDarkTheme() ? QColor(230, 195, 95) : QColor(190, 140, 25);
+        }
+    }
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 19h14a2 2 0 0 0 2-1.6l1.6-8A2 2 0 0 0 20.6 7H4.4a2 2 0 0 0-2 2.4l1.6 8A2 2 0 0 0 5 19z"/><path d="M4 7V4a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v1"/></svg>)", c);
 }
 
 QIcon IconHelper::sshIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>)", color);
+    QColor c = color;
+    if (!c.isValid()) {
+        if (Theme::colors().iconTheme.trimmed().toLower() == "monochrome") {
+            c = Theme::defaultIconColor();
+        } else {
+            c = Theme::isDarkTheme() ? QColor(100, 180, 245) : QColor(37, 99, 235);
+        }
+    }
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><circle cx="6" cy="7" r="1" fill="currentColor"/><circle cx="6" cy="17" r="1" fill="currentColor"/><line x1="10" y1="7" x2="18" y2="7"/><line x1="10" y1="17" x2="18" y2="17"/></svg>)", c);
 }
 
 QIcon IconHelper::serialIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="8" cy="9" r="1.5" fill="currentColor"/><circle cx="16" cy="9" r="1.5" fill="currentColor"/><circle cx="12" cy="15" r="1.5" fill="currentColor"/></svg>)", color);
+    QColor c = color;
+    if (!c.isValid()) {
+        if (Theme::colors().iconTheme.trimmed().toLower() == "monochrome") {
+            c = Theme::defaultIconColor();
+        } else {
+            c = Theme::isDarkTheme() ? QColor(130, 210, 140) : QColor(22, 163, 74);
+        }
+    }
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="8" cy="9" r="1.5" fill="currentColor"/><circle cx="16" cy="9" r="1.5" fill="currentColor"/><circle cx="12" cy="15" r="1.5" fill="currentColor"/></svg>)", c);
 }
 
 QIcon IconHelper::mockIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>)", color);
+    QColor c = color;
+    if (!c.isValid()) {
+        if (Theme::colors().iconTheme.trimmed().toLower() == "monochrome") {
+            c = Theme::defaultIconColor();
+        } else {
+            c = Theme::isDarkTheme() ? QColor(200, 140, 230) : QColor(147, 51, 234);
+        }
+    }
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>)", c);
 }
 
 QIcon IconHelper::searchIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>)", resolveColor(color, true));
 }
 
 QIcon IconHelper::plusIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::closeIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::logIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::logActiveIcon() {
@@ -143,24 +226,31 @@ QIcon IconHelper::logActiveIcon() {
 }
 
 QIcon IconHelper::sidebarIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::refreshIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::editIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>)", resolveColor(color));
 }
 
 QIcon IconHelper::trashIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>)", color);
+    QColor c = color;
+    if (!c.isValid()) {
+        if (Theme::colors().iconTheme.trimmed().toLower() == "monochrome") {
+            c = Theme::defaultIconColor();
+        } else {
+            c = Theme::isDarkTheme() ? QColor(230, 90, 90) : QColor(220, 38, 38);
+        }
+    }
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>)", c);
 }
 
 QIcon IconHelper::moreIcon(const QColor& color) {
-    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="19" r="1.5" fill="currentColor"/></svg>)", color);
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="19" r="1.5" fill="currentColor"/></svg>)", resolveColor(color));
 }
 
 } // namespace NiceTerm
-

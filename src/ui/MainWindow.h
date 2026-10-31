@@ -7,6 +7,7 @@
 #include <QToolButton>
 #include "TabManager.h"
 #include "SessionNavigator.h"
+#include "Theme.h"
 
 namespace NiceTerm {
 
@@ -24,6 +25,8 @@ private slots:
     void onSessionConnectRequested(const SessionConfig& config, ConnectMode mode);
     void onActivePaneChanged(TerminalPane* pane);
     void onAboutTriggered();
+    void applyThemePreset(ThemePreset preset);
+    void applyCurrentTheme();
 
 private:
     void setupUi();
@@ -35,6 +38,18 @@ private:
     SessionNavigator* m_navigator = nullptr;
     QDockWidget* m_navigatorDock = nullptr;
     QToolButton* m_layoutBtn = nullptr;
+    QAction* m_newTabAct = nullptr;
+    QAction* m_dupAct = nullptr;
+    QAction* m_splitVAct = nullptr;
+    QAction* m_splitHAct = nullptr;
+    QAction* m_singlePaneAct = nullptr;
+    QAction* m_splitVLayoutAct = nullptr;
+    QAction* m_splitHLayoutAct = nullptr;
+    QAction* m_grid2x2Act = nullptr;
+    QAction* m_onePlusTwoAct = nullptr;
+    QAction* m_freeTilingAct = nullptr;
+    QAction* m_logAct = nullptr;
+    QAction* m_navAct = nullptr;
 
     QLabel* m_statusDot = nullptr;
     QLabel* m_statusSessionLabel = nullptr;

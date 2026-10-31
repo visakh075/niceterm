@@ -13,8 +13,13 @@ set(CMAKE_AUTOUIC ON)
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Test Svg)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets Network Test Svg)
 
+# Find OpenSSL for authenticated AES-256-GCM encryption
+find_package(OpenSSL REQUIRED)
+
 # Source files
 set(NICETERM_SOURCES
+    src/core/CryptoHelper.h
+    src/core/CryptoHelper.cpp
     src/core/SessionConfig.h
     src/core/ConfigManager.h
     src/core/ConfigManager.cpp
@@ -41,6 +46,10 @@ set(NICETERM_SOURCES
     src/terminal/TerminalWidget.cpp
     src/ui/IconHelper.h
     src/ui/IconHelper.cpp
+    src/ui/DropOverlayWidget.h
+    src/ui/DropOverlayWidget.cpp
+    src/ui/NiceTabBar.h
+    src/ui/NiceTabBar.cpp
     src/ui/TerminalPane.h
     src/ui/TerminalPane.cpp
     src/ui/TilingContainer.h
@@ -72,6 +81,7 @@ target_link_libraries(niceterm_core PUBLIC
     Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::Network
     Qt${QT_VERSION_MAJOR}::Svg
+    OpenSSL::Crypto
 )
 
 # Main Executable
@@ -147,5 +157,9 @@ set_tests_properties(test_mouse_tracking PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM
 
 add_executable(test_theme tests/test_theme.cpp)
 target_link_libraries(test_theme PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
+target_compile_definitions(test_theme PRIVATE SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME test_theme COMMAND test_theme)
 set_tests_properties(test_theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Copy themes folder into build tree
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/themes DESTINATION ${CMAKE_CURRENT_BINARY_DIR})

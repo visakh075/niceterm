@@ -1,4 +1,5 @@
 #include "TerminalWidget.h"
+#include "ui/Theme.h"
 #include <QPainter>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -19,7 +20,7 @@ TerminalWidget::TerminalWidget(QWidget* parent)
     setAttribute(Qt::WA_OpaquePaintEvent);
     setAttribute(Qt::WA_InputMethodEnabled, true);
 
-    m_font = QFont("Monospace", 11);
+    m_font = Theme::defaultTerminalFont();
     m_font.setStyleHint(QFont::Monospace);
     updateFontMetrics();
 
@@ -87,9 +88,13 @@ void TerminalWidget::onRenderTimerTimeout() {
 void TerminalWidget::applyConfig(const SessionConfig& config) {
     if (!config.fontFamily.isEmpty()) {
         m_font.setFamily(config.fontFamily);
+    } else if (!Theme::colors().terminalFontFamily.isEmpty()) {
+        m_font.setFamily(Theme::colors().terminalFontFamily);
     }
     if (config.fontSize > 0) {
         m_font.setPointSize(config.fontSize);
+    } else if (Theme::colors().terminalFontSize > 0) {
+        m_font.setPointSize(Theme::colors().terminalFontSize);
     }
     m_cursorBlinkEnabled = config.cursorBlink;
     m_cursorShape = config.cursorShape;
@@ -97,6 +102,14 @@ void TerminalWidget::applyConfig(const SessionConfig& config) {
     m_parser.setColorScheme(config.colorScheme);
     m_parser.setMaxScrollback(config.scrollbackLines);
 
+    updateFontMetrics();
+    recalculateGrid();
+    update();
+}
+
+void TerminalWidget::applyThemeFont() {
+    m_font = Theme::defaultTerminalFont();
+    m_font.setStyleHint(QFont::Monospace);
     updateFontMetrics();
     recalculateGrid();
     update();
@@ -121,7 +134,8 @@ void TerminalWidget::updateFontMetrics() {
 
     QFontMetricsF fm(m_fontNormal);
     m_cellWidth = fm.horizontalAdvance('M');
-    m_cellHeight = std::ceil(fm.height());
+    double lineSpacing = Theme::colors().terminalLineSpacing >= 0.5 ? Theme::colors().terminalLineSpacing : 1.0;
+    m_cellHeight = std::ceil(fm.height() * lineSpacing);
     m_ascent = fm.ascent();
     if (m_cellWidth < 1.0) m_cellWidth = 8.0;
     if (m_cellHeight < 1.0) m_cellHeight = 16.0;

@@ -1,4 +1,21 @@
 {
+  "name": "Custom Theme Example",
+
+  "fontFamily": "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+  "fontSize": "12px",
+  "fontWeight": "normal",
+
+  "terminalFontFamily": "Monospace",
+  "terminalFontSize": 11,
+  "terminalFontWeight": "normal",
+  "terminalLineSpacing": 1.0,
+
+  "borderRadius": "4px",
+  "iconTheme": "auto",
+  "iconColor": "#d4d4d8",
+  "iconColorMuted": "#71717a",
+  "iconColorAccent": "#3b82f6",
+
   "bgBase": "#18181b",
   "bgSurface": "#202023",
   "bgElevated": "#27272a",
@@ -27,6 +44,9 @@
   "statusRed": "#ef4444",
   "statusRedHover": "#dc2626",
   "statusRedPressed": "#991b1b",
-  "statusGray": "#71717a"
-}
+  "statusGray": "#71717a",
 
+  "badgeTotpBg": "#1e3a8a",
+  "badgeTotpBorder": "#3b82f6",
+  "badgeTotpText": "#93c5fd"
+}

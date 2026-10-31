@@ -6,6 +6,8 @@
 #include <QToolBar>
 #include <QStatusBar>
 #include <QMessageBox>
+#include <QFileDialog>
+#include <QApplication>
 #include <QAction>
 #include <QKeySequence>
 #include <QFileInfo>
@@ -99,6 +101,28 @@ void MainWindow::setupMenuBar() {
         m_navigatorDock->setVisible(!m_navigatorDock->isVisible());
     }, QKeySequence(Qt::CTRL | Qt::Key_B));
 
+    // Theme Submenu under View
+    auto themeMenu = viewMenu->addMenu("&Theme");
+    auto addThemeAction = [this, themeMenu](const QString& title, ThemePreset preset) {
+        themeMenu->addAction(title, this, [this, preset]() {
+            applyThemePreset(preset);
+        });
+    };
+    addThemeAction("NiceTerm Dark (Default)", ThemePreset::NiceTermDark);
+    addThemeAction("Arc Dark", ThemePreset::ArcDark);
+    addThemeAction("Arc Light", ThemePreset::ArcLight);
+    addThemeAction("Nord Dark", ThemePreset::NordDark);
+    addThemeAction("Nord Light", ThemePreset::NordLight);
+    themeMenu->addSeparator();
+    themeMenu->addAction("Load Custom Theme JSON...", this, [this]() {
+        QString file = QFileDialog::getOpenFileName(this, "Select Theme JSON", QString(), "JSON Files (*.json)");
+        if (!file.isEmpty()) {
+            if (Theme::loadTheme(file)) {
+                applyCurrentTheme();
+            }
+        }
+    });
+
     // Tiling Menu
     auto tilingMenu = menuBar->addMenu("&Tiling");
     tilingMenu->addAction(IconHelper::duplicateIcon(), "&Duplicate Current Pane", this, &MainWindow::onDuplicatePaneTriggered, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D));
@@ -110,6 +134,7 @@ void MainWindow::setupMenuBar() {
     tilingMenu->addAction(IconHelper::splitHorizontalIcon(), "2 Panes (Horizontal Split)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::SplitHorizontal); });
     tilingMenu->addAction(IconHelper::grid2x2Icon(), "4 Panes (2x2 Grid)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::Grid2x2); });
     tilingMenu->addAction(IconHelper::onePlusTwoIcon(), "3 Panes (1+2 Layout)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::OnePlusTwo); });
+    tilingMenu->addAction(IconHelper::layoutIcon(), "Free Tiling (Custom Splits)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::Custom); });
 
     // Session Menu
     auto sessionMenu = menuBar->addMenu("&Session");
@@ -138,22 +163,22 @@ void MainWindow::setupToolBar() {
     toolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
 
     // New Tab
-    auto newTabAct = toolBar->addAction(IconHelper::newTabIcon(), "New Tab (Ctrl+T)", this, &MainWindow::onNewTabTriggered);
-    newTabAct->setToolTip("Open New Tab (Ctrl+T)");
+    m_newTabAct = toolBar->addAction(IconHelper::newTabIcon(), "New Tab (Ctrl+T)", this, &MainWindow::onNewTabTriggered);
+    m_newTabAct->setToolTip("Open New Tab (Ctrl+T)");
 
     toolBar->addSeparator();
 
     // Duplicate Pane
-    auto dupAct = toolBar->addAction(IconHelper::duplicateIcon(), "Duplicate Current Pane (Ctrl+Shift+D)", this, &MainWindow::onDuplicatePaneTriggered);
-    dupAct->setToolTip("Duplicate Active Pane (Ctrl+Shift+D)");
+    m_dupAct = toolBar->addAction(IconHelper::duplicateIcon(), "Duplicate Current Pane (Ctrl+Shift+D)", this, &MainWindow::onDuplicatePaneTriggered);
+    m_dupAct->setToolTip("Duplicate Active Pane (Ctrl+Shift+D)");
 
     // Split Vertical
-    auto splitVAct = toolBar->addAction(IconHelper::splitVerticalIcon(), "Split Vertically (Ctrl+Shift+E)", this, &MainWindow::onSplitVerticalTriggered);
-    splitVAct->setToolTip("Split Vertically Side-by-Side (Ctrl+Shift+E)");
+    m_splitVAct = toolBar->addAction(IconHelper::splitVerticalIcon(), "Split Vertically (Ctrl+Shift+E)", this, &MainWindow::onSplitVerticalTriggered);
+    m_splitVAct->setToolTip("Split Vertically Side-by-Side (Ctrl+Shift+E)");
 
     // Split Horizontal
-    auto splitHAct = toolBar->addAction(IconHelper::splitHorizontalIcon(), "Split Horizontally (Ctrl+Shift+O)", this, &MainWindow::onSplitHorizontalTriggered);
-    splitHAct->setToolTip("Split Horizontally Top/Bottom (Ctrl+Shift+O)");
+    m_splitHAct = toolBar->addAction(IconHelper::splitHorizontalIcon(), "Split Horizontally (Ctrl+Shift+O)", this, &MainWindow::onSplitHorizontalTriggered);
+    m_splitHAct->setToolTip("Split Horizontally Top/Bottom (Ctrl+Shift+O)");
 
     // Tiling Layout Picker Button with Menu
     m_layoutBtn = new QToolButton(toolBar);
@@ -164,20 +189,23 @@ void MainWindow::setupToolBar() {
     m_layoutBtn->setAutoRaise(true);
 
     auto layoutMenu = new QMenu(m_layoutBtn);
-    layoutMenu->addAction(IconHelper::singlePaneIcon(), "Single Pane", this, [this]() {
+    m_singlePaneAct = layoutMenu->addAction(IconHelper::singlePaneIcon(), "Single Pane", this, [this]() {
         m_tabManager->applyTilingToActiveTab(TilingMethod::Single);
     });
-    layoutMenu->addAction(IconHelper::splitVerticalIcon(), "Split Vertical", this, [this]() {
+    m_splitVLayoutAct = layoutMenu->addAction(IconHelper::splitVerticalIcon(), "Split Vertical", this, [this]() {
         m_tabManager->applyTilingToActiveTab(TilingMethod::SplitVertical);
     });
-    layoutMenu->addAction(IconHelper::splitHorizontalIcon(), "Split Horizontal", this, [this]() {
+    m_splitHLayoutAct = layoutMenu->addAction(IconHelper::splitHorizontalIcon(), "Split Horizontal", this, [this]() {
         m_tabManager->applyTilingToActiveTab(TilingMethod::SplitHorizontal);
     });
-    layoutMenu->addAction(IconHelper::grid2x2Icon(), "2x2 Grid", this, [this]() {
+    m_grid2x2Act = layoutMenu->addAction(IconHelper::grid2x2Icon(), "2x2 Grid", this, [this]() {
         m_tabManager->applyTilingToActiveTab(TilingMethod::Grid2x2);
     });
-    layoutMenu->addAction(IconHelper::onePlusTwoIcon(), "1+2 Layout", this, [this]() {
+    m_onePlusTwoAct = layoutMenu->addAction(IconHelper::onePlusTwoIcon(), "1+2 Layout", this, [this]() {
         m_tabManager->applyTilingToActiveTab(TilingMethod::OnePlusTwo);
+    });
+    m_freeTilingAct = layoutMenu->addAction(IconHelper::layoutIcon(), "Free Tiling", this, [this]() {
+        m_tabManager->applyTilingToActiveTab(TilingMethod::Custom);
     });
     m_layoutBtn->setMenu(layoutMenu);
     toolBar->addWidget(m_layoutBtn);
@@ -185,17 +213,17 @@ void MainWindow::setupToolBar() {
     toolBar->addSeparator();
 
     // Session Log Toggle
-    auto logAct = toolBar->addAction(IconHelper::logIcon(), "Session Logging", this, [this]() {
+    m_logAct = toolBar->addAction(IconHelper::logIcon(), "Session Logging", this, [this]() {
         auto pane = m_tabManager->activePane();
         if (pane) pane->toggleLogging();
     });
-    logAct->setToolTip("Start / Stop Session Logging");
+    m_logAct->setToolTip("Start / Stop Session Logging");
 
     // Toggle Navigator
-    auto navAct = toolBar->addAction(IconHelper::sidebarIcon(), "Toggle Navigator (Ctrl+B)", this, [this]() {
+    m_navAct = toolBar->addAction(IconHelper::sidebarIcon(), "Toggle Navigator (Ctrl+B)", this, [this]() {
         m_navigatorDock->setVisible(!m_navigatorDock->isVisible());
     });
-    navAct->setToolTip("Toggle Session Navigator (Ctrl+B)");
+    m_navAct->setToolTip("Toggle Session Navigator (Ctrl+B)");
 }
 
 void MainWindow::setupStatusBar() {
@@ -291,6 +319,56 @@ void MainWindow::onActivePaneChanged(TerminalPane* pane) {
     } else {
         m_statusLoggingLabel->setText("Log: Off");
         m_statusLoggingLabel->setStyleSheet(Theme::statusBarRecordingStyle(false));
+    }
+}
+
+void MainWindow::applyThemePreset(ThemePreset preset) {
+    Theme::applyPreset(preset);
+    applyCurrentTheme();
+}
+
+void MainWindow::applyCurrentTheme() {
+    if (qApp) {
+        qApp->setFont(Theme::defaultGuiFont());
+    }
+    QString qss = Theme::getDarkStyleSheet();
+    setStyleSheet(qss);
+    if (qApp) {
+        qApp->setStyleSheet(qss);
+    }
+    if (m_statusDot) {
+        m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Idle));
+    }
+    if (m_statusSessionLabel) {
+        m_statusSessionLabel->setStyleSheet(Theme::statusBarLabelStyle());
+    }
+    if (m_statusDimensionsLabel) {
+        m_statusDimensionsLabel->setStyleSheet(Theme::statusBarMutedStyle());
+    }
+    if (m_statusLoggingLabel) {
+        m_statusLoggingLabel->setStyleSheet(Theme::statusBarMutedStyle());
+    }
+    if (m_navigator) {
+        m_navigator->applyTheme();
+    }
+    if (m_tabManager) {
+        m_tabManager->applyTheme();
+    }
+    if (m_newTabAct) m_newTabAct->setIcon(IconHelper::newTabIcon());
+    if (m_dupAct) m_dupAct->setIcon(IconHelper::duplicateIcon());
+    if (m_splitVAct) m_splitVAct->setIcon(IconHelper::splitVerticalIcon());
+    if (m_splitHAct) m_splitHAct->setIcon(IconHelper::splitHorizontalIcon());
+    if (m_layoutBtn) m_layoutBtn->setIcon(IconHelper::layoutIcon());
+    if (m_singlePaneAct) m_singlePaneAct->setIcon(IconHelper::singlePaneIcon());
+    if (m_splitVLayoutAct) m_splitVLayoutAct->setIcon(IconHelper::splitVerticalIcon());
+    if (m_splitHLayoutAct) m_splitHLayoutAct->setIcon(IconHelper::splitHorizontalIcon());
+    if (m_grid2x2Act) m_grid2x2Act->setIcon(IconHelper::grid2x2Icon());
+    if (m_onePlusTwoAct) m_onePlusTwoAct->setIcon(IconHelper::onePlusTwoIcon());
+    if (m_freeTilingAct) m_freeTilingAct->setIcon(IconHelper::layoutIcon());
+    if (m_logAct) m_logAct->setIcon(IconHelper::logIcon());
+    if (m_navAct) m_navAct->setIcon(IconHelper::sidebarIcon());
+    if (m_tabManager && m_tabManager->activePane()) {
+        onActivePaneChanged(m_tabManager->activePane());
     }
 }
 

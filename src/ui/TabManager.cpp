@@ -1,14 +1,22 @@
 #include "TabManager.h"
+#include "NiceTabBar.h"
 #include "IconHelper.h"
 #include "Theme.h"
 #include <QToolButton>
 #include <QMenu>
+#include <QStyle>
+#include <QMimeData>
+#include <QDropEvent>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDataStream>
 
 namespace NiceTerm {
 
 TabManager::TabManager(QWidget* parent)
     : QTabWidget(parent)
 {
+    setTabBar(new NiceTabBar(this));
     setupUi();
 }
 
@@ -16,9 +24,19 @@ void TabManager::setupUi() {
     setTabsClosable(true);
     setMovable(true);
     setDocumentMode(false);
+    setAcceptDrops(true);
 
     connect(this, &QTabWidget::tabCloseRequested, this, &TabManager::onTabCloseRequested);
     connect(this, &QTabWidget::currentChanged, this, &TabManager::onCurrentTabChanged);
+
+    auto tb = qobject_cast<NiceTabBar*>(tabBar());
+    if (tb) {
+        connect(tb, &NiceTabBar::tabClubRequested, this, [this](int src, int dst) {
+            clubTabs(src, dst, DropZone::Center);
+        });
+        connect(tb, &NiceTabBar::paneDropOnTabRequested, this, &TabManager::onPaneDropOnTabRequested);
+        connect(tb, &NiceTabBar::paneDropOnNewTabRequested, this, &TabManager::onPaneDropOnNewTabRequested);
+    }
 
     // Custom context menu for tab bar
     tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -48,20 +66,23 @@ void TabManager::setupUi() {
     });
 
     // Corner widget for sleek "+" button
-    auto newTabBtn = new QToolButton(this);
-    newTabBtn->setIcon(IconHelper::plusIcon(QColor(180, 180, 180)));
-    newTabBtn->setIconSize(QSize(14, 14));
-    newTabBtn->setFixedSize(24, 24);
-    newTabBtn->setAutoRaise(true);
-    newTabBtn->setToolTip("Open New Tab (Ctrl+T)");
-    newTabBtn->setStyleSheet(Theme::newTabButtonStyle());
-    connect(newTabBtn, &QToolButton::clicked, this, [this]() {
+    m_newTabBtn = new QToolButton(this);
+    m_newTabBtn->setObjectName("newTabButton");
+    m_newTabBtn->setIcon(IconHelper::plusIcon());
+    m_newTabBtn->setIconSize(QSize(14, 14));
+    m_newTabBtn->setFixedSize(24, 24);
+    m_newTabBtn->setAutoRaise(true);
+    m_newTabBtn->setToolTip("Open New Tab (Ctrl+T)");
+    m_newTabBtn->setStyleSheet(Theme::newTabButtonStyle());
+    m_newTabBtn->setAcceptDrops(true);
+    m_newTabBtn->installEventFilter(this);
+    connect(m_newTabBtn, &QToolButton::clicked, this, [this]() {
         SessionConfig cfg;
         cfg.name = "Terminal";
         cfg.protocol = "Mock";
         createTabWithSession(cfg);
     });
-    setCornerWidget(newTabBtn, Qt::TopRightCorner);
+    setCornerWidget(m_newTabBtn, Qt::TopRightCorner);
 }
 
 TilingContainer* TabManager::createTab(const QString& title) {
@@ -72,7 +93,7 @@ TilingContainer* TabManager::createTab(const QString& title) {
     // Dedicated custom close button on tab
     auto closeBtn = new QToolButton(tabBar());
     closeBtn->setObjectName("tabCloseButton");
-    closeBtn->setIcon(IconHelper::closeIcon(QColor(170, 170, 170)));
+    closeBtn->setIcon(IconHelper::closeIcon());
     closeBtn->setIconSize(QSize(10, 10));
     closeBtn->setFixedSize(18, 18);
     closeBtn->setAutoRaise(true);
@@ -98,6 +119,22 @@ TilingContainer* TabManager::createTab(const QString& title) {
         if (currentWidget() == container) {
             emit activePaneChanged(pane);
         }
+        int i = indexOf(container);
+        if (i >= 0) {
+            updateTabHeader(i);
+        }
+    });
+
+    connect(container, &TilingContainer::paneCountChanged, this, [this, container](int count) {
+        Q_UNUSED(count);
+        int i = indexOf(container);
+        if (i >= 0) {
+            updateTabHeader(i);
+        }
+    });
+
+    connect(container, &TilingContainer::detachPaneRequested, this, [this](TerminalPane* pane) {
+        detachPaneToNewTab(pane);
     });
 
     return container;
@@ -107,12 +144,17 @@ TilingContainer* TabManager::createTabWithSession(const SessionConfig& config) {
     auto container = createTab(config.name);
     auto pane = container->createAndAddPane(config);
 
-    connect(pane, &TerminalPane::titleChanged, this, [this, container](const QString& title) {
+    connect(pane, &TerminalPane::titleChanged, this, [this, container]() {
         int idx = indexOf(container);
-        if (idx >= 0 && !title.isEmpty()) {
-            setTabText(idx, title);
+        if (idx >= 0) {
+            updateTabHeader(idx);
         }
     });
+
+    int idx = indexOf(container);
+    if (idx >= 0) {
+        updateTabHeader(idx);
+    }
 
     return container;
 }
@@ -152,6 +194,152 @@ void TabManager::applyTilingToActiveTab(TilingMethod method) {
     }
 }
 
+void TabManager::clubTabs(int sourceTabIndex, int targetTabIndex, DropZone zone) {
+    if (sourceTabIndex < 0 || sourceTabIndex >= count() ||
+        targetTabIndex < 0 || targetTabIndex >= count() ||
+        sourceTabIndex == targetTabIndex) {
+        return;
+    }
+
+    auto srcContainer = qobject_cast<TilingContainer*>(widget(sourceTabIndex));
+    auto dstContainer = qobject_cast<TilingContainer*>(widget(targetTabIndex));
+    if (!srcContainer || !dstContainer) return;
+
+    QList<TerminalPane*> panesToMove = srcContainer->panes();
+    for (auto p : panesToMove) {
+        srcContainer->detachPane(p);
+        dstContainer->insertPaneAt(p, (zone == DropZone::Left || zone == DropZone::Top) ? 0 : dstContainer->panes().size(), zone);
+        connect(p, &TerminalPane::titleChanged, this, [this, dstContainer]() {
+            int i = indexOf(dstContainer);
+            if (i >= 0) {
+                updateTabHeader(i);
+            }
+        });
+    }
+
+    updateTabHeader(indexOf(dstContainer));
+    setCurrentIndex(indexOf(dstContainer));
+}
+
+TilingContainer* TabManager::detachPaneToNewTab(TerminalPane* pane, int targetIndex) {
+    if (!pane) return nullptr;
+
+    TilingContainer* srcContainer = nullptr;
+    QObject* p = pane->parent();
+    while (p) {
+        srcContainer = qobject_cast<TilingContainer*>(p);
+        if (srcContainer) break;
+        p = p->parent();
+    }
+
+    if (srcContainer) {
+        if (srcContainer->paneCount() <= 1) {
+            return srcContainer;
+        }
+        srcContainer->detachPane(pane);
+    }
+
+    auto newContainer = createTab(pane->config().name);
+    newContainer->addPane(pane);
+
+    connect(pane, &TerminalPane::titleChanged, this, [this, newContainer]() {
+        int i = indexOf(newContainer);
+        if (i >= 0) {
+            updateTabHeader(i);
+        }
+    });
+
+    int newIdx = indexOf(newContainer);
+    if (targetIndex >= 0 && targetIndex < count() && targetIndex != newIdx) {
+        tabBar()->moveTab(newIdx, targetIndex);
+        newIdx = targetIndex;
+    }
+
+    updateTabHeader(newIdx);
+    setCurrentIndex(newIdx);
+    return newContainer;
+}
+
+void TabManager::updateTabHeader(int index) {
+    if (index < 0 || index >= count()) return;
+    auto container = qobject_cast<TilingContainer*>(widget(index));
+    if (!container || container->panes().isEmpty()) return;
+
+    const auto& panes = container->panes();
+    if (panes.size() == 1) {
+        auto pane = panes.first();
+        setTabText(index, pane->config().name);
+        QString proto = pane->config().protocol.trimmed().toUpper();
+        QIcon tabIcon = (proto == "SSH") ? IconHelper::sshIcon() :
+                        (proto == "SERIAL") ? IconHelper::serialIcon() :
+                        IconHelper::mockIcon();
+        setTabIcon(index, tabIcon);
+    } else {
+        auto active = container->activePane() ? container->activePane() : panes.first();
+        QString title = QString("%1 (+%2)").arg(active->config().name).arg(panes.size() - 1);
+        setTabText(index, title);
+        setTabIcon(index, IconHelper::splitVerticalIcon());
+    }
+}
+
+void TabManager::onPaneDropOnTabRequested(TerminalPane* pane, int targetTabIndex) {
+    if (!pane || targetTabIndex < 0 || targetTabIndex >= count()) return;
+    auto dstContainer = qobject_cast<TilingContainer*>(widget(targetTabIndex));
+    if (!dstContainer) return;
+
+    TilingContainer* srcContainer = nullptr;
+    QObject* p = pane->parent();
+    while (p) {
+        srcContainer = qobject_cast<TilingContainer*>(p);
+        if (srcContainer) break;
+        p = p->parent();
+    }
+
+    if (srcContainer == dstContainer) return;
+
+    if (srcContainer) {
+        srcContainer->detachPane(pane);
+    }
+    dstContainer->addPane(pane);
+
+    connect(pane, &TerminalPane::titleChanged, this, [this, dstContainer]() {
+        int i = indexOf(dstContainer);
+        if (i >= 0) {
+            updateTabHeader(i);
+        }
+    });
+
+    updateTabHeader(targetTabIndex);
+    setCurrentIndex(targetTabIndex);
+}
+
+void TabManager::onPaneDropOnNewTabRequested(TerminalPane* pane) {
+    detachPaneToNewTab(pane);
+}
+
+void TabManager::applyTheme() {
+    if (m_newTabBtn) {
+        m_newTabBtn->setIcon(IconHelper::plusIcon());
+        m_newTabBtn->setStyleSheet(Theme::newTabButtonStyle());
+    }
+    for (int i = 0; i < count(); ++i) {
+        auto btn = qobject_cast<QToolButton*>(tabBar()->tabButton(i, QTabBar::RightSide));
+        if (btn) {
+            btn->setIcon(IconHelper::closeIcon());
+            btn->setStyleSheet(Theme::tabCloseButtonStyle());
+        }
+        auto container = qobject_cast<TilingContainer*>(widget(i));
+        if (container) {
+            container->applyTheme();
+            updateTabHeader(i);
+        }
+    }
+    tabBar()->style()->unpolish(tabBar());
+    tabBar()->style()->polish(tabBar());
+    style()->unpolish(this);
+    style()->polish(this);
+}
+
 void TabManager::onTabCloseRequested(int index) {
     auto widget = this->widget(index);
     removeTab(index);
@@ -165,5 +353,67 @@ void TabManager::onCurrentTabChanged(int index) {
     emit activePaneChanged(activePane());
 }
 
-} // namespace NiceTerm
+void TabManager::dragEnterEvent(QDragEnterEvent* event) {
+    if (event->mimeData()->hasFormat("application/x-niceterm-pane") ||
+        event->mimeData()->hasFormat("application/x-niceterm-tab")) {
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
+    }
+}
 
+void TabManager::dragMoveEvent(QDragMoveEvent* event) {
+    if (event->mimeData()->hasFormat("application/x-niceterm-pane") ||
+        event->mimeData()->hasFormat("application/x-niceterm-tab")) {
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
+    }
+}
+
+void TabManager::dropEvent(QDropEvent* event) {
+    if (event->mimeData()->hasFormat("application/x-niceterm-pane")) {
+        QByteArray data = event->mimeData()->data("application/x-niceterm-pane");
+        QDataStream ds(data);
+        quintptr ptrVal = 0;
+        ds >> ptrVal;
+        auto pane = reinterpret_cast<TerminalPane*>(ptrVal);
+        if (pane) {
+            detachPaneToNewTab(pane);
+            event->acceptProposedAction();
+            return;
+        }
+    } else if (event->mimeData()->hasFormat("application/x-niceterm-tab")) {
+        QByteArray data = event->mimeData()->data("application/x-niceterm-tab");
+        QDataStream ds(data);
+        int srcTabIndex = -1;
+        quintptr ptrVal = 0;
+        ds >> srcTabIndex >> ptrVal;
+        if (srcTabIndex >= 0 && srcTabIndex < count()) {
+            tabBar()->moveTab(srcTabIndex, count() - 1);
+            event->acceptProposedAction();
+            return;
+        }
+    }
+    event->ignore();
+}
+
+bool TabManager::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == m_newTabBtn) {
+        if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove) {
+            auto de = static_cast<QDropEvent*>(event);
+            if (de->mimeData()->hasFormat("application/x-niceterm-pane") ||
+                de->mimeData()->hasFormat("application/x-niceterm-tab")) {
+                de->acceptProposedAction();
+                return true;
+            }
+        } else if (event->type() == QEvent::Drop) {
+            auto de = static_cast<QDropEvent*>(event);
+            dropEvent(de);
+            return true;
+        }
+    }
+    return QTabWidget::eventFilter(watched, event);
+}
+
+} // namespace NiceTerm

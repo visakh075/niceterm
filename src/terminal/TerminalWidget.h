@@ -15,6 +15,7 @@ public:
     explicit TerminalWidget(QWidget* parent = nullptr);
 
     void applyConfig(const SessionConfig& config);
+    void applyThemeFont();
     VtParser* parser() { return &m_parser; }
 
     void appendData(const QByteArray& data);

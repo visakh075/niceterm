@@ -36,6 +36,13 @@ private slots:
         cfg.extraOptions = QStringList{"StrictHostKeyChecking=accept-new", "ServerAliveInterval=30"};
 
         QJsonObject json = cfg.toJson();
+        // Sensitive credentials must be encrypted in JSON serialization
+        QVERIFY(json.contains("encrypted"));
+        QVERIFY(json["encrypted"].toBool());
+        QVERIFY(json.contains("encryptedData"));
+        QVERIFY(!json.contains("password")); // Password must not be exposed in cleartext!
+        QVERIFY(!json.contains("totpSecret"));
+
         SessionConfig restored = SessionConfig::fromJson(json);
 
         QCOMPARE(restored.id, cfg.id);
@@ -144,6 +151,117 @@ private slots:
         QCOMPARE(reloaded.size(), 1);
         QCOMPARE(reloaded[0].host, QString("10.0.0.50"));
         QCOMPARE(reloaded[0].password, QString("InitialPassword123!"));
+    }
+
+    void testAes256GcmCryptoHelper() {
+        QString original = "SuperSecretPassword!@#123";
+        QString encrypted = CryptoHelper::encryptString(original);
+        QVERIFY(CryptoHelper::isEncrypted(encrypted));
+        QVERIFY(!encrypted.contains(original));
+
+        QString decrypted = CryptoHelper::decryptString(encrypted);
+        QCOMPARE(decrypted, original);
+
+        // Custom master key
+        QString customPass = "MyStrongMasterKey2026!";
+        QString encWithCustom = CryptoHelper::encryptString(original, customPass);
+        QVERIFY(CryptoHelper::isEncrypted(encWithCustom));
+        QCOMPARE(CryptoHelper::decryptString(encWithCustom, customPass), original);
+
+        // Decryption with wrong key must fail safely
+        QString wrongDec = CryptoHelper::decryptString(encWithCustom, "WrongPassword");
+        QVERIFY(wrongDec.isEmpty());
+
+        // Tamper detection: modifying 1 character in ciphertext must fail GCM tag verification
+        QString tampered = encWithCustom;
+        int lastIdx = tampered.size() - 2;
+        tampered[lastIdx] = (tampered[lastIdx] == 'A') ? 'B' : 'A';
+        QVERIFY(CryptoHelper::decryptString(tampered, customPass).isEmpty());
+    }
+
+    void testDiskEncryptionProtection() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QString filePath = tempDir.path() + "/sessions.json";
+
+        ConfigManager cm;
+        QVERIFY(cm.load(filePath));
+
+        SessionConfig secCfg;
+        secCfg.id = "sec-ssh-1";
+        secCfg.name = "Vault Node";
+        secCfg.protocol = "SSH";
+        secCfg.host = "192.168.10.99";
+        secCfg.username = "root";
+        secCfg.password = "ClassifiedSecret987!";
+        secCfg.totpSecret = "JBSWY3DPEHPK3PXP";
+        cm.addSession(secCfg);
+
+        // Read raw disk file
+        QFile file(filePath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QByteArray diskBytes = file.readAll();
+        file.close();
+
+        // Plaintext secrets MUST NOT appear anywhere on disk!
+        QVERIFY(!diskBytes.contains("ClassifiedSecret987!"));
+        QVERIFY(!diskBytes.contains("JBSWY3DPEHPK3PXP"));
+        QVERIFY(diskBytes.contains("enc:v1:"));
+        QVERIFY(diskBytes.contains("\"encrypted\": true"));
+
+        // Reload via ConfigManager and verify all secrets are intact in memory
+        ConfigManager cm2;
+        QVERIFY(cm2.load(filePath));
+        QVERIFY(cm2.hasSession("sec-ssh-1"));
+        SessionConfig loaded = cm2.getSession("sec-ssh-1");
+        QCOMPARE(loaded.password, QString("ClassifiedSecret987!"));
+        QCOMPARE(loaded.totpSecret, QString("JBSWY3DPEHPK3PXP"));
+        QCOMPARE(loaded.host, QString("192.168.10.99"));
+    }
+
+    void testLegacyCleartextConfigMigration() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QString filePath = tempDir.path() + "/legacy_sessions.json";
+
+        // Manually write legacy cleartext v1 sessions.json
+        QJsonObject legacySess;
+        legacySess["id"] = "legacy-1";
+        legacySess["name"] = "Old Server";
+        legacySess["protocol"] = "SSH";
+        legacySess["host"] = "legacy.corp.internal";
+        legacySess["port"] = 22;
+        legacySess["username"] = "admin";
+        legacySess["password"] = "OldCleartextSecret456";
+
+        QJsonArray sessArr;
+        sessArr.append(legacySess);
+
+        QJsonObject root;
+        root["folders"] = QJsonArray();
+        root["sessions"] = sessArr;
+
+        QFile file(filePath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(root).toJson());
+        file.close();
+
+        // Load into ConfigManager
+        ConfigManager cm;
+        QVERIFY(cm.load(filePath));
+        QVERIFY(cm.hasSession("legacy-1"));
+        QCOMPARE(cm.getSession("legacy-1").password, QString("OldCleartextSecret456"));
+
+        // Resave and verify migrated to encrypted storage
+        QVERIFY(cm.save());
+
+        QFile recheck(filePath);
+        QVERIFY(recheck.open(QIODevice::ReadOnly));
+        QByteArray updatedBytes = recheck.readAll();
+        recheck.close();
+
+        QVERIFY(!updatedBytes.contains("OldCleartextSecret456"));
+        QVERIFY(updatedBytes.contains("enc:v1:"));
     }
 };
 

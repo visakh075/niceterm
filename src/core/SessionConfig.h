@@ -5,7 +5,9 @@
 #include <QStringList>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QUuid>
+#include "CryptoHelper.h"
 
 namespace NiceTerm {
 
@@ -68,19 +70,83 @@ struct SessionConfig {
     QString logMode = "Plain"; // "Plain", "Raw", "Timestamped"
     bool logAppend = true;
 
-    QJsonObject toJson() const {
+    QJsonObject toJson(bool encryptSecrets = true) const {
         QJsonObject obj;
         obj["id"] = id;
         obj["name"] = name;
         obj["folder"] = folder;
         obj["protocol"] = protocol;
 
-        // SSH
+        if (encryptSecrets && protocol == "SSH") {
+            // Bundle all SSH connection details and credentials into encrypted envelope
+            QJsonObject sshData;
+            sshData["host"] = host;
+            sshData["port"] = port;
+            sshData["username"] = username;
+            sshData["authType"] = authType;
+            sshData["password"] = password;
+            sshData["initialCommand"] = initialCommand;
+            sshData["keyPath"] = keyPath;
+            sshData["keepaliveInterval"] = keepaliveInterval;
+
+            // Advanced SSH & Proxy
+            sshData["proxyType"] = proxyType;
+            sshData["proxyJump"] = proxyJump;
+            sshData["proxyCommand"] = proxyCommand;
+            sshData["customConfigFile"] = customConfigFile;
+            sshData["forwardAgent"] = forwardAgent;
+            sshData["compression"] = compression;
+            sshData["localForward"] = localForward;
+            sshData["remoteForward"] = remoteForward;
+            sshData["dynamicForward"] = dynamicForward;
+
+            QJsonArray lfArr;
+            for (const auto& lf : localForwards) lfArr.append(lf);
+            sshData["localForwards"] = lfArr;
+
+            QJsonArray rfArr;
+            for (const auto& rf : remoteForwards) rfArr.append(rf);
+            sshData["remoteForwards"] = rfArr;
+
+            QJsonArray optsArray;
+            for (const auto& opt : extraOptions) optsArray.append(opt);
+            sshData["extraOptions"] = optsArray;
+
+            // 2FA / TOTP
+            sshData["totpSecret"] = totpSecret;
+            sshData["autoSubmit2Fa"] = autoSubmit2Fa;
+            sshData["showGui2FaPrompt"] = showGui2FaPrompt;
+
+            // Terminal
+            sshData["fontFamily"] = fontFamily;
+            sshData["fontSize"] = fontSize;
+            sshData["colorScheme"] = colorScheme;
+            sshData["terminalType"] = terminalType;
+            sshData["scrollbackLines"] = scrollbackLines;
+            sshData["cursorBlink"] = cursorBlink;
+            sshData["cursorShape"] = cursorShape;
+
+            // Logging
+            sshData["autoLog"] = autoLog;
+            sshData["logDirectory"] = logDirectory;
+            sshData["logFileNamePattern"] = logFileNamePattern;
+            sshData["logMode"] = logMode;
+            sshData["logAppend"] = logAppend;
+
+            QJsonDocument doc(sshData);
+            QString cipher = CryptoHelper::encrypt(doc.toJson(QJsonDocument::Compact));
+
+            obj["encrypted"] = true;
+            obj["encryptedData"] = cipher;
+            return obj;
+        }
+
+        // Standard serialization (or non-SSH)
         obj["host"] = host;
         obj["port"] = port;
         obj["username"] = username;
         obj["authType"] = authType;
-        obj["password"] = password;
+        obj["password"] = encryptSecrets ? CryptoHelper::encryptString(password) : password;
         obj["initialCommand"] = initialCommand;
         obj["keyPath"] = keyPath;
         obj["keepaliveInterval"] = keepaliveInterval;
@@ -111,7 +177,7 @@ struct SessionConfig {
         obj["extraOptions"] = optsArray;
 
         // 2FA / TOTP
-        obj["totpSecret"] = totpSecret;
+        obj["totpSecret"] = encryptSecrets ? CryptoHelper::encryptString(totpSecret) : totpSecret;
         obj["autoSubmit2Fa"] = autoSubmit2Fa;
         obj["showGui2FaPrompt"] = showGui2FaPrompt;
 
@@ -149,27 +215,42 @@ struct SessionConfig {
         if (obj.contains("folder")) cfg.folder = obj["folder"].toString();
         if (obj.contains("protocol")) cfg.protocol = obj["protocol"].toString();
 
-        if (obj.contains("host")) cfg.host = obj["host"].toString();
-        if (obj.contains("port")) cfg.port = obj["port"].toInt(22);
-        if (obj.contains("username")) cfg.username = obj["username"].toString();
-        if (obj.contains("authType")) cfg.authType = obj["authType"].toString();
-        if (obj.contains("password")) cfg.password = obj["password"].toString();
-        if (obj.contains("initialCommand")) cfg.initialCommand = obj["initialCommand"].toString();
-        if (obj.contains("keyPath")) cfg.keyPath = obj["keyPath"].toString();
-        if (obj.contains("keepaliveInterval")) cfg.keepaliveInterval = obj["keepaliveInterval"].toInt(60);
+        QJsonObject dataObj = obj;
+        if (obj.contains("encrypted") && obj["encrypted"].toBool() && obj.contains("encryptedData")) {
+            QString cipher = obj["encryptedData"].toString();
+            QByteArray plainBytes = CryptoHelper::decrypt(cipher);
+            if (!plainBytes.isEmpty()) {
+                QJsonDocument doc = QJsonDocument::fromJson(plainBytes);
+                if (doc.isObject()) {
+                    dataObj = doc.object();
+                }
+            }
+        }
 
-        if (obj.contains("proxyType")) cfg.proxyType = obj["proxyType"].toString();
-        if (obj.contains("proxyJump")) cfg.proxyJump = obj["proxyJump"].toString();
-        if (obj.contains("proxyCommand")) cfg.proxyCommand = obj["proxyCommand"].toString();
-        if (obj.contains("customConfigFile")) cfg.customConfigFile = obj["customConfigFile"].toString();
-        if (obj.contains("forwardAgent")) cfg.forwardAgent = obj["forwardAgent"].toBool(false);
-        if (obj.contains("compression")) cfg.compression = obj["compression"].toBool(false);
-        if (obj.contains("localForward")) cfg.localForward = obj["localForward"].toString();
-        if (obj.contains("remoteForward")) cfg.remoteForward = obj["remoteForward"].toString();
-        if (obj.contains("dynamicForward")) cfg.dynamicForward = obj["dynamicForward"].toString();
+        if (dataObj.contains("host")) cfg.host = dataObj["host"].toString();
+        if (dataObj.contains("port")) cfg.port = dataObj["port"].toInt(22);
+        if (dataObj.contains("username")) cfg.username = dataObj["username"].toString();
+        if (dataObj.contains("authType")) cfg.authType = dataObj["authType"].toString();
+        if (dataObj.contains("password")) {
+            QString pass = dataObj["password"].toString();
+            cfg.password = CryptoHelper::isEncrypted(pass) ? CryptoHelper::decryptString(pass) : pass;
+        }
+        if (dataObj.contains("initialCommand")) cfg.initialCommand = dataObj["initialCommand"].toString();
+        if (dataObj.contains("keyPath")) cfg.keyPath = dataObj["keyPath"].toString();
+        if (dataObj.contains("keepaliveInterval")) cfg.keepaliveInterval = dataObj["keepaliveInterval"].toInt(60);
 
-        if (obj.contains("localForwards") && obj["localForwards"].isArray()) {
-            for (const auto& v : obj["localForwards"].toArray()) {
+        if (dataObj.contains("proxyType")) cfg.proxyType = dataObj["proxyType"].toString();
+        if (dataObj.contains("proxyJump")) cfg.proxyJump = dataObj["proxyJump"].toString();
+        if (dataObj.contains("proxyCommand")) cfg.proxyCommand = dataObj["proxyCommand"].toString();
+        if (dataObj.contains("customConfigFile")) cfg.customConfigFile = dataObj["customConfigFile"].toString();
+        if (dataObj.contains("forwardAgent")) cfg.forwardAgent = dataObj["forwardAgent"].toBool(false);
+        if (dataObj.contains("compression")) cfg.compression = dataObj["compression"].toBool(false);
+        if (dataObj.contains("localForward")) cfg.localForward = dataObj["localForward"].toString();
+        if (dataObj.contains("remoteForward")) cfg.remoteForward = dataObj["remoteForward"].toString();
+        if (dataObj.contains("dynamicForward")) cfg.dynamicForward = dataObj["dynamicForward"].toString();
+
+        if (dataObj.contains("localForwards") && dataObj["localForwards"].isArray()) {
+            for (const auto& v : dataObj["localForwards"].toArray()) {
                 QString s = v.toString().trimmed();
                 if (!s.isEmpty() && !cfg.localForwards.contains(s)) cfg.localForwards.append(s);
             }
@@ -181,8 +262,8 @@ struct SessionConfig {
             }
         }
 
-        if (obj.contains("remoteForwards") && obj["remoteForwards"].isArray()) {
-            for (const auto& v : obj["remoteForwards"].toArray()) {
+        if (dataObj.contains("remoteForwards") && dataObj["remoteForwards"].isArray()) {
+            for (const auto& v : dataObj["remoteForwards"].toArray()) {
                 QString s = v.toString().trimmed();
                 if (!s.isEmpty() && !cfg.remoteForwards.contains(s)) cfg.remoteForwards.append(s);
             }
@@ -194,38 +275,41 @@ struct SessionConfig {
             }
         }
 
-        if (obj.contains("extraOptions") && obj["extraOptions"].isArray()) {
-            QJsonArray arr = obj["extraOptions"].toArray();
+        if (dataObj.contains("extraOptions") && dataObj["extraOptions"].isArray()) {
+            QJsonArray arr = dataObj["extraOptions"].toArray();
             cfg.extraOptions.clear();
             for (const auto& v : arr) {
                 cfg.extraOptions.append(v.toString());
             }
         }
 
-        if (obj.contains("totpSecret")) cfg.totpSecret = obj["totpSecret"].toString();
-        if (obj.contains("autoSubmit2Fa")) cfg.autoSubmit2Fa = obj["autoSubmit2Fa"].toBool(false);
-        if (obj.contains("showGui2FaPrompt")) cfg.showGui2FaPrompt = obj["showGui2FaPrompt"].toBool(true);
+        if (dataObj.contains("totpSecret")) {
+            QString secret = dataObj["totpSecret"].toString();
+            cfg.totpSecret = CryptoHelper::isEncrypted(secret) ? CryptoHelper::decryptString(secret) : secret;
+        }
+        if (dataObj.contains("autoSubmit2Fa")) cfg.autoSubmit2Fa = dataObj["autoSubmit2Fa"].toBool(false);
+        if (dataObj.contains("showGui2FaPrompt")) cfg.showGui2FaPrompt = dataObj["showGui2FaPrompt"].toBool(true);
 
-        if (obj.contains("portName")) cfg.portName = obj["portName"].toString();
-        if (obj.contains("baudRate")) cfg.baudRate = obj["baudRate"].toInt(115200);
-        if (obj.contains("dataBits")) cfg.dataBits = obj["dataBits"].toInt(8);
-        if (obj.contains("parity")) cfg.parity = obj["parity"].toString();
-        if (obj.contains("stopBits")) cfg.stopBits = obj["stopBits"].toString();
-        if (obj.contains("flowControl")) cfg.flowControl = obj["flowControl"].toString();
+        if (dataObj.contains("portName")) cfg.portName = dataObj["portName"].toString();
+        if (dataObj.contains("baudRate")) cfg.baudRate = dataObj["baudRate"].toInt(115200);
+        if (dataObj.contains("dataBits")) cfg.dataBits = dataObj["dataBits"].toInt(8);
+        if (dataObj.contains("parity")) cfg.parity = dataObj["parity"].toString();
+        if (dataObj.contains("stopBits")) cfg.stopBits = dataObj["stopBits"].toString();
+        if (dataObj.contains("flowControl")) cfg.flowControl = dataObj["flowControl"].toString();
 
-        if (obj.contains("fontFamily")) cfg.fontFamily = obj["fontFamily"].toString();
-        if (obj.contains("fontSize")) cfg.fontSize = obj["fontSize"].toInt(11);
-        if (obj.contains("colorScheme")) cfg.colorScheme = obj["colorScheme"].toString();
-        if (obj.contains("terminalType")) cfg.terminalType = obj["terminalType"].toString();
-        if (obj.contains("scrollbackLines")) cfg.scrollbackLines = obj["scrollbackLines"].toInt(10000);
-        if (obj.contains("cursorBlink")) cfg.cursorBlink = obj["cursorBlink"].toBool(true);
-        if (obj.contains("cursorShape")) cfg.cursorShape = obj["cursorShape"].toString();
+        if (dataObj.contains("fontFamily")) cfg.fontFamily = dataObj["fontFamily"].toString();
+        if (dataObj.contains("fontSize")) cfg.fontSize = dataObj["fontSize"].toInt(11);
+        if (dataObj.contains("colorScheme")) cfg.colorScheme = dataObj["colorScheme"].toString();
+        if (dataObj.contains("terminalType")) cfg.terminalType = dataObj["terminalType"].toString();
+        if (dataObj.contains("scrollbackLines")) cfg.scrollbackLines = dataObj["scrollbackLines"].toInt(10000);
+        if (dataObj.contains("cursorBlink")) cfg.cursorBlink = dataObj["cursorBlink"].toBool(true);
+        if (dataObj.contains("cursorShape")) cfg.cursorShape = dataObj["cursorShape"].toString();
 
-        if (obj.contains("autoLog")) cfg.autoLog = obj["autoLog"].toBool(false);
-        if (obj.contains("logDirectory")) cfg.logDirectory = obj["logDirectory"].toString();
-        if (obj.contains("logFileNamePattern")) cfg.logFileNamePattern = obj["logFileNamePattern"].toString();
-        if (obj.contains("logMode")) cfg.logMode = obj["logMode"].toString();
-        if (obj.contains("logAppend")) cfg.logAppend = obj["logAppend"].toBool(true);
+        if (dataObj.contains("autoLog")) cfg.autoLog = dataObj["autoLog"].toBool(false);
+        if (dataObj.contains("logDirectory")) cfg.logDirectory = dataObj["logDirectory"].toString();
+        if (dataObj.contains("logFileNamePattern")) cfg.logFileNamePattern = dataObj["logFileNamePattern"].toString();
+        if (dataObj.contains("logMode")) cfg.logMode = dataObj["logMode"].toString();
+        if (dataObj.contains("logAppend")) cfg.logAppend = dataObj["logAppend"].toBool(true);
 
         return cfg;
     }
