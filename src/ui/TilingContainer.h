@@ -46,6 +46,7 @@ signals:
 
 private:
     void rebuildLayout();
+    void distributeEqualSplitterSizes(QSplitter* splitter);
     void wirePaneSignals(TerminalPane* pane);
 
     QList<TerminalPane*> m_panes;

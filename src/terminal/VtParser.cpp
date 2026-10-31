@@ -274,6 +274,11 @@ void VtParser::processByte(quint8 byte) {
             m_currentCell = m_defaultCell;
             m_decLineDrawing = false;
             m_cursorKeysApplicationMode = false;
+            m_mouseTracking = MouseTrackingMode::None;
+            m_mouseFormat = MouseFormat::LegacyX10;
+            m_focusReporting = false;
+            m_alternateScroll = true;
+            emit mouseTrackingChanged(m_mouseTracking);
             m_state = State_Normal;
         } else {
             m_state = State_Normal;
@@ -448,53 +453,88 @@ void VtParser::handleCsiCommand(char command) {
 
     if (m_csiPrefix == '?') {
         // DEC Private Modes
-        if (command == 'h') { // Set mode
-            if (p1 == 1) { // DECCKM: Application Cursor Keys Mode
-                m_cursorKeysApplicationMode = true;
-            } else if (p1 == 7) { // DECAWM: Auto-wrap mode
-                m_autoWrap = true;
-            } else if (p1 == 12) { // att610: Start blinking cursor
-                emit cursorStyleChanged("", true);
-            } else if (p1 == 25) { // DECTCEM: Show cursor
-                m_cursorVisible = true;
-            } else if (p1 == 2004) { // Bracketed Paste Mode
-                m_bracketedPasteMode = true;
-            } else if (p1 == 2026) { // Synchronized output mode
-                m_syncUpdateMode = true;
-            } else if (p1 == 1049) { // Alternate Screen Buffer with cursor save
-                m_savedCursorRow = m_cursorRow;
-                m_savedCursorCol = m_cursorCol;
-                m_useAltScreen = true;
-                for (int r = 0; r < m_rows; ++r) {
-                    if (m_altScreen[r].size() == m_cols) {
-                        for (int c = 0; c < m_cols; ++c) m_altScreen[r][c] = m_defaultCell;
-                    } else {
-                        m_altScreen[r] = createEmptyLine();
+        int count = std::max(1, m_csiParamCount);
+        for (int i = 0; i < count; ++i) {
+            int mode = csiParam(i, 0);
+            if (command == 'h') { // Set mode
+                if (mode == 1) { // DECCKM: Application Cursor Keys Mode
+                    m_cursorKeysApplicationMode = true;
+                } else if (mode == 7) { // DECAWM: Auto-wrap mode
+                    m_autoWrap = true;
+                } else if (mode == 9) { // SET_X10_MOUSE
+                    m_mouseTracking = MouseTrackingMode::X10;
+                    emit mouseTrackingChanged(m_mouseTracking);
+                } else if (mode == 12) { // att610: Start blinking cursor
+                    emit cursorStyleChanged("", true);
+                } else if (mode == 25) { // DECTCEM: Show cursor
+                    m_cursorVisible = true;
+                } else if (mode == 1000) { // SET_VT200_MOUSE (Normal tracking)
+                    m_mouseTracking = MouseTrackingMode::Normal;
+                    emit mouseTrackingChanged(m_mouseTracking);
+                } else if (mode == 1002) { // SET_BTN_EVENT_MOUSE (Button-event / drag tracking)
+                    m_mouseTracking = MouseTrackingMode::ButtonEvent;
+                    emit mouseTrackingChanged(m_mouseTracking);
+                } else if (mode == 1003) { // SET_ANY_EVENT_MOUSE (Any-event tracking)
+                    m_mouseTracking = MouseTrackingMode::AnyEvent;
+                    emit mouseTrackingChanged(m_mouseTracking);
+                } else if (mode == 1004) { // SET_FOCUS_EVENT_MOUSE
+                    m_focusReporting = true;
+                } else if (mode == 1005) { // SET_UTF8_EXT_MODE_MOUSE
+                    m_mouseFormat = MouseFormat::Utf8;
+                } else if (mode == 1006) { // SET_SGR_EXT_MODE_MOUSE
+                    m_mouseFormat = MouseFormat::Sgr;
+                } else if (mode == 1007) { // SET_ALTERNATE_SCROLL
+                    m_alternateScroll = true;
+                } else if (mode == 1015) { // SET_URXVT_EXT_MODE_MOUSE
+                    m_mouseFormat = MouseFormat::Urxvt;
+                } else if (mode == 2004) { // Bracketed Paste Mode
+                    m_bracketedPasteMode = true;
+                } else if (mode == 2026) { // Synchronized output mode
+                    m_syncUpdateMode = true;
+                } else if (mode == 1049) { // Alternate Screen Buffer with cursor save
+                    m_savedCursorRow = m_cursorRow;
+                    m_savedCursorCol = m_cursorCol;
+                    m_useAltScreen = true;
+                    for (int r = 0; r < m_rows; ++r) {
+                        if (m_altScreen[r].size() == m_cols) {
+                            for (int c = 0; c < m_cols; ++c) m_altScreen[r][c] = m_defaultCell;
+                        } else {
+                            m_altScreen[r] = createEmptyLine();
+                        }
                     }
+                } else if (mode == 47 || mode == 1047) {
+                    m_useAltScreen = true;
                 }
-            } else if (p1 == 47 || p1 == 1047) {
-                m_useAltScreen = true;
-            }
-        } else if (command == 'l') { // Reset mode
-            if (p1 == 1) { // DECCKM: Normal Cursor Keys Mode
-                m_cursorKeysApplicationMode = false;
-            } else if (p1 == 7) { // DECAWM: Disable auto-wrap mode
-                m_autoWrap = false;
-            } else if (p1 == 12) { // att610: Stop blinking cursor
-                emit cursorStyleChanged("", false);
-            } else if (p1 == 25) { // DECTCEM: Hide cursor
-                m_cursorVisible = false;
-            } else if (p1 == 2004) { // Bracketed Paste Mode
-                m_bracketedPasteMode = false;
-            } else if (p1 == 2026) { // Synchronized output mode
-                m_syncUpdateMode = false;
-            } else if (p1 == 1049) { // Restore primary buffer and cursor
-                m_useAltScreen = false;
-                m_cursorRow = m_savedCursorRow;
-                m_cursorCol = m_savedCursorCol;
-                clampCursor();
-            } else if (p1 == 47 || p1 == 1047) {
-                m_useAltScreen = false;
+            } else if (command == 'l') { // Reset mode
+                if (mode == 1) { // DECCKM: Normal Cursor Keys Mode
+                    m_cursorKeysApplicationMode = false;
+                } else if (mode == 7) { // DECAWM: Disable auto-wrap mode
+                    m_autoWrap = false;
+                } else if (mode == 9 || mode == 1000 || mode == 1002 || mode == 1003) {
+                    m_mouseTracking = MouseTrackingMode::None;
+                    emit mouseTrackingChanged(m_mouseTracking);
+                } else if (mode == 12) { // att610: Stop blinking cursor
+                    emit cursorStyleChanged("", false);
+                } else if (mode == 25) { // DECTCEM: Hide cursor
+                    m_cursorVisible = false;
+                } else if (mode == 1004) { // Disable focus reporting
+                    m_focusReporting = false;
+                } else if (mode == 1005 || mode == 1006 || mode == 1015) {
+                    m_mouseFormat = MouseFormat::LegacyX10;
+                } else if (mode == 1007) { // Disable alternate scroll
+                    m_alternateScroll = false;
+                } else if (mode == 2004) { // Bracketed Paste Mode
+                    m_bracketedPasteMode = false;
+                } else if (mode == 2026) { // Synchronized output mode
+                    m_syncUpdateMode = false;
+                } else if (mode == 1049) { // Restore primary buffer and cursor
+                    m_useAltScreen = false;
+                    m_cursorRow = m_savedCursorRow;
+                    m_cursorCol = m_savedCursorCol;
+                    clampCursor();
+                } else if (mode == 47 || mode == 1047) {
+                    m_useAltScreen = false;
+                }
             }
         }
         return;

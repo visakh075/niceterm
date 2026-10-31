@@ -57,6 +57,44 @@ private slots:
         QCOMPARE(container.currentTilingMethod(), TilingMethod::OnePlusTwo);
     }
 
+    void testSplitResizingToHalf() {
+        TilingContainer container;
+        container.resize(1000, 600);
+
+        SessionConfig cfg;
+        cfg.name = "Original Pane";
+        cfg.protocol = "Mock";
+
+        auto pane1 = container.createAndAddPane(cfg);
+        QCOMPARE(container.paneCount(), 1);
+
+        // Split vertically side-by-side (orientation: Qt::Horizontal)
+        auto pane2 = container.splitPane(pane1, Qt::Horizontal);
+        QVERIFY(pane2 != nullptr);
+        QCOMPARE(container.paneCount(), 2);
+
+        auto rootSplitter = container.findChild<QSplitter*>();
+        QVERIFY(rootSplitter != nullptr);
+        QCOMPARE(rootSplitter->orientation(), Qt::Horizontal);
+
+        QList<int> sizes = rootSplitter->sizes();
+        QCOMPARE(sizes.size(), 2);
+        // Both panes must be sized equally to half (within 2px handle/integer division delta)
+        QVERIFY(qAbs(sizes[0] - sizes[1]) <= 2);
+        QVERIFY(sizes[0] > 0);
+        QVERIFY(sizes[1] > 0);
+
+        // Split horizontally top-and-bottom (orientation: Qt::Vertical)
+        container.applyTilingMethod(TilingMethod::SplitHorizontal);
+        QCOMPARE(rootSplitter->orientation(), Qt::Vertical);
+
+        sizes = rootSplitter->sizes();
+        QCOMPARE(sizes.size(), 2);
+        QVERIFY(qAbs(sizes[0] - sizes[1]) <= 2);
+        QVERIFY(sizes[0] > 0);
+        QVERIFY(sizes[1] > 0);
+    }
+
     void testPaneCloseButton() {
         TilingContainer container;
         SessionConfig cfg1;

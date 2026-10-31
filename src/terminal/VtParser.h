@@ -10,6 +10,21 @@
 
 namespace NiceTerm {
 
+enum class MouseTrackingMode {
+    None,
+    X10,         // Mode 9: Button press only
+    Normal,      // Mode 1000: Button press & release
+    ButtonEvent, // Mode 1002: Button press, release, motion while button pressed
+    AnyEvent     // Mode 1003: Button press, release, all motion
+};
+
+enum class MouseFormat {
+    LegacyX10,   // Default: \x1b[M<Cb+32><Cx+32><Cy+32>
+    Utf8,        // Mode 1005: UTF-8 encoded coordinates
+    Sgr,         // Mode 1006: \x1b[<Cb;Cx;CyM / m
+    Urxvt        // Mode 1015: \x1b[<Cb+32>;Cx;CyM
+};
+
 class VtParser : public QObject {
     Q_OBJECT
 public:
@@ -30,6 +45,12 @@ public:
     bool isAutoWrap() const { return m_autoWrap; }
     QString currentDirectory() const { return m_currentDirectory; }
 
+    MouseTrackingMode mouseTracking() const { return m_mouseTracking; }
+    MouseFormat mouseFormat() const { return m_mouseFormat; }
+    bool isFocusReporting() const { return m_focusReporting; }
+    bool isAlternateScroll() const { return m_alternateScroll; }
+    bool isUsingAltScreen() const { return m_useAltScreen; }
+
     int scrollbackCount() const { return static_cast<int>(m_scrollback.size()); }
     const TerminalLine& getScreenLine(int row) const;
     const TerminalLine& getScrollbackLine(int index) const;
@@ -48,6 +69,7 @@ signals:
     void cursorStyleChanged(const QString& shape, bool blink);
     void currentDirectoryChanged(const QString& path);
     void clipboardWriteRequested(const QString& text);
+    void mouseTrackingChanged(NiceTerm::MouseTrackingMode mode);
 
 private:
     enum ParserState {
@@ -112,6 +134,12 @@ private:
     QVector<TerminalLine> m_altScreen;
     bool m_useAltScreen = false;
     std::deque<TerminalLine> m_scrollback;
+
+    // Mouse Tracking Modes & Protocols
+    MouseTrackingMode m_mouseTracking = MouseTrackingMode::None;
+    MouseFormat m_mouseFormat = MouseFormat::LegacyX10;
+    bool m_focusReporting = false;
+    bool m_alternateScroll = true;
 
     // Streaming UTF-8 state decoder
     char32_t m_utf8Codepoint = 0;

@@ -32,6 +32,9 @@ public:
     void toggleLogging();
     void startLoggingWithDialog();
 
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+
 signals:
     void duplicateRequested(TerminalPane* pane);
     void splitRequested(TerminalPane* pane, Qt::Orientation orientation);

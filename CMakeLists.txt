@@ -139,3 +139,8 @@ add_executable(test_escape_filtering tests/test_escape_filtering.cpp)
 target_link_libraries(test_escape_filtering PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME test_escape_filtering COMMAND test_escape_filtering)
 set_tests_properties(test_escape_filtering PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(test_mouse_tracking tests/test_mouse_tracking.cpp)
+target_link_libraries(test_mouse_tracking PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME test_mouse_tracking COMMAND test_mouse_tracking)
+set_tests_properties(test_mouse_tracking PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

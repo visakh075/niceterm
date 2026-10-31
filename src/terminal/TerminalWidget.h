@@ -26,6 +26,9 @@ public:
     int terminalRows() const { return m_parser.rows(); }
     int terminalCols() const { return m_parser.cols(); }
 
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+
 signals:
     void sendData(const QByteArray& data);
     void terminalResized(int rows, int cols);
@@ -33,6 +36,8 @@ signals:
     void currentDirectoryChanged(const QString& path);
 
 protected:
+    bool event(QEvent* event) override;
+    bool focusNextPrevChild(bool next) override;
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
@@ -54,6 +59,8 @@ private:
     void updateScrollBar();
     QPoint pixelToCell(const QPoint& pt) const;
     QString getSelectedText() const;
+    QByteArray encodeMouseEvent(int button, bool isRelease, bool isMotion, const QPoint& cell, Qt::KeyboardModifiers modifiers);
+    int mouseButtonCode(Qt::MouseButton btn) const;
 
     VtParser m_parser;
     QScrollBar* m_scrollBar = nullptr;
@@ -82,6 +89,10 @@ private:
     QPoint m_selectionEnd;   // (col, absoluteLine)
 
     int m_scrollOffset = 0; // 0 = at bottom (live screen)
+
+    // Mouse Tracking state
+    QPoint m_lastReportedCell = QPoint(-1, -1);
+    Qt::MouseButton m_pressedMouseButton = Qt::NoButton;
 };
 
 } // namespace NiceTerm

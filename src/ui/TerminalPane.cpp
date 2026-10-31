@@ -63,6 +63,7 @@ TerminalPane::~TerminalPane() {
 void TerminalPane::setupUi() {
     setObjectName("terminalPane");
     setAttribute(Qt::WA_StyledBackground, true);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
     auto mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(1, 1, 1, 1);
@@ -122,6 +123,7 @@ void TerminalPane::setupUi() {
     // Live 2FA / TOTP Button (if configured)
     if (!m_config.totpSecret.isEmpty()) {
         m_totpBtn = new QToolButton(m_headerWidget);
+        m_totpBtn->setFocusPolicy(Qt::NoFocus);
         m_totpBtn->setIcon(IconHelper::sshIcon());
         m_totpBtn->setStyleSheet(Theme::paneTotpButtonStyle());
         m_totpBtn->setToolTip("Click to send live 2FA verification code to session");
@@ -145,6 +147,7 @@ void TerminalPane::setupUi() {
     // Helper for sleek icon buttons
     auto makeIconButton = [this, headerLayout](const QIcon& icon, const QString& tooltip) -> QToolButton* {
         auto btn = new QToolButton(m_headerWidget);
+        btn->setFocusPolicy(Qt::NoFocus);
         btn->setIcon(icon);
         btn->setIconSize(QSize(14, 14));
         btn->setFixedSize(22, 22);
@@ -180,6 +183,7 @@ void TerminalPane::setupUi() {
     // Close Button with distinct red-hover style
     m_closeBtn = new QToolButton(m_headerWidget);
     m_closeBtn->setObjectName("paneCloseButton");
+    m_closeBtn->setFocusPolicy(Qt::NoFocus);
     m_closeBtn->setIcon(IconHelper::closeIcon(QColor(190, 190, 190)));
     m_closeBtn->setIconSize(QSize(12, 12));
     m_closeBtn->setFixedSize(22, 22);
@@ -203,6 +207,22 @@ void TerminalPane::setActivePane(bool active) {
     if (active) {
         m_terminalWidget->setFocus();
     }
+}
+
+QSize TerminalPane::sizeHint() const {
+    if (m_terminalWidget) {
+        QSize termHint = m_terminalWidget->sizeHint();
+        return QSize(termHint.width(), termHint.height() + 26);
+    }
+    return QSize(640, 426);
+}
+
+QSize TerminalPane::minimumSizeHint() const {
+    if (m_terminalWidget) {
+        QSize termMin = m_terminalWidget->minimumSizeHint();
+        return QSize(termMin.width(), termMin.height() + 26);
+    }
+    return QSize(100, 80);
 }
 
 void TerminalPane::paintEvent(QPaintEvent* event) {

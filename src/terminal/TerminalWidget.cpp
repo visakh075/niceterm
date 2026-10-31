@@ -15,6 +15,7 @@ TerminalWidget::TerminalWidget(QWidget* parent)
     : QWidget(parent)
 {
     setFocusPolicy(Qt::StrongFocus);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setAttribute(Qt::WA_InputMethodEnabled, true);
 
@@ -67,6 +68,10 @@ TerminalWidget::TerminalWidget(QWidget* parent)
     });
     connect(&m_parser, &VtParser::clipboardWriteRequested, this, [](const QString& text) {
         QApplication::clipboard()->setText(text);
+    });
+    connect(&m_parser, &VtParser::mouseTrackingChanged, this, [this](NiceTerm::MouseTrackingMode mode) {
+        setMouseTracking(mode == MouseTrackingMode::AnyEvent);
+        m_lastReportedCell = QPoint(-1, -1);
     });
 }
 
@@ -386,6 +391,33 @@ void TerminalWidget::paintEvent(QPaintEvent* event) {
     }
 }
 
+QSize TerminalWidget::sizeHint() const {
+    return QSize(static_cast<int>(m_cellWidth * m_parser.cols()),
+                 static_cast<int>(m_cellHeight * m_parser.rows()));
+}
+
+QSize TerminalWidget::minimumSizeHint() const {
+    return QSize(static_cast<int>(m_cellWidth * 10),
+                 static_cast<int>(m_cellHeight * 4));
+}
+
+bool TerminalWidget::event(QEvent* event) {
+    if (event->type() == QEvent::KeyPress) {
+        auto* keyEvent = static_cast<QKeyEvent*>(event);
+        if (keyEvent->key() == Qt::Key_Tab || keyEvent->key() == Qt::Key_Backtab) {
+            keyPressEvent(keyEvent);
+            return true;
+        }
+    }
+    return QWidget::event(event);
+}
+
+bool TerminalWidget::focusNextPrevChild(bool next) {
+    Q_UNUSED(next);
+    // Prevent Qt focus navigation on Tab/Backtab so terminal receives tab auto-completion
+    return false;
+}
+
 void TerminalWidget::keyPressEvent(QKeyEvent* event) {
     // Jump to live screen on typing
     if (m_scrollOffset > 0) {
@@ -642,7 +674,111 @@ void TerminalWidget::keyPressEvent(QKeyEvent* event) {
     }
 }
 
+int TerminalWidget::mouseButtonCode(Qt::MouseButton btn) const {
+    switch (btn) {
+    case Qt::LeftButton: return 0;
+    case Qt::MiddleButton: return 1;
+    case Qt::RightButton: return 2;
+    default: return 0;
+    }
+}
+
+QByteArray TerminalWidget::encodeMouseEvent(int button, bool isRelease, bool isMotion, const QPoint& cell, Qt::KeyboardModifiers modifiers) {
+    int cx = std::clamp(cell.x() + 1, 1, m_parser.cols());
+    int cy = std::clamp(cell.y() + 1, 1, m_parser.rows());
+
+    int mod = 0;
+    if (modifiers & Qt::ShiftModifier)   mod |= 4;
+    if (modifiers & Qt::AltModifier)     mod |= 8;
+    if (modifiers & Qt::ControlModifier) mod |= 16;
+
+    int cb = button | mod;
+    if (isMotion) {
+        cb |= 32;
+    }
+
+    MouseFormat format = m_parser.mouseFormat();
+
+    // SGR Extended Mode (Mode 1006)
+    if (format == MouseFormat::Sgr) {
+        char finalChar = isRelease ? 'm' : 'M';
+        return QString("\x1B[<%1;%2;%3%4").arg(cb).arg(cx).arg(cy).arg(finalChar).toUtf8();
+    }
+
+    // Urxvt Extended Mode (Mode 1015)
+    if (format == MouseFormat::Urxvt) {
+        int uCb = isRelease ? (3 | mod | (isMotion ? 32 : 0)) : cb;
+        return QString("\x1B[%1;%2;%3M").arg(uCb + 32).arg(cx).arg(cy).toUtf8();
+    }
+
+    // Legacy X10 / Normal Mode (Mode 9 / 1000 / 1002 / 1003)
+    int legacyCb = isRelease ? (3 | mod | (isMotion ? 32 : 0)) : cb;
+    int clampedX = std::clamp(cx, 1, 223);
+    int clampedY = std::clamp(cy, 1, 223);
+
+    QByteArray data;
+    data.append("\x1B[M");
+    data.append(static_cast<char>(legacyCb + 32));
+    data.append(static_cast<char>(clampedX + 32));
+    data.append(static_cast<char>(clampedY + 32));
+    return data;
+}
+
 void TerminalWidget::wheelEvent(QWheelEvent* event) {
+    // Universal Shift-bypass: Shift+Wheel always scrolls local scrollback buffer
+    if (event->modifiers() & Qt::ShiftModifier) {
+        int numDegrees = event->angleDelta().y() / 8;
+        int numSteps = numDegrees / 15;
+        int scrollback = m_parser.scrollbackCount();
+        m_scrollOffset = std::clamp(m_scrollOffset + numSteps * 3, 0, scrollback);
+        m_scrollBar->setValue(scrollback - m_scrollOffset);
+        update();
+        return;
+    }
+
+    MouseTrackingMode tracking = m_parser.mouseTracking();
+
+    if (tracking != MouseTrackingMode::None) {
+        // Report mouse wheel events to the application (htop, vim, tmux, mc)
+        int delta = event->angleDelta().y();
+        if (delta == 0) delta = event->angleDelta().x();
+        if (delta == 0) return;
+
+        bool wheelUp = delta > 0;
+        int button = wheelUp ? 64 : 65;
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+        QPoint cell = pixelToCell(event->position().toPoint());
+#else
+        QPoint cell = pixelToCell(event->pos());
+#endif
+
+        int count = std::max(1, qAbs(delta) / 120);
+        for (int i = 0; i < count; ++i) {
+            QByteArray seq = encodeMouseEvent(button, false, false, cell, event->modifiers());
+            emit sendData(seq);
+        }
+        return;
+    }
+
+    // If mouse tracking is disabled, check if Alternate Scroll (mode 1007) in Alt Screen is active
+    if (m_parser.isUsingAltScreen() && m_parser.isAlternateScroll()) {
+        int delta = event->angleDelta().y();
+        if (delta != 0) {
+            bool wheelUp = delta > 0;
+            bool appCursor = m_parser.isCursorKeysApplicationMode();
+            QByteArray arrowSeq = wheelUp ? (appCursor ? "\x1BOA" : "\x1B[A")
+                                          : (appCursor ? "\x1BOB" : "\x1B[B");
+            int lines = 3 * std::max(1, qAbs(delta) / 120);
+            QByteArray fullSeq;
+            for (int i = 0; i < lines; ++i) {
+                fullSeq.append(arrowSeq);
+            }
+            emit sendData(fullSeq);
+            return;
+        }
+    }
+
+    // Default: scroll local scrollback buffer
     int numDegrees = event->angleDelta().y() / 8;
     int numSteps = numDegrees / 15;
     int scrollback = m_parser.scrollbackCount();
@@ -660,13 +796,31 @@ QPoint TerminalWidget::pixelToCell(const QPoint& pt) const {
 }
 
 void TerminalWidget::mousePressEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton) {
-        m_isSelecting = true;
-        m_hasSelection = false;
-        m_selectionStart = pixelToCell(event->pos());
-        m_selectionEnd = m_selectionStart;
-        update();
+    MouseTrackingMode tracking = m_parser.mouseTracking();
+    bool shiftHeld = (event->modifiers() & Qt::ShiftModifier);
+
+    // Universal Shift-bypass: Shift+Click bypasses mouse reporting for local text selection
+    if (shiftHeld || tracking == MouseTrackingMode::None) {
+        if (event->button() == Qt::LeftButton) {
+            m_isSelecting = true;
+            m_hasSelection = false;
+            m_selectionStart = pixelToCell(event->pos());
+            m_selectionEnd = m_selectionStart;
+            update();
+        }
+        QWidget::mousePressEvent(event);
+        return;
     }
+
+    // Application mouse tracking
+    m_pressedMouseButton = event->button();
+    QPoint cell = pixelToCell(event->pos());
+    m_lastReportedCell = cell;
+
+    int buttonCode = mouseButtonCode(event->button());
+    QByteArray seq = encodeMouseEvent(buttonCode, false, false, cell, event->modifiers());
+    emit sendData(seq);
+
     QWidget::mousePressEvent(event);
 }
 
@@ -675,17 +829,82 @@ void TerminalWidget::mouseMoveEvent(QMouseEvent* event) {
         m_selectionEnd = pixelToCell(event->pos());
         m_hasSelection = (m_selectionStart != m_selectionEnd);
         update();
+        QWidget::mouseMoveEvent(event);
+        return;
     }
+
+    MouseTrackingMode tracking = m_parser.mouseTracking();
+    bool shiftHeld = (event->modifiers() & Qt::ShiftModifier);
+
+    if (shiftHeld || tracking == MouseTrackingMode::None || tracking == MouseTrackingMode::X10) {
+        QWidget::mouseMoveEvent(event);
+        return;
+    }
+
+    // Mode 1000 (Normal): does not report motion
+    if (tracking == MouseTrackingMode::Normal) {
+        QWidget::mouseMoveEvent(event);
+        return;
+    }
+
+    // Mode 1002 (ButtonEvent): only reports motion if a button is currently pressed
+    if (tracking == MouseTrackingMode::ButtonEvent && event->buttons() == Qt::NoButton) {
+        QWidget::mouseMoveEvent(event);
+        return;
+    }
+
+    // Mode 1003 (AnyEvent): reports motion always, with or without button pressed
+    QPoint cell = pixelToCell(event->pos());
+    // Avoid sending duplicate events if mouse is still in the same character cell
+    if (cell == m_lastReportedCell) {
+        QWidget::mouseMoveEvent(event);
+        return;
+    }
+    m_lastReportedCell = cell;
+
+    int buttonCode = 3; // Default for no button pressed in motion
+    if (event->buttons() & Qt::LeftButton) {
+        buttonCode = 0;
+    } else if (event->buttons() & Qt::MiddleButton) {
+        buttonCode = 1;
+    } else if (event->buttons() & Qt::RightButton) {
+        buttonCode = 2;
+    }
+
+    QByteArray seq = encodeMouseEvent(buttonCode, false, true, cell, event->modifiers());
+    emit sendData(seq);
+
     QWidget::mouseMoveEvent(event);
 }
 
 void TerminalWidget::mouseReleaseEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton && m_isSelecting) {
+    if (m_isSelecting) {
         m_isSelecting = false;
         if (m_hasSelection && m_autoCopy) {
             copySelectionToClipboard();
         }
+        QWidget::mouseReleaseEvent(event);
+        return;
     }
+
+    MouseTrackingMode tracking = m_parser.mouseTracking();
+    bool shiftHeld = (event->modifiers() & Qt::ShiftModifier);
+
+    // X10 mode does not report release. If tracking is None or Shift held, nothing to report.
+    if (shiftHeld || tracking == MouseTrackingMode::None || tracking == MouseTrackingMode::X10) {
+        m_pressedMouseButton = Qt::NoButton;
+        QWidget::mouseReleaseEvent(event);
+        return;
+    }
+
+    QPoint cell = pixelToCell(event->pos());
+    m_lastReportedCell = cell;
+
+    int buttonCode = mouseButtonCode(event->button());
+    QByteArray seq = encodeMouseEvent(buttonCode, true, false, cell, event->modifiers());
+    emit sendData(seq);
+
+    m_pressedMouseButton = Qt::NoButton;
     QWidget::mouseReleaseEvent(event);
 }
 
@@ -755,11 +974,17 @@ void TerminalWidget::selectAll() {
 
 void TerminalWidget::focusInEvent(QFocusEvent* event) {
     QWidget::focusInEvent(event);
+    if (m_parser.isFocusReporting()) {
+        emit sendData("\x1B[I");
+    }
     update();
 }
 
 void TerminalWidget::focusOutEvent(QFocusEvent* event) {
     QWidget::focusOutEvent(event);
+    if (m_parser.isFocusReporting()) {
+        emit sendData("\x1B[O");
+    }
     update();
 }
 

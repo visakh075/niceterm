@@ -175,6 +175,18 @@ private slots:
         QCoreApplication::sendEvent(&widget, &arrowUp);
         QCOMPARE(sendSpy.count(), 1);
         QCOMPARE(sendSpy.takeFirst().at(0).toByteArray(), QByteArray("\x1BOA"));
+
+        // 9. Tab key for shell auto-completion -> \t
+        QKeyEvent tabKey(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+        QCoreApplication::sendEvent(&widget, &tabKey);
+        QCOMPARE(sendSpy.count(), 1);
+        QCOMPARE(sendSpy.takeFirst().at(0).toByteArray(), QByteArray("\t"));
+
+        // 10. Backtab (Shift+Tab) -> \x1B[Z
+        QKeyEvent backTab(QEvent::KeyPress, Qt::Key_Backtab, Qt::ShiftModifier);
+        QCoreApplication::sendEvent(&widget, &backTab);
+        QCOMPARE(sendSpy.count(), 1);
+        QCOMPARE(sendSpy.takeFirst().at(0).toByteArray(), QByteArray("\x1B[Z"));
     }
 };
 

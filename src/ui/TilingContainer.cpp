@@ -35,6 +35,13 @@ void TilingContainer::addPane(TerminalPane* pane) {
     rebuildLayout();
     setActivePane(pane);
     emit paneCountChanged(m_panes.size());
+
+    // Once Qt completes the layout pass, ensure sizes are distributed equally
+    QMetaObject::invokeMethod(this, [this]() {
+        if (m_rootSplitter && m_panes.size() > 1) {
+            distributeEqualSplitterSizes(m_rootSplitter);
+        }
+    }, Qt::QueuedConnection);
 }
 
 void TilingContainer::removePane(TerminalPane* pane) {
@@ -98,7 +105,32 @@ TerminalPane* TilingContainer::splitPane(TerminalPane* source, Qt::Orientation o
     auto newPane = new TerminalPane(cfg, this);
     addPane(newPane);
     newPane->connectSession();
+
+    // Ensure immediate half sizing
+    distributeEqualSplitterSizes(m_rootSplitter);
+
     return newPane;
+}
+
+void TilingContainer::distributeEqualSplitterSizes(QSplitter* splitter) {
+    if (!splitter || splitter->count() == 0) return;
+
+    int count = splitter->count();
+    int total = (splitter->orientation() == Qt::Horizontal) ? splitter->width() : splitter->height();
+    if (total <= 0) {
+        total = (splitter->orientation() == Qt::Horizontal) ? width() : height();
+    }
+    if (total <= 0) {
+        total = 1000 * count;
+    }
+
+    int each = total / count;
+    QList<int> sizes;
+    for (int i = 0; i < count; ++i) {
+        sizes << each;
+        splitter->setStretchFactor(i, 1);
+    }
+    splitter->setSizes(sizes);
 }
 
 void TilingContainer::applyTilingMethod(TilingMethod method) {
@@ -118,10 +150,12 @@ void TilingContainer::rebuildLayout() {
     if (m_tilingMethod == TilingMethod::Single || m_panes.size() == 1) {
         m_rootSplitter->setOrientation(Qt::Horizontal);
         m_rootSplitter->addWidget(m_panes.first());
+        m_rootSplitter->setStretchFactor(0, 1);
         for (int i = 1; i < m_panes.size(); ++i) {
             m_panes[i]->hide();
         }
         m_panes.first()->show();
+        distributeEqualSplitterSizes(m_rootSplitter);
         return;
     }
 
@@ -132,20 +166,26 @@ void TilingContainer::rebuildLayout() {
     if (m_tilingMethod == TilingMethod::SplitVertical) {
         // All panes side-by-side
         m_rootSplitter->setOrientation(Qt::Horizontal);
-        for (auto* p : m_panes) {
-            m_rootSplitter->addWidget(p);
+        for (int i = 0; i < m_panes.size(); ++i) {
+            m_rootSplitter->addWidget(m_panes[i]);
+            m_rootSplitter->setStretchFactor(i, 1);
         }
+        distributeEqualSplitterSizes(m_rootSplitter);
     } else if (m_tilingMethod == TilingMethod::SplitHorizontal) {
         // All panes stacked top-to-bottom
         m_rootSplitter->setOrientation(Qt::Vertical);
-        for (auto* p : m_panes) {
-            m_rootSplitter->addWidget(p);
+        for (int i = 0; i < m_panes.size(); ++i) {
+            m_rootSplitter->addWidget(m_panes[i]);
+            m_rootSplitter->setStretchFactor(i, 1);
         }
+        distributeEqualSplitterSizes(m_rootSplitter);
     } else if (m_tilingMethod == TilingMethod::Grid2x2) {
         // 2x2 grid
         m_rootSplitter->setOrientation(Qt::Vertical);
         auto topSplitter = new QSplitter(Qt::Horizontal, m_rootSplitter);
         auto bottomSplitter = new QSplitter(Qt::Horizontal, m_rootSplitter);
+        topSplitter->setChildrenCollapsible(false);
+        bottomSplitter->setChildrenCollapsible(false);
 
         for (int i = 0; i < m_panes.size(); ++i) {
             if (i < 2) {
@@ -158,6 +198,10 @@ void TilingContainer::rebuildLayout() {
         if (bottomSplitter->count() > 0) {
             m_rootSplitter->addWidget(bottomSplitter);
         }
+
+        distributeEqualSplitterSizes(topSplitter);
+        distributeEqualSplitterSizes(bottomSplitter);
+        distributeEqualSplitterSizes(m_rootSplitter);
     } else if (m_tilingMethod == TilingMethod::OnePlusTwo) {
         // 1 dominant on left, remaining stacked on right
         m_rootSplitter->setOrientation(Qt::Horizontal);
@@ -165,17 +209,22 @@ void TilingContainer::rebuildLayout() {
 
         if (m_panes.size() > 1) {
             auto rightSplitter = new QSplitter(Qt::Vertical, m_rootSplitter);
+            rightSplitter->setChildrenCollapsible(false);
             for (int i = 1; i < m_panes.size(); ++i) {
                 rightSplitter->addWidget(m_panes[i]);
             }
             m_rootSplitter->addWidget(rightSplitter);
+            distributeEqualSplitterSizes(rightSplitter);
         }
+        distributeEqualSplitterSizes(m_rootSplitter);
     } else {
         // Default horizontal
         m_rootSplitter->setOrientation(Qt::Horizontal);
-        for (auto* p : m_panes) {
-            m_rootSplitter->addWidget(p);
+        for (int i = 0; i < m_panes.size(); ++i) {
+            m_rootSplitter->addWidget(m_panes[i]);
+            m_rootSplitter->setStretchFactor(i, 1);
         }
+        distributeEqualSplitterSizes(m_rootSplitter);
     }
 }
 
