@@ -1,0 +1,11 @@
+version: '3.8'
+
+services:
+  ssh-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: minimal-ssh-server
+    ports:
+      - "2222:22"
+    restart: unless-stopped
