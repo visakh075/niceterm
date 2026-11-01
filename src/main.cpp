@@ -2,6 +2,7 @@
 #include <QStyleFactory>
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
+#include "core/AppConfig.h"
 
 int main(int argc, char* argv[]) {
     // High-DPI attributes must be set prior to QApplication construction
@@ -18,8 +19,13 @@ int main(int argc, char* argv[]) {
     app.setApplicationVersion("1.0.0");
     app.setOrganizationName("NiceTerm");
 
-    // Load theme from theme.json if present; falls back to built-in default dark palette
-    NiceTerm::Theme::loadTheme();
+    // Initialize central AppConfig from ~/.niceterm/app_config.json
+    NiceTerm::AppConfig::instance().load();
+    if (!NiceTerm::AppConfig::instance().theme.isEmpty()) {
+        NiceTerm::Theme::applyPreset(NiceTerm::AppConfig::instance().theme);
+    } else {
+        NiceTerm::Theme::loadTheme();
+    }
 
     // Use cross-platform Fusion style to prevent native GTK/X11 rendering glitches (e.g. black tab backgrounds)
     app.setStyle(QStyleFactory::create("Fusion"));

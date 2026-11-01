@@ -4,6 +4,7 @@
 #include "core/TotpGenerator.h"
 #include "core/SessionConfig.h"
 #include "core/ConfigManager.h"
+#include "core/AppConfig.h"
 #include "ui/AuthPromptDialog.h"
 #include "ui/Theme.h"
 
@@ -38,8 +39,23 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setOrganizationName("NiceTerm");
     app.setApplicationName("NiceTerm");
+
+    NiceTerm::AppConfig::instance().load();
+    QString themeName = qEnvironmentVariable("NICETERM_THEME");
+    if (themeName.isEmpty()) {
+        themeName = NiceTerm::AppConfig::instance().theme;
+    }
+    if (!themeName.isEmpty()) {
+        if (themeName.endsWith(".json", Qt::CaseInsensitive)) {
+            NiceTerm::Theme::loadTheme(themeName);
+        } else {
+            NiceTerm::Theme::applyPreset(themeName);
+        }
+    }
+
     app.setStyle(QStyleFactory::create("Fusion"));
     app.setStyleSheet(NiceTerm::Theme::getDarkStyleSheet());
+    app.setFont(NiceTerm::Theme::defaultGuiFont());
 
     NiceTerm::SessionConfig config;
     config.id = qEnvironmentVariable("NICETERM_SESSION_ID");
@@ -53,7 +69,11 @@ int main(int argc, char* argv[]) {
         if (!isTwoFactor && dlg.rememberPassword() && !entered.isEmpty()) {
             // Save entered password back to session config
             auto& cfgMgr = NiceTerm::ConfigManager::instance();
-            cfgMgr.load();
+            QString sessCfg = qEnvironmentVariable("NICETERM_SESSION_CONFIG");
+            if (sessCfg.isEmpty()) {
+                sessCfg = NiceTerm::AppConfig::instance().sessionConfigPath;
+            }
+            cfgMgr.load(sessCfg);
             QString sId = config.id;
             bool updated = false;
             if (!sId.isEmpty() && cfgMgr.hasSession(sId)) {

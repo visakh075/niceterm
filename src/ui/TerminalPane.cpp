@@ -4,6 +4,7 @@
 #include "Theme.h"
 #include "../core/TotpGenerator.h"
 #include "../core/ConfigManager.h"
+#include "../core/AppConfig.h"
 #include "../backend/SshBackend.h"
 #include "../backend/MockBackend.h"
 #include "../backend/SerialBackend.h"
@@ -57,10 +58,14 @@ TerminalPane::TerminalPane(const SessionConfig& config, QWidget* parent)
 }
 
 TerminalPane::~TerminalPane() {
-    if (m_logger->isLogging()) {
-        m_logger->stopLogging();
+    disconnect();
+    if (m_logger) {
+        m_logger->disconnect(this);
+        if (m_logger->isLogging()) {
+            m_logger->stopLogging();
+        }
     }
-    if (m_backend->isConnected()) {
+    if (m_backend && m_backend->isConnected()) {
         m_backend->disconnectSession();
     }
 }
@@ -354,13 +359,18 @@ void TerminalPane::onBackendConnected() {
     m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Connected));
     m_statusDot->setToolTip("Connected");
 
-    if (m_config.autoLog && !m_logger->isLogging()) {
-        QString dir = m_config.logDirectory.isEmpty() ? QDir::homePath() : m_config.logDirectory;
-        QString fname = SessionLogger::generateLogFilename(m_config.logFileNamePattern, m_config.name, m_config.host);
+    bool autoLog = AppConfig::instance().resolveAutoLog(m_config.autoLog);
+    if (autoLog && !m_logger->isLogging("individual")) {
+        QString dir = AppConfig::instance().resolveLogDirectory(m_config.logDirectory);
+        QString pattern = AppConfig::instance().resolveLogFileNamePattern(m_config.logFileNamePattern);
+        QString fname = SessionLogger::generateLogFilename(pattern, m_config.name, m_config.host);
         QString fullPath = dir + "/" + fname;
-        LogMode mode = (m_config.logMode == "Raw") ? LogMode::Raw :
-                       (m_config.logMode == "Timestamped") ? LogMode::Timestamped : LogMode::Plain;
-        m_logger->startLogging(fullPath, mode, m_config.logAppend);
+        QString modeStr = AppConfig::instance().resolveLogMode(m_config.logMode);
+        LogMode mode = (modeStr == "Raw") ? LogMode::Raw :
+                       (modeStr == "Timestamped") ? LogMode::Timestamped : LogMode::Plain;
+        bool append = AppConfig::instance().resolveLogAppend(m_config.logAppend);
+        m_logger->startLogging(fullPath, mode, append, "individual");
+        updateLogBadge();
     }
 }
 
@@ -375,38 +385,106 @@ void TerminalPane::onBackendError(const QString& error) {
 }
 
 void TerminalPane::toggleLogging() {
-    if (m_logger->isLogging()) {
-        m_logger->stopLogging();
+    if (isIndividualLogging()) {
+        m_logger->stopLogging("individual");
+        updateLogBadge();
     } else {
         startLoggingWithDialog();
     }
 }
 
 void TerminalPane::startLoggingWithDialog() {
-    QString dir = m_config.logDirectory.isEmpty() ? QDir::homePath() : m_config.logDirectory;
-    QString defaultName = SessionLogger::generateLogFilename(m_config.logFileNamePattern, m_config.name, m_config.host);
+    QString dir = AppConfig::instance().resolveLogDirectory(m_config.logDirectory);
+    QString pattern = AppConfig::instance().resolveLogFileNamePattern(m_config.logFileNamePattern);
+    QString defaultName = SessionLogger::generateLogFilename(pattern, m_config.name, m_config.host);
     QString fullDefault = dir + "/" + defaultName;
 
     QString chosen = QFileDialog::getSaveFileName(this, "Select Session Log File", fullDefault,
                                                  "Log Files (*.log *.txt);;All Files (*)");
     if (!chosen.isEmpty()) {
-        LogMode mode = (m_config.logMode == "Raw") ? LogMode::Raw :
-                       (m_config.logMode == "Timestamped") ? LogMode::Timestamped : LogMode::Plain;
-        m_logger->startLogging(chosen, mode, true);
+        QString modeStr = AppConfig::instance().resolveLogMode(m_config.logMode);
+        LogMode mode = (modeStr == "Raw") ? LogMode::Raw :
+                       (modeStr == "Timestamped") ? LogMode::Timestamped : LogMode::Plain;
+        bool append = AppConfig::instance().resolveLogAppend(m_config.logAppend);
+        m_logger->startLogging(chosen, mode, append, "individual");
+        updateLogBadge();
     }
 }
 
+bool TerminalPane::isTabLogging() const {
+    return m_logger ? m_logger->isLogging("tab_logging") : false;
+}
+
+bool TerminalPane::isIndividualLogging() const {
+    return m_logger ? m_logger->isLogging("individual") : false;
+}
+
+bool TerminalPane::startIndividualLogging(const QString& filePath, LogMode mode, bool append) {
+    if (!m_logger) return false;
+    bool ok = m_logger->startLogging(filePath, mode, append, "individual");
+    updateLogBadge();
+    return ok;
+}
+
+void TerminalPane::stopIndividualLogging() {
+    if (m_logger) {
+        m_logger->stopLogging("individual");
+        updateLogBadge();
+    }
+}
+
+bool TerminalPane::startTabLogging(const QString& filePath, LogMode mode, bool append) {
+    if (!m_logger) return false;
+    bool ok = m_logger->startLogging(filePath, mode, append, "tab_logging");
+    updateLogBadge();
+    return ok;
+}
+
+void TerminalPane::stopTabLogging() {
+    if (m_logger) {
+        m_logger->stopLogging("tab_logging");
+        updateLogBadge();
+    }
+}
+
+void TerminalPane::updateLogBadge() {
+    if (!m_logBadge || !m_logBtn || !m_logger) return;
+
+    bool ind = isIndividualLogging();
+    bool tab = isTabLogging();
+
+    if (ind && tab) {
+        m_logBadge->setText(QString("● REC ALL"));
+        m_logBadge->setToolTip(QString("Individual: %1\nTab: %2")
+                               .arg(m_logger->currentFilePath("individual"),
+                                    m_logger->currentFilePath("tab_logging")));
+        m_logBadge->setVisible(true);
+        m_logBtn->setIcon(IconHelper::logActiveIcon());
+    } else if (ind) {
+        m_logBadge->setText(QString("● REC"));
+        m_logBadge->setToolTip(m_logger->currentFilePath("individual"));
+        m_logBadge->setVisible(true);
+        m_logBtn->setIcon(IconHelper::logActiveIcon());
+    } else if (tab) {
+        m_logBadge->setText(QString("● REC"));
+        m_logBadge->setToolTip(m_logger->currentFilePath("tab_logging"));
+        m_logBadge->setVisible(true);
+        m_logBtn->setIcon(IconHelper::logActiveIcon());
+    } else {
+        m_logBadge->setVisible(false);
+        m_logBtn->setIcon(IconHelper::logIcon());
+    }
+
+    emit loggingStateChanged(ind || tab);
+}
+
 void TerminalPane::onLoggingStarted(const QString& filePath) {
-    QFileInfo fi(filePath);
-    m_logBadge->setText(QString("● REC"));
-    m_logBadge->setToolTip(filePath);
-    m_logBadge->setVisible(true);
-    m_logBtn->setIcon(IconHelper::logActiveIcon());
+    Q_UNUSED(filePath);
+    updateLogBadge();
 }
 
 void TerminalPane::onLoggingStopped() {
-    m_logBadge->setVisible(false);
-    m_logBtn->setIcon(IconHelper::logIcon());
+    updateLogBadge();
 }
 
 void TerminalPane::onAuthPromptDetected(const QString& prompt, bool isTwoFactor) {

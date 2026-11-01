@@ -3,8 +3,22 @@
 
 #include <QString>
 #include <QByteArray>
+#include <QJsonObject>
 
 namespace NiceTerm {
+
+struct EncryptedPayload {
+    bool valid = false;
+    QString kdf = "PBKDF2-SHA256";
+    int iterations = 100000;
+    QByteArray salt;
+    QByteArray iv;
+    QByteArray tag;
+    QByteArray ciphertext;
+
+    QJsonObject toJson() const;
+    static EncryptedPayload fromJson(const QJsonObject& obj);
+};
 
 class CryptoHelper {
 public:
@@ -15,6 +29,11 @@ public:
     // Convenient String helpers
     static QString encryptString(const QString& plainText, const QString& customKey = QString());
     static QString decryptString(const QString& cipherText, const QString& customKey = QString());
+
+    // Whole-payload / File encryption & decryption with explicit passphrase
+    static EncryptedPayload encryptPayload(const QByteArray& plainData, const QString& passphrase);
+    static QByteArray decryptPayload(const EncryptedPayload& payload, const QString& passphrase, bool* ok = nullptr);
+    static bool isEncryptedFileContent(const QByteArray& fileData);
 
     // Detection
     static bool isEncrypted(const QString& str);

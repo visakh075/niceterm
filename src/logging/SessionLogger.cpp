@@ -12,16 +12,12 @@ SessionLogger::~SessionLogger() {
     stopLogging();
 }
 
-bool SessionLogger::startLogging(const QString& filePath, LogMode mode, bool append) {
-    if (m_isLogging) {
-        stopLogging();
-    }
+bool SessionLogger::startLogging(const QString& filePath, LogMode mode, bool append, const QString& sinkId) {
+    QString id = sinkId.isEmpty() ? "default" : sinkId;
 
-    m_filePath = filePath;
-    m_mode = mode;
-    m_isPaused = false;
-    m_bytesWritten = 0;
-    m_timestampLineBuffer.clear();
+    if (m_sinks.contains(id)) {
+        stopLogging(id);
+    }
 
     QFileInfo fileInfo(filePath);
     QDir dir = fileInfo.dir();
@@ -29,7 +25,16 @@ bool SessionLogger::startLogging(const QString& filePath, LogMode mode, bool app
         dir.mkpath(".");
     }
 
-    m_file.setFileName(filePath);
+    auto sink = std::make_shared<LogSink>();
+    sink->sinkId = id;
+    sink->filePath = filePath;
+    sink->mode = mode;
+    sink->append = append;
+    sink->isPaused = false;
+    sink->bytesWritten = 0;
+    sink->timestampLineBuffer.clear();
+    sink->file = std::make_unique<QFile>(filePath);
+
     QIODevice::OpenMode flags = QIODevice::WriteOnly;
     if (append) {
         flags |= QIODevice::Append;
@@ -37,120 +42,190 @@ bool SessionLogger::startLogging(const QString& filePath, LogMode mode, bool app
         flags |= QIODevice::Truncate;
     }
 
-    if (!m_file.open(flags)) {
-        emit loggingError(QString("Failed to open log file: %1").arg(m_file.errorString()));
+    if (!sink->file->open(flags)) {
+        emit loggingError(QString("Failed to open log file (%1): %2").arg(filePath, sink->file->errorString()));
         return false;
     }
 
-    m_isLogging = true;
+    m_sinks.insert(id, sink);
     emit loggingStarted(filePath);
     return true;
 }
 
-void SessionLogger::stopLogging() {
-    if (!m_isLogging) return;
+void SessionLogger::stopLogging(const QString& sinkId) {
+    if (m_sinks.isEmpty()) return;
 
-    if (!m_timestampLineBuffer.isEmpty()) {
-        QString line = QString("[%1] %2\n").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz"), m_timestampLineBuffer);
-        QByteArray utf8 = line.toUtf8();
-        m_file.write(utf8);
-        m_bytesWritten += utf8.size();
-        m_timestampLineBuffer.clear();
+    if (sinkId.isEmpty()) {
+        // Stop all sinks
+        for (auto it = m_sinks.begin(); it != m_sinks.end(); ++it) {
+            auto sink = it.value();
+            if (sink && sink->file && sink->file->isOpen()) {
+                if (!sink->timestampLineBuffer.isEmpty()) {
+                    QString line = QString("[%1] %2\n").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz"), sink->timestampLineBuffer);
+                    QByteArray utf8 = line.toUtf8();
+                    sink->file->write(utf8);
+                    sink->bytesWritten += utf8.size();
+                    sink->timestampLineBuffer.clear();
+                }
+                sink->file->flush();
+                sink->file->close();
+            }
+        }
+        m_sinks.clear();
+        emit loggingStopped();
+    } else if (m_sinks.contains(sinkId)) {
+        auto sink = m_sinks.take(sinkId);
+        if (sink && sink->file && sink->file->isOpen()) {
+            if (!sink->timestampLineBuffer.isEmpty()) {
+                QString line = QString("[%1] %2\n").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz"), sink->timestampLineBuffer);
+                QByteArray utf8 = line.toUtf8();
+                sink->file->write(utf8);
+                sink->bytesWritten += utf8.size();
+                sink->timestampLineBuffer.clear();
+            }
+            sink->file->flush();
+            sink->file->close();
+        }
+        if (m_sinks.isEmpty()) {
+            emit loggingStopped();
+        }
     }
-
-    if (m_file.isOpen()) {
-        m_file.flush();
-        m_file.close();
-    }
-
-    m_isLogging = false;
-    m_isPaused = false;
-    emit loggingStopped();
 }
 
-void SessionLogger::pauseLogging() {
-    if (m_isLogging && !m_isPaused) {
-        m_isPaused = true;
+void SessionLogger::pauseLogging(const QString& sinkId) {
+    if (sinkId.isEmpty()) {
+        for (auto& sink : m_sinks) {
+            if (sink) sink->isPaused = true;
+        }
+        emit loggingPaused(true);
+    } else if (m_sinks.contains(sinkId)) {
+        m_sinks[sinkId]->isPaused = true;
         emit loggingPaused(true);
     }
 }
 
-void SessionLogger::resumeLogging() {
-    if (m_isLogging && m_isPaused) {
-        m_isPaused = false;
+void SessionLogger::resumeLogging(const QString& sinkId) {
+    if (sinkId.isEmpty()) {
+        for (auto& sink : m_sinks) {
+            if (sink) sink->isPaused = false;
+        }
+        emit loggingPaused(false);
+    } else if (m_sinks.contains(sinkId)) {
+        m_sinks[sinkId]->isPaused = false;
         emit loggingPaused(false);
     }
 }
 
-bool SessionLogger::isLogging() const {
-    return m_isLogging;
+bool SessionLogger::isLogging(const QString& sinkId) const {
+    if (sinkId.isEmpty()) {
+        return !m_sinks.isEmpty();
+    }
+    return m_sinks.contains(sinkId);
 }
 
-bool SessionLogger::isPaused() const {
-    return m_isPaused;
+bool SessionLogger::isPaused(const QString& sinkId) const {
+    if (sinkId.isEmpty()) {
+        if (m_sinks.isEmpty()) return false;
+        for (auto& sink : m_sinks) {
+            if (sink && !sink->isPaused) return false;
+        }
+        return true;
+    }
+    return m_sinks.contains(sinkId) && m_sinks[sinkId]->isPaused;
 }
 
-QString SessionLogger::currentFilePath() const {
-    return m_filePath;
+QString SessionLogger::currentFilePath(const QString& sinkId) const {
+    if (sinkId.isEmpty()) {
+        return m_sinks.isEmpty() ? QString() : m_sinks.first()->filePath;
+    }
+    if (m_sinks.contains(sinkId)) {
+        return m_sinks[sinkId]->filePath;
+    }
+    return QString();
 }
 
-qint64 SessionLogger::bytesWritten() const {
-    return m_bytesWritten;
+qint64 SessionLogger::bytesWritten(const QString& sinkId) const {
+    if (sinkId.isEmpty()) {
+        qint64 total = 0;
+        for (const auto& sink : m_sinks) {
+            if (sink) total += sink->bytesWritten;
+        }
+        return total;
+    }
+    if (m_sinks.contains(sinkId)) {
+        return m_sinks[sinkId]->bytesWritten;
+    }
+    return 0;
 }
 
-LogMode SessionLogger::mode() const {
-    return m_mode;
+LogMode SessionLogger::mode(const QString& sinkId) const {
+    QString id = sinkId.isEmpty() ? "default" : sinkId;
+    if (m_sinks.contains(id)) {
+        return m_sinks[id]->mode;
+    }
+    return LogMode::Plain;
+}
+
+QStringList SessionLogger::activeSinkIds() const {
+    return m_sinks.keys();
 }
 
 void SessionLogger::logData(const QByteArray& data) {
-    if (!m_isLogging || m_isPaused || data.isEmpty() || !m_file.isOpen()) {
+    if (m_sinks.isEmpty() || data.isEmpty()) {
         return;
     }
 
-    if (m_mode == LogMode::Raw) {
-        qint64 written = m_file.write(data);
+    for (auto it = m_sinks.begin(); it != m_sinks.end(); ++it) {
+        auto sink = it.value();
+        if (sink && !sink->isPaused && sink->file && sink->file->isOpen()) {
+            writeToSink(sink.get(), data);
+        }
+    }
+}
+
+void SessionLogger::writeToSink(LogSink* sink, const QByteArray& data) {
+    if (!sink || !sink->file || !sink->file->isOpen()) return;
+
+    if (sink->mode == LogMode::Raw) {
+        qint64 written = sink->file->write(data);
         if (written > 0) {
-            m_bytesWritten += written;
-            m_file.flush();
+            sink->bytesWritten += written;
+            sink->file->flush();
         }
         return;
     }
 
     QString text = QString::fromUtf8(data);
-    if (m_mode == LogMode::Plain) {
+    if (sink->mode == LogMode::Plain) {
         QString cleaned = stripAnsiCodes(text);
         QByteArray utf8 = cleaned.toUtf8();
-        qint64 written = m_file.write(utf8);
+        qint64 written = sink->file->write(utf8);
         if (written > 0) {
-            m_bytesWritten += written;
-            m_file.flush();
+            sink->bytesWritten += written;
+            sink->file->flush();
         }
-    } else if (m_mode == LogMode::Timestamped) {
+    } else if (sink->mode == LogMode::Timestamped) {
         QString cleaned = stripAnsiCodes(text);
         for (int i = 0; i < cleaned.size(); ++i) {
             QChar c = cleaned[i];
             if (c == '\n') {
                 QString timestamp = QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz");
-                QString formatted = QString("[%1] %2\n").arg(timestamp, m_timestampLineBuffer);
+                QString formatted = QString("[%1] %2\n").arg(timestamp, sink->timestampLineBuffer);
                 QByteArray utf8 = formatted.toUtf8();
-                qint64 written = m_file.write(utf8);
+                qint64 written = sink->file->write(utf8);
                 if (written > 0) {
-                    m_bytesWritten += written;
+                    sink->bytesWritten += written;
                 }
-                m_timestampLineBuffer.clear();
+                sink->timestampLineBuffer.clear();
             } else if (c != '\r') {
-                m_timestampLineBuffer.append(c);
+                sink->timestampLineBuffer.append(c);
             }
         }
-        m_file.flush();
+        sink->file->flush();
     }
 }
 
 QString SessionLogger::stripAnsiCodes(const QString& text) {
-    // Regular expression matching ANSI escape sequences:
-    // CSI sequences: \x1b\[[0-9;?]*[a-zA-Z]
-    // OSC sequences: \x1b\][^\x07\x1b]*(\x07|\x1b\\)
-    // Other 2-char escapes: \x1b[()#][0-9a-zA-Z]
     static const QRegularExpression ansiRegex(
         "\x1B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1B]*(?:\x07|\x1B\\\\)|[()#][0-9a-zA-Z]|[@-Z\\\\-_])");
     return QString(text).remove(ansiRegex);
@@ -166,9 +241,12 @@ QString SessionLogger::generateLogFilename(const QString& pattern, const QString
 
     filename.replace("%Y", now.toString("yyyy"));
     filename.replace("%m", now.toString("MM"));
+    filename.replace("%M", now.toString("MM"));
     filename.replace("%d", now.toString("dd"));
+    filename.replace("%D", now.toString("dd"));
     filename.replace("%H", now.toString("hh"));
-    filename.replace("%M", now.toString("mm"));
+    filename.replace("%h", now.toString("hh"));
+    filename.replace("%s", now.toString("ss"));
     filename.replace("%S", now.toString("ss"));
 
     QString cleanSession = sessionName;
@@ -177,10 +255,10 @@ QString SessionLogger::generateLogFilename(const QString& pattern, const QString
     cleanHost.replace(QRegularExpression("[^a-zA-Z0-9_-]"), "_");
 
     filename.replace("{session}", cleanSession.isEmpty() ? "session" : cleanSession);
+    filename.replace("%n", cleanSession.isEmpty() ? "session" : cleanSession);
     filename.replace("{host}", cleanHost.isEmpty() ? "host" : cleanHost);
 
     return filename;
 }
 
 } // namespace NiceTerm
-

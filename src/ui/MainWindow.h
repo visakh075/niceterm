@@ -17,6 +17,11 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override = default;
 
+public slots:
+    void onLogActionTriggered();
+    void onLoggingConfigTriggered();
+    void updateLoggingUiState();
+
 private slots:
     void onNewTabTriggered();
     void onDuplicatePaneTriggered();
@@ -27,6 +32,15 @@ private slots:
     void onAboutTriggered();
     void applyThemePreset(ThemePreset preset);
     void applyCurrentTheme();
+
+    bool initSessionConfig();
+    bool promptSessionSetup(const QString& missingPath = QString());
+    void updateWindowTitle();
+
+    void onNewSessionFileTriggered();
+    void onOpenSessionFileTriggered();
+    void onSaveSessionFileAsTriggered();
+    void onSessionSecurityTriggered();
 
 private:
     void setupUi();
@@ -49,6 +63,11 @@ private:
     QAction* m_onePlusTwoAct = nullptr;
     QAction* m_freeTilingAct = nullptr;
     QAction* m_logAct = nullptr;
+    QAction* m_appConfigAct = nullptr;
+    QAction* m_newSessionFileAct = nullptr;
+    QAction* m_openSessionFileAct = nullptr;
+    QAction* m_saveSessionFileAsAct = nullptr;
+    QAction* m_sessionSecurityAct = nullptr;
     QAction* m_navAct = nullptr;
 
     QLabel* m_statusDot = nullptr;

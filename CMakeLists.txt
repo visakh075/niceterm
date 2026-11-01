@@ -18,6 +18,8 @@ find_package(OpenSSL REQUIRED)
 
 # Source files
 set(NICETERM_SOURCES
+    src/core/AppConfig.h
+    src/core/AppConfig.cpp
     src/core/CryptoHelper.h
     src/core/CryptoHelper.cpp
     src/core/SessionConfig.h
@@ -58,6 +60,12 @@ set(NICETERM_SOURCES
     src/ui/TabManager.cpp
     src/ui/SessionDialog.h
     src/ui/SessionDialog.cpp
+    src/ui/LoggingConfigDialog.h
+    src/ui/LoggingConfigDialog.cpp
+    src/ui/SessionUnlockDialog.h
+    src/ui/SessionUnlockDialog.cpp
+    src/ui/SessionSetupDialog.h
+    src/ui/SessionSetupDialog.cpp
     src/ui/SshConfigImportDialog.h
     src/ui/SshConfigImportDialog.cpp
     src/ui/AuthPromptDialog.h
@@ -94,6 +102,11 @@ target_link_libraries(niceterm-askpass PRIVATE niceterm_core)
 
 # Tests
 enable_testing()
+
+add_executable(test_app_config tests/test_app_config.cpp)
+target_link_libraries(test_app_config PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME test_app_config COMMAND test_app_config)
+set_tests_properties(test_app_config PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(test_config tests/test_config.cpp)
 target_link_libraries(test_config PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)

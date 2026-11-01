@@ -68,6 +68,56 @@ private slots:
         QVERIFY(lines[1].startsWith("["));
         QVERIFY(lines[1].contains("Second Line"));
     }
+
+    void testMultiSinkParallelLogging() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QString logA = tempDir.path() + "/pane_individual.log";
+        QString logB = tempDir.path() + "/tab_parallel.log";
+
+        SessionLogger logger;
+        // Start sink A (individual pane logging)
+        QVERIFY(logger.startLogging(logA, LogMode::Plain, false, "individual"));
+        QVERIFY(logger.isLogging("individual"));
+        QVERIFY(!logger.isLogging("tab_logging"));
+
+        logger.logData("Message 1 for A only\n");
+
+        // Start sink B in parallel (e.g. whole tab logging)
+        QVERIFY(logger.startLogging(logB, LogMode::Plain, false, "tab_logging"));
+        QVERIFY(logger.isLogging("individual"));
+        QVERIFY(logger.isLogging("tab_logging"));
+        QCOMPARE(logger.activeSinkIds().size(), 2);
+
+        logger.logData("Message 2 for both A and B\n");
+
+        // Stop individual logging (sink A) while tab logging continues
+        logger.stopLogging("individual");
+        QVERIFY(!logger.isLogging("individual"));
+        QVERIFY(logger.isLogging("tab_logging"));
+
+        logger.logData("Message 3 for B only\n");
+        logger.stopLogging("tab_logging");
+        QVERIFY(!logger.isLogging());
+
+        // Verify contents of logA
+        QFile fileA(logA);
+        QVERIFY(fileA.open(QIODevice::ReadOnly));
+        QString contentA = QString::fromUtf8(fileA.readAll());
+        fileA.close();
+        QVERIFY(contentA.contains("Message 1 for A only"));
+        QVERIFY(contentA.contains("Message 2 for both A and B"));
+        QVERIFY(!contentA.contains("Message 3 for B only"));
+
+        // Verify contents of logB
+        QFile fileB(logB);
+        QVERIFY(fileB.open(QIODevice::ReadOnly));
+        QString contentB = QString::fromUtf8(fileB.readAll());
+        fileB.close();
+        QVERIFY(!contentB.contains("Message 1 for A only"));
+        QVERIFY(contentB.contains("Message 2 for both A and B"));
+        QVERIFY(contentB.contains("Message 3 for B only"));
+    }
 };
 
 QTEST_MAIN(TestLogger)

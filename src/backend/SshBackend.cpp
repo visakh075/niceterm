@@ -1,5 +1,6 @@
 #include "SshBackend.h"
 #include "SshConfigParser.h"
+#include "../core/AppConfig.h"
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QCoreApplication>
@@ -169,6 +170,10 @@ void SshBackend::connectSession(const SessionConfig& config) {
         if (m_config.autoSubmit2Fa) {
             env.insert("NICETERM_AUTO_2FA", "1");
         }
+    }
+    env.insert("NICETERM_THEME", AppConfig::instance().theme);
+    if (!AppConfig::instance().sessionConfigPath.isEmpty()) {
+        env.insert("NICETERM_SESSION_CONFIG", AppConfig::instance().sessionConfigPath);
     }
     m_pty->setProcessEnvironment(env);
 

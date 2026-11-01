@@ -4,6 +4,11 @@
 #include <QMimeData>
 #include <QDropEvent>
 #include <QDataStream>
+#include <QTemporaryDir>
+#include <QDir>
+#include <QFile>
+#include <QMenuBar>
+#include "../src/ui/MainWindow.h"
 #include "../src/ui/TilingContainer.h"
 #include "../src/ui/TerminalPane.h"
 #include "../src/ui/TabManager.h"
@@ -647,6 +652,167 @@ private slots:
         QCOMPARE(c2->paneCount(), 1);
         QCOMPARE(c2->panes().first(), p2);
         QVERIFY(p2->backend()->isConnected());
+    }
+
+    void testWholeTabLoggingParallelSinks() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        TabManager tabManager;
+        SessionConfig cfg1; cfg1.name = "Alpha"; cfg1.protocol = "Mock";
+        SessionConfig cfg2; cfg2.name = "Beta"; cfg2.protocol = "Mock";
+
+        auto c1 = tabManager.createTabWithSession(cfg1);
+        auto p1 = c1->panes().first();
+        auto p2 = c1->createAndAddPane(cfg2);
+
+        QCOMPARE(c1->paneCount(), 2);
+        QVERIFY(!tabManager.isCurrentTabLoggingActive());
+        QVERIFY(!p1->isIndividualLogging());
+        QVERIFY(!p1->isTabLogging());
+        QVERIFY(!p2->isIndividualLogging());
+        QVERIFY(!p2->isTabLogging());
+
+        // 1. Start individual logging on p1
+        QString indLogPath = tempDir.filePath("alpha_individual.log");
+        p1->startIndividualLogging(indLogPath, LogMode::Plain, false);
+        QVERIFY(p1->isIndividualLogging());
+        QVERIFY(!p1->isTabLogging());
+
+        // 2. Start whole tab logging
+        tabManager.startCurrentTabLogging(tempDir.path());
+        QVERIFY(tabManager.isCurrentTabLoggingActive());
+        QVERIFY(c1->isTabLoggingActive());
+
+        // p1 now has BOTH individual and tab logging running in parallel!
+        QVERIFY(p1->isIndividualLogging());
+        QVERIFY(p1->isTabLogging());
+        // p2 has tab logging running
+        QVERIFY(!p2->isIndividualLogging());
+        QVERIFY(p2->isTabLogging());
+
+        // 3. Log data to both panes
+        p1->logger()->logData("Alpha data line 1\n");
+        p2->logger()->logData("Beta data line 1\n");
+
+        // 4. Verify p1 individual file has data
+        QFile indFile(indLogPath);
+        QVERIFY(indFile.open(QIODevice::ReadOnly));
+        QCOMPARE(indFile.readAll(), QByteArray("Alpha data line 1\n"));
+        indFile.close();
+
+        // 5. Verify tab folder created and contains both Alpha and Beta logs
+        QDir rootDir(tempDir.path());
+        auto subDirs = rootDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QCOMPARE(subDirs.size(), 1); // Timestamped folder
+        QDir tabLogDir(rootDir.filePath(subDirs.first()));
+
+        QVERIFY(tabLogDir.exists("Alpha.log"));
+        QVERIFY(tabLogDir.exists("Beta.log"));
+
+        QFile alphaTabFile(tabLogDir.filePath("Alpha.log"));
+        QVERIFY(alphaTabFile.open(QIODevice::ReadOnly));
+        QCOMPARE(alphaTabFile.readAll(), QByteArray("Alpha data line 1\n"));
+        alphaTabFile.close();
+
+        QFile betaTabFile(tabLogDir.filePath("Beta.log"));
+        QVERIFY(betaTabFile.open(QIODevice::ReadOnly));
+        QCOMPARE(betaTabFile.readAll(), QByteArray("Beta data line 1\n"));
+        betaTabFile.close();
+
+        // 6. Stop whole tab logging
+        tabManager.stopCurrentTabLogging();
+        QVERIFY(!tabManager.isCurrentTabLoggingActive());
+        QVERIFY(!c1->isTabLoggingActive());
+        QVERIFY(!p1->isTabLogging());
+        QVERIFY(!p2->isTabLogging());
+
+        // Crucial requirement: p1's individual logging MUST still be active!
+        QVERIFY(p1->isIndividualLogging());
+
+        // 7. Write more to p1
+        p1->logger()->logData("Alpha data line 2\n");
+
+        // Verify individual file has both lines
+        QVERIFY(indFile.open(QIODevice::ReadOnly));
+        QCOMPARE(indFile.readAll(), QByteArray("Alpha data line 1\nAlpha data line 2\n"));
+        indFile.close();
+
+        // Verify tab log file stopped receiving data
+        QVERIFY(alphaTabFile.open(QIODevice::ReadOnly));
+        QCOMPARE(alphaTabFile.readAll(), QByteArray("Alpha data line 1\n"));
+        alphaTabFile.close();
+
+        // 8. Stop individual logging
+        p1->stopIndividualLogging();
+        QVERIFY(!p1->isIndividualLogging());
+    }
+
+    void testMainWindowUnifiedLogButtonAndMenuLayout() {
+        MainWindow window;
+        auto menuBar = window.menuBar();
+        QVERIFY(menuBar != nullptr);
+
+        // Verify File menu contains Application Configurations
+        QMenu* fileMenu = nullptr;
+        QMenu* sessionMenu = nullptr;
+        for (auto action : menuBar->actions()) {
+            if (action->text().contains("File")) fileMenu = action->menu();
+            if (action->text().contains("Session")) sessionMenu = action->menu();
+        }
+        QVERIFY(fileMenu != nullptr);
+        QVERIFY(sessionMenu != nullptr);
+
+        bool foundAppConfigInFile = false;
+        for (auto act : fileMenu->actions()) {
+            if (act->text().contains("Application Configurations")) {
+                foundAppConfigInFile = true;
+                break;
+            }
+        }
+        QVERIFY(foundAppConfigInFile);
+
+        // Verify Session menu does NOT contain logging configurations
+        bool foundLogConfigInSession = false;
+        bool foundLogToggleInSession = false;
+        for (auto act : sessionMenu->actions()) {
+            if (act->text().contains("Logging Configurations") || act->text().contains("Logging &Configurations")) {
+                foundLogConfigInSession = true;
+            }
+            if (act->text().contains("Logging")) {
+                foundLogToggleInSession = true;
+            }
+        }
+        QVERIFY(!foundLogConfigInSession);
+        QVERIFY(foundLogToggleInSession);
+
+        // Verify multi-pane tab logging via log action
+        auto tm = window.findChild<TabManager*>();
+        QVERIFY(tm != nullptr);
+        auto container = tm->activeContainer();
+        QVERIFY(container != nullptr);
+
+        // Add a second pane to make it multi-pane
+        SessionConfig cfg2; cfg2.name = "Pane 2"; cfg2.protocol = "Mock";
+        container->createAndAddPane(cfg2);
+        QCOMPARE(container->paneCount(), 2);
+
+        auto p1 = container->panes().at(0);
+        auto p2 = container->panes().at(1);
+        QVERIFY(!p1->isTabLogging());
+        QVERIFY(!p2->isTabLogging());
+
+        // Trigger log action in multi-pane tab -> must start logging on ALL panes!
+        window.onLogActionTriggered();
+        QVERIFY(container->isTabLoggingActive());
+        QVERIFY(p1->isTabLogging());
+        QVERIFY(p2->isTabLogging());
+
+        // Trigger again -> must stop logging on ALL panes!
+        window.onLogActionTriggered();
+        QVERIFY(!container->isTabLoggingActive());
+        QVERIFY(!p1->isTabLogging());
+        QVERIFY(!p2->isTabLogging());
     }
 };
 

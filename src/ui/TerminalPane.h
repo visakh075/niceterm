@@ -32,6 +32,13 @@ public:
 
     void toggleLogging();
     void startLoggingWithDialog();
+    bool isTabLogging() const;
+    bool isIndividualLogging() const;
+    bool startIndividualLogging(const QString& filePath, LogMode mode = LogMode::Plain, bool append = true);
+    void stopIndividualLogging();
+    bool startTabLogging(const QString& filePath, LogMode mode = LogMode::Plain, bool append = true);
+    void stopTabLogging();
+    void updateLogBadge();
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -43,6 +50,7 @@ signals:
     void closeRequested(TerminalPane* pane);
     void paneFocused(TerminalPane* pane);
     void titleChanged(const QString& title);
+    void loggingStateChanged(bool active);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

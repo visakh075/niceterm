@@ -263,6 +263,121 @@ private slots:
         QVERIFY(!updatedBytes.contains("OldCleartextSecret456"));
         QVERIFY(updatedBytes.contains("enc:v1:"));
     }
+
+    void testEncryptedPayloadRoundtrip() {
+        QByteArray plainText = "{\"formatVersion\":3,\"sessions\":[{\"name\":\"Server1\",\"host\":\"192.168.1.10\"}]}";
+        QString passphrase = "SuperSecureSessionPassword99!";
+
+        EncryptedPayload payload = CryptoHelper::encryptPayload(plainText, passphrase);
+        QVERIFY(payload.valid);
+        QCOMPARE(payload.kdf, QString("PBKDF2-SHA256"));
+        QCOMPARE(payload.iterations, 100000);
+        QCOMPARE(payload.salt.size(), 16);
+        QCOMPARE(payload.iv.size(), 12);
+        QCOMPARE(payload.tag.size(), 16);
+        QVERIFY(!payload.ciphertext.isEmpty());
+
+        // Check JSON serialization
+        QJsonObject json = payload.toJson();
+        QVERIFY(json.value("encrypted").toBool());
+        QCOMPARE(json.value("kdf").toString(), QString("PBKDF2-SHA256"));
+
+        QJsonDocument doc(json);
+        QByteArray jsonBytes = doc.toJson();
+        QVERIFY(CryptoHelper::isEncryptedFileContent(jsonBytes));
+
+        EncryptedPayload restoredPayload = EncryptedPayload::fromJson(json);
+        QVERIFY(restoredPayload.valid);
+
+        // Decrypt with correct passphrase
+        bool ok = false;
+        QByteArray decrypted = CryptoHelper::decryptPayload(restoredPayload, passphrase, &ok);
+        QVERIFY(ok);
+        QCOMPARE(decrypted, plainText);
+
+        // Decrypt with wrong passphrase -> must fail
+        bool failOk = true;
+        QByteArray failed = CryptoHelper::decryptPayload(restoredPayload, "WrongPassword!", &failOk);
+        QVERIFY(!failOk);
+        QVERIFY(failed.isEmpty());
+    }
+
+    void testLockedSessionFilePortability() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QString filePath = tempDir.path() + "/locked_sessions.json";
+        QString masterPass = "FileKey_2026_Prod!";
+
+        ConfigManager cm;
+        QVERIFY(cm.createNewSessionFile(filePath, masterPass));
+        QVERIFY(cm.isFileLocked());
+        QCOMPARE(cm.filePassphrase(), masterPass);
+
+        // Add a secret session
+        SessionConfig s;
+        s.id = "prod-core-1";
+        s.name = "Core Switch";
+        s.host = "10.100.1.1";
+        s.password = "SwitchSecretPassword!";
+        cm.addSession(s);
+
+        // Verify disk file is encrypted with formatVersion 3
+        QVERIFY(cm.isFileEncrypted(filePath));
+        QFile file(filePath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QByteArray diskData = file.readAll();
+        file.close();
+
+        QVERIFY(!diskData.contains("Core Switch"));
+        QVERIFY(!diskData.contains("SwitchSecretPassword!"));
+        QVERIFY(diskData.contains("\"kdf\": \"PBKDF2-SHA256\""));
+
+        // New fresh ConfigManager instance simulating a different machine
+        ConfigManager cm2;
+        // Attempt load without passphrase -> fails
+        QVERIFY(!cm2.load(filePath, ""));
+        // Attempt load with wrong passphrase -> fails
+        QVERIFY(!cm2.load(filePath, "BadPass"));
+        // Load with correct passphrase -> succeeds
+        QVERIFY(cm2.load(filePath, masterPass));
+        QVERIFY(cm2.isFileLocked());
+        QVERIFY(cm2.hasSession("prod-core-1"));
+        QCOMPARE(cm2.getSession("prod-core-1").name, QString("Core Switch"));
+        QCOMPARE(cm2.getSession("prod-core-1").password, QString("SwitchSecretPassword!"));
+    }
+
+    void testUnlockedSessionFile() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QString filePath = tempDir.path() + "/plain_sessions.json";
+
+        ConfigManager cm;
+        QVERIFY(cm.createNewSessionFile(filePath, ""));
+        QVERIFY(!cm.isFileLocked());
+        QVERIFY(!cm.isFileEncrypted(filePath));
+
+        SessionConfig s;
+        s.id = "plain-web-1";
+        s.name = "Public Mirror";
+        s.host = "mirror.kernel.org";
+        cm.addSession(s);
+
+        // Read file on disk: should be plain JSON with encrypted: false
+        QFile file(filePath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QByteArray diskData = file.readAll();
+        file.close();
+
+        QVERIFY(diskData.contains("\"encrypted\": false"));
+        QVERIFY(diskData.contains("Public Mirror"));
+
+        // Load into fresh instance without passphrase
+        ConfigManager cm2;
+        QVERIFY(cm2.load(filePath));
+        QVERIFY(!cm2.isFileLocked());
+        QVERIFY(cm2.hasSession("plain-web-1"));
+        QCOMPARE(cm2.getSession("plain-web-1").host, QString("mirror.kernel.org"));
+    }
 };
 
 QTEST_MAIN(TestConfig)

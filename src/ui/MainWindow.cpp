@@ -1,7 +1,11 @@
 #include "MainWindow.h"
 #include "Theme.h"
 #include "IconHelper.h"
+#include "LoggingConfigDialog.h"
+#include "SessionUnlockDialog.h"
+#include "SessionSetupDialog.h"
 #include "../core/ConfigManager.h"
+#include "../core/AppConfig.h"
 #include <QMenuBar>
 #include <QToolBar>
 #include <QStatusBar>
@@ -12,6 +16,9 @@
 #include <QKeySequence>
 #include <QFileInfo>
 #include <QMenu>
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 
 namespace NiceTerm {
 
@@ -24,7 +31,8 @@ MainWindow::MainWindow(QWidget* parent)
 
     setupUi();
 
-    ConfigManager::instance().load();
+    initSessionConfig();
+
     auto sessions = ConfigManager::instance().sessions();
     if (!sessions.isEmpty()) {
         m_tabManager->createTabWithSession(sessions.first());
@@ -37,14 +45,11 @@ MainWindow::MainWindow(QWidget* parent)
 }
 
 void MainWindow::setupUi() {
-    setupMenuBar();
-    setupToolBar();
-    setupStatusBar();
-
     // Central Tab Manager
     m_tabManager = new TabManager(this);
     setCentralWidget(m_tabManager);
     connect(m_tabManager, &TabManager::activePaneChanged, this, &MainWindow::onActivePaneChanged);
+    connect(m_tabManager, &TabManager::loggingStateChanged, this, &MainWindow::updateLoggingUiState);
 
     // Left Navigator Dock
     m_navigatorDock = new QDockWidget("SESSIONS", this);
@@ -56,6 +61,10 @@ void MainWindow::setupUi() {
     m_navigatorDock->setWidget(m_navigator);
 
     addDockWidget(Qt::LeftDockWidgetArea, m_navigatorDock);
+
+    setupMenuBar();
+    setupToolBar();
+    setupStatusBar();
 }
 
 void MainWindow::setupMenuBar() {
@@ -72,7 +81,20 @@ void MainWindow::setupMenuBar() {
         }
     }, QKeySequence::Close);
     fileMenu->addSeparator();
-    fileMenu->addAction(IconHelper::sshIcon(), "&Import OpenSSH Config...", m_navigator, &SessionNavigator::onImportSshConfigTriggered, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I));
+
+    // Session File Management
+    m_newSessionFileAct = fileMenu->addAction(IconHelper::plusIcon(), "&New Session File...", this, &MainWindow::onNewSessionFileTriggered);
+    m_openSessionFileAct = fileMenu->addAction(IconHelper::folderIcon(), "&Open Session File...", this, &MainWindow::onOpenSessionFileTriggered, QKeySequence::Open);
+    m_saveSessionFileAsAct = fileMenu->addAction(IconHelper::editIcon(), "&Save Session File As...", this, &MainWindow::onSaveSessionFileAsTriggered, QKeySequence::SaveAs);
+    m_sessionSecurityAct = fileMenu->addAction(IconHelper::sshIcon(), "Session File &Security / Password...", this, &MainWindow::onSessionSecurityTriggered);
+    fileMenu->addSeparator();
+
+    m_appConfigAct = fileMenu->addAction(IconHelper::settingsIcon(), "&Application Configurations...", this, &MainWindow::onLoggingConfigTriggered);
+    fileMenu->addAction(IconHelper::sshIcon(), "&Import OpenSSH Config...", this, [this]() {
+        if (m_navigator) {
+            m_navigator->onImportSshConfigTriggered();
+        }
+    }, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I));
     fileMenu->addSeparator();
     fileMenu->addAction("E&xit", this, &QWidget::close, QKeySequence::Quit);
 
@@ -138,10 +160,12 @@ void MainWindow::setupMenuBar() {
 
     // Session Menu
     auto sessionMenu = menuBar->addMenu("&Session");
-    sessionMenu->addAction(IconHelper::logIcon(), "&Start / Stop Logging...", this, [this]() {
-        auto pane = m_tabManager->activePane();
-        if (pane) pane->toggleLogging();
-    });
+    m_logAct = new QAction(IconHelper::logIcon(), "Start / Stop &Logging...", this);
+    m_logAct->setShortcut(QKeySequence(Qt::ALT | Qt::Key_L));
+    m_logAct->setToolTip("Start / Stop Logging (Alt+L)");
+    connect(m_logAct, &QAction::triggered, this, &MainWindow::onLogActionTriggered);
+    sessionMenu->addAction(m_logAct);
+    sessionMenu->addSeparator();
     sessionMenu->addAction("&Disconnect", this, [this]() {
         auto pane = m_tabManager->activePane();
         if (pane) pane->disconnectSession();
@@ -212,12 +236,8 @@ void MainWindow::setupToolBar() {
 
     toolBar->addSeparator();
 
-    // Session Log Toggle
-    m_logAct = toolBar->addAction(IconHelper::logIcon(), "Session Logging", this, [this]() {
-        auto pane = m_tabManager->activePane();
-        if (pane) pane->toggleLogging();
-    });
-    m_logAct->setToolTip("Start / Stop Session Logging");
+    // Session Log Toggle Button (Single flat button, context-aware)
+    toolBar->addAction(m_logAct);
 
     // Toggle Navigator
     m_navAct = toolBar->addAction(IconHelper::sidebarIcon(), "Toggle Navigator (Ctrl+B)", this, [this]() {
@@ -296,6 +316,9 @@ void MainWindow::onSessionConnectRequested(const SessionConfig& config, ConnectM
 }
 
 void MainWindow::onActivePaneChanged(TerminalPane* pane) {
+    if (!m_statusDot || !m_statusSessionLabel || !m_statusDimensionsLabel || !m_statusLoggingLabel) {
+        return;
+    }
     if (!pane) {
         m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Idle));
         m_statusSessionLabel->setText("No active session");
@@ -312,9 +335,17 @@ void MainWindow::onActivePaneChanged(TerminalPane* pane) {
     m_statusSessionLabel->setText(QString("%1 — %2:%3 (%4)").arg(cfg.name, cfg.host).arg(cfg.port).arg(cfg.protocol));
     m_statusDimensionsLabel->setText(QString("%1 × %2").arg(pane->terminalWidget()->terminalCols()).arg(pane->terminalWidget()->terminalRows()));
 
-    if (pane->logger()->isLogging()) {
-        m_statusLoggingLabel->setText(QString("● REC (%1 KB)")
+    if (pane->isIndividualLogging() && pane->isTabLogging()) {
+        m_statusLoggingLabel->setText(QString("● REC ALL (%1 KB)")
             .arg(pane->logger()->bytesWritten() / 1024));
+        m_statusLoggingLabel->setStyleSheet(Theme::statusBarRecordingStyle(true));
+    } else if (pane->isTabLogging()) {
+        m_statusLoggingLabel->setText(QString("● REC TAB (%1 KB)")
+            .arg(pane->logger()->bytesWritten("tab_logging") / 1024));
+        m_statusLoggingLabel->setStyleSheet(Theme::statusBarRecordingStyle(true));
+    } else if (pane->isIndividualLogging()) {
+        m_statusLoggingLabel->setText(QString("● REC (%1 KB)")
+            .arg(pane->logger()->bytesWritten("individual") / 1024));
         m_statusLoggingLabel->setStyleSheet(Theme::statusBarRecordingStyle(true));
     } else {
         m_statusLoggingLabel->setText("Log: Off");
@@ -324,6 +355,8 @@ void MainWindow::onActivePaneChanged(TerminalPane* pane) {
 
 void MainWindow::applyThemePreset(ThemePreset preset) {
     Theme::applyPreset(preset);
+    AppConfig::instance().theme = Theme::presetToString(preset);
+    AppConfig::instance().save();
     applyCurrentTheme();
 }
 
@@ -365,11 +398,77 @@ void MainWindow::applyCurrentTheme() {
     if (m_grid2x2Act) m_grid2x2Act->setIcon(IconHelper::grid2x2Icon());
     if (m_onePlusTwoAct) m_onePlusTwoAct->setIcon(IconHelper::onePlusTwoIcon());
     if (m_freeTilingAct) m_freeTilingAct->setIcon(IconHelper::layoutIcon());
-    if (m_logAct) m_logAct->setIcon(IconHelper::logIcon());
+    if (m_appConfigAct) m_appConfigAct->setIcon(IconHelper::settingsIcon());
+    if (m_newSessionFileAct) m_newSessionFileAct->setIcon(IconHelper::plusIcon());
+    if (m_openSessionFileAct) m_openSessionFileAct->setIcon(IconHelper::folderIcon());
+    if (m_saveSessionFileAsAct) m_saveSessionFileAsAct->setIcon(IconHelper::editIcon());
+    if (m_sessionSecurityAct) m_sessionSecurityAct->setIcon(IconHelper::sshIcon());
     if (m_navAct) m_navAct->setIcon(IconHelper::sidebarIcon());
-    if (m_tabManager && m_tabManager->activePane()) {
-        onActivePaneChanged(m_tabManager->activePane());
+    updateLoggingUiState();
+}
+
+void MainWindow::onLogActionTriggered() {
+    auto container = m_tabManager ? m_tabManager->activeContainer() : nullptr;
+    if (!container) return;
+
+    if (container->paneCount() <= 1) {
+        // Active tab has only one pane: record only that pane
+        auto pane = container->activePane();
+        if (pane) {
+            pane->toggleLogging();
+        }
+    } else {
+        // Active tab has multiple panes: record ALL of them
+        if (container->isTabLoggingActive()) {
+            container->stopTabLogging();
+        } else {
+            container->startTabLogging();
+        }
     }
+    updateLoggingUiState();
+}
+
+void MainWindow::updateLoggingUiState() {
+    auto container = m_tabManager ? m_tabManager->activeContainer() : nullptr;
+    auto pane = m_tabManager ? m_tabManager->activePane() : nullptr;
+
+    bool isLogging = false;
+    if (container) {
+        if (container->paneCount() > 1) {
+            isLogging = container->isTabLoggingActive();
+        } else if (pane) {
+            isLogging = pane->isIndividualLogging() || pane->isTabLogging();
+        }
+    }
+
+    if (m_logAct) {
+        if (isLogging) {
+            m_logAct->setIcon(IconHelper::logActiveIcon());
+            m_logAct->setText("Stop Logging");
+            if (container && container->paneCount() > 1) {
+                m_logAct->setToolTip("Stop Logging All Panes (Alt+L)");
+            } else {
+                m_logAct->setToolTip("Stop Logging Active Pane (Alt+L)");
+            }
+        } else {
+            m_logAct->setIcon(IconHelper::logIcon());
+            m_logAct->setText("Start Logging");
+            if (container && container->paneCount() > 1) {
+                m_logAct->setToolTip("Start Logging All Panes (Alt+L)");
+            } else {
+                m_logAct->setToolTip("Start Logging Active Pane (Alt+L)");
+            }
+        }
+    }
+
+    if (pane) {
+        onActivePaneChanged(pane);
+    }
+}
+
+void MainWindow::onLoggingConfigTriggered() {
+    LoggingConfigDialog dlg(this);
+    dlg.exec();
 }
 
 void MainWindow::onAboutTriggered() {
@@ -383,6 +482,238 @@ void MainWindow::onAboutTriggered() {
         "<li><b>Logging:</b> Tera Term-style logging (Plain, Raw, Timestamped).</li>"
         "<li><b>Engine:</b> High-DPI double-buffered VT100 / xterm-256color terminal engine.</li>"
         "</ul>");
+}
+
+bool MainWindow::initSessionConfig() {
+    auto& appCfg = AppConfig::instance();
+    appCfg.load();
+    QString sessionPath = appCfg.sessionConfigPath;
+    if (sessionPath.isEmpty()) {
+        sessionPath = AppConfig::defaultSessionsPath();
+    }
+
+    // In automated tests or non-interactive environments, load directly without modal popups
+    bool isTestMode = QCoreApplication::applicationFilePath().contains("test_") ||
+                      qEnvironmentVariableIsSet("NICETERM_NON_INTERACTIVE") ||
+                      qEnvironmentVariableIsSet("CTEST_INTERACTIVE_DEBUG_MODE");
+    if (isTestMode) {
+        ConfigManager::instance().load(sessionPath);
+        updateWindowTitle();
+        return true;
+    }
+
+    bool fileExists = QFile::exists(sessionPath);
+    if (fileExists) {
+        if (ConfigManager::instance().isFileEncrypted(sessionPath)) {
+            SessionUnlockDialog dlg(sessionPath, this);
+            if (dlg.exec() == QDialog::Accepted) {
+                if (!ConfigManager::instance().load(sessionPath, dlg.enteredPassphrase())) {
+                    QMessageBox::critical(this, "Error", "Failed to unlock session file.");
+                    return promptSessionSetup(sessionPath);
+                }
+            } else if (dlg.actionResult() == SessionUnlockDialog::OpenAnother ||
+                       dlg.actionResult() == SessionUnlockDialog::CreateNew) {
+                return promptSessionSetup(sessionPath);
+            } else {
+                return false;
+            }
+        } else {
+            if (!ConfigManager::instance().load(sessionPath)) {
+                return promptSessionSetup(sessionPath);
+            }
+        }
+    } else {
+        return promptSessionSetup(sessionPath);
+    }
+
+    updateWindowTitle();
+    return true;
+}
+
+bool MainWindow::promptSessionSetup(const QString& missingPath) {
+    SessionSetupDialog dlg(missingPath, this);
+    if (dlg.exec() == QDialog::Accepted) {
+        QString path = dlg.selectedFilePath();
+        QString pass = dlg.enteredPassphrase();
+        AppConfig::instance().sessionConfigPath = path;
+        AppConfig::instance().save();
+
+        ConfigManager::instance().load(path, pass);
+        updateWindowTitle();
+        if (m_navigator) {
+            m_navigator->refreshTree();
+        }
+        return true;
+    }
+    return false;
+}
+
+void MainWindow::updateWindowTitle() {
+    QString currentPath = ConfigManager::instance().currentFilePath();
+    QFileInfo fi(currentPath);
+    QString lockStatus = ConfigManager::instance().isFileLocked() ? " [Locked]" : "";
+    setWindowTitle(QString("NiceTerm — %1%2").arg(fi.fileName(), lockStatus));
+}
+
+void MainWindow::onNewSessionFileTriggered() {
+    SessionSetupDialog dlg(QString(), this);
+    if (dlg.exec() == QDialog::Accepted) {
+        QString path = dlg.selectedFilePath();
+        QString pass = dlg.enteredPassphrase();
+        AppConfig::instance().sessionConfigPath = path;
+        AppConfig::instance().save();
+
+        ConfigManager::instance().load(path, pass);
+        updateWindowTitle();
+        if (m_navigator) {
+            m_navigator->refreshTree();
+        }
+    }
+}
+
+void MainWindow::onOpenSessionFileTriggered() {
+    QString path = QFileDialog::getOpenFileName(this, "Open Session File",
+                                               QDir::homePath(),
+                                               "JSON Files (*.json);;All Files (*)");
+    if (path.isEmpty()) return;
+
+    QString pass;
+    if (ConfigManager::instance().isFileEncrypted(path)) {
+        SessionUnlockDialog dlg(path, this);
+        if (dlg.exec() != QDialog::Accepted) {
+            return;
+        }
+        pass = dlg.enteredPassphrase();
+    }
+
+    if (ConfigManager::instance().load(path, pass)) {
+        AppConfig::instance().sessionConfigPath = path;
+        AppConfig::instance().save();
+        updateWindowTitle();
+        if (m_navigator) {
+            m_navigator->refreshTree();
+        }
+    } else {
+        QMessageBox::warning(this, "Open Failed", "Failed to load session configuration file.");
+    }
+}
+
+void MainWindow::onSaveSessionFileAsTriggered() {
+    QString path = QFileDialog::getSaveFileName(this, "Save Session File As",
+                                               ConfigManager::instance().currentFilePath(),
+                                               "JSON Files (*.json)");
+    if (path.isEmpty()) return;
+    if (!path.endsWith(".json", Qt::CaseInsensitive)) {
+        path += ".json";
+    }
+
+    QDialog saveDlg(this);
+    saveDlg.setWindowTitle("Save Session File Options");
+    auto layout = new QVBoxLayout(&saveDlg);
+
+    auto checkLock = new QCheckBox("Lock with password protection", &saveDlg);
+    checkLock->setChecked(ConfigManager::instance().isFileLocked());
+
+    auto passForm = new QFormLayout();
+    auto passEdit = new QLineEdit(&saveDlg);
+    passEdit->setEchoMode(QLineEdit::Password);
+    passEdit->setText(ConfigManager::instance().filePassphrase());
+    passEdit->setEnabled(checkLock->isChecked());
+
+    passForm->addRow("Password:", passEdit);
+    layout->addWidget(checkLock);
+    layout->addLayout(passForm);
+
+    connect(checkLock, &QCheckBox::toggled, passEdit, &QWidget::setEnabled);
+
+    auto btnBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &saveDlg);
+    connect(btnBox, &QDialogButtonBox::accepted, &saveDlg, &QDialog::accept);
+    connect(btnBox, &QDialogButtonBox::rejected, &saveDlg, &QDialog::reject);
+    layout->addWidget(btnBox);
+
+    if (saveDlg.exec() == QDialog::Accepted) {
+        QString pass = checkLock->isChecked() ? passEdit->text() : QString();
+        if (checkLock->isChecked() && pass.isEmpty()) {
+            QMessageBox::warning(this, "Save Failed", "Password cannot be empty when lock is enabled.");
+            return;
+        }
+        if (ConfigManager::instance().save(path, pass)) {
+            AppConfig::instance().sessionConfigPath = path;
+            AppConfig::instance().save();
+            updateWindowTitle();
+            QMessageBox::information(this, "Saved", QString("Session file saved to:\n%1").arg(path));
+        } else {
+            QMessageBox::critical(this, "Error", "Failed to save session file.");
+        }
+    }
+}
+
+void MainWindow::onSessionSecurityTriggered() {
+    bool isLocked = ConfigManager::instance().isFileLocked();
+
+    QDialog secDlg(this);
+    secDlg.setWindowTitle("Session File Security");
+    secDlg.setMinimumWidth(380);
+    auto layout = new QVBoxLayout(&secDlg);
+
+    auto statusLabel = new QLabel(QString("Current Status: <b>%1</b>")
+        .arg(isLocked ? "Password Protected (Locked)" : "Plain JSON (Unlocked)"), &secDlg);
+    layout->addWidget(statusLabel);
+
+    auto form = new QFormLayout();
+    QLineEdit* curPassEdit = nullptr;
+    if (isLocked) {
+        curPassEdit = new QLineEdit(&secDlg);
+        curPassEdit->setEchoMode(QLineEdit::Password);
+        form->addRow("Current Password:", curPassEdit);
+    }
+
+    auto newPassEdit = new QLineEdit(&secDlg);
+    newPassEdit->setEchoMode(QLineEdit::Password);
+    newPassEdit->setPlaceholderText(isLocked ? "Leave empty to remove password" : "Enter new password");
+
+    auto confirmPassEdit = new QLineEdit(&secDlg);
+    confirmPassEdit->setEchoMode(QLineEdit::Password);
+    confirmPassEdit->setPlaceholderText("Confirm new password");
+
+    form->addRow("New Password:", newPassEdit);
+    form->addRow("Confirm Password:", confirmPassEdit);
+    layout->addLayout(form);
+
+    auto btnBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &secDlg);
+    connect(btnBox, &QDialogButtonBox::accepted, &secDlg, &QDialog::accept);
+    connect(btnBox, &QDialogButtonBox::rejected, &secDlg, &QDialog::reject);
+    layout->addWidget(btnBox);
+
+    if (secDlg.exec() == QDialog::Accepted) {
+        if (isLocked) {
+            if (curPassEdit->text() != ConfigManager::instance().filePassphrase()) {
+                QMessageBox::warning(this, "Security Error", "Current password does not match.");
+                return;
+            }
+        }
+
+        QString newPass = newPassEdit->text();
+        QString confirmPass = confirmPassEdit->text();
+
+        if (newPass != confirmPass) {
+            QMessageBox::warning(this, "Security Error", "New passwords do not match.");
+            return;
+        }
+
+        if (newPass.isEmpty()) {
+            ConfigManager::instance().setFileLocked(false);
+            ConfigManager::instance().clearFilePassphrase();
+            ConfigManager::instance().save();
+            updateWindowTitle();
+            QMessageBox::information(this, "Security Updated", "Session file lock removed. File is now saved as plain JSON.");
+        } else {
+            ConfigManager::instance().setFilePassphrase(newPass);
+            ConfigManager::instance().save();
+            updateWindowTitle();
+            QMessageBox::information(this, "Security Updated", "Session file password successfully updated.");
+        }
+    }
 }
 
 } // namespace NiceTerm

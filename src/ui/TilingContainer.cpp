@@ -1,6 +1,7 @@
 #include "TilingContainer.h"
 #include "DropOverlayWidget.h"
 #include "TabManager.h"
+#include "../core/AppConfig.h"
 #include <QVBoxLayout>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -9,6 +10,8 @@
 #include <QMimeData>
 #include <QDataStream>
 #include <QResizeEvent>
+#include <QRegularExpression>
+#include <QDateTime>
 #include <algorithm>
 
 namespace NiceTerm {
@@ -723,6 +726,9 @@ void TilingContainer::wirePaneSignals(TerminalPane* pane) {
     connect(pane, &TerminalPane::splitRequested, this, &TilingContainer::splitPane);
     connect(pane, &TerminalPane::detachRequested, this, &TilingContainer::detachPaneRequested);
     connect(pane, &TerminalPane::closeRequested, this, &TilingContainer::removePane);
+    connect(pane, &TerminalPane::loggingStateChanged, this, [this](bool) {
+        emit paneLoggingChanged();
+    });
 }
 
 void TilingContainer::applyTheme() {
@@ -731,6 +737,67 @@ void TilingContainer::applyTheme() {
             pane->applyTheme();
         }
     }
+}
+
+bool TilingContainer::isTabLoggingActive() const {
+    for (auto pane : m_panes) {
+        if (pane && pane->isTabLogging()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool TilingContainer::startTabLogging(const QString& baseFolder) {
+    if (m_panes.isEmpty()) return false;
+
+    QString baseDir = baseFolder;
+    if (baseDir.trimmed().isEmpty()) {
+        baseDir = AppConfig::instance().resolveLogDirectory();
+    }
+    QDir().mkpath(baseDir);
+
+    // Create a folder with tab / pane name and timestamp
+    QString tabName = m_activePane ? m_activePane->config().name : "session";
+    QString cleanName = tabName;
+    cleanName.replace(QRegularExpression("[^a-zA-Z0-9_-]"), "_");
+    QString folderName = QString("%1_%2").arg(cleanName, QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss"));
+
+    QDir dir(baseDir);
+    dir.mkpath(folderName);
+    QString targetDir = dir.absoluteFilePath(folderName);
+
+    bool anyStarted = false;
+    for (auto pane : m_panes) {
+        if (!pane) continue;
+        QString pName = pane->config().name.isEmpty() ? "pane" : pane->config().name;
+        pName.replace(QRegularExpression("[^a-zA-Z0-9_-]"), "_");
+        QString logFileName = QString("%1.log").arg(pName);
+        QString fullFilePath = targetDir + "/" + logFileName;
+
+        QString modeStr = AppConfig::instance().resolveLogMode(pane->config().logMode);
+        LogMode mode = (modeStr == "Raw") ? LogMode::Raw :
+                       (modeStr == "Timestamped") ? LogMode::Timestamped : LogMode::Plain;
+        bool append = AppConfig::instance().resolveLogAppend(pane->config().logAppend);
+
+        if (pane->startTabLogging(fullFilePath, mode, append)) {
+            anyStarted = true;
+        }
+    }
+
+    if (anyStarted) {
+        emit tabLoggingStateChanged(true);
+    }
+    return anyStarted;
+}
+
+void TilingContainer::stopTabLogging() {
+    for (auto pane : m_panes) {
+        if (pane) {
+            pane->stopTabLogging();
+        }
+    }
+    emit tabLoggingStateChanged(false);
 }
 
 } // namespace NiceTerm

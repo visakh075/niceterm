@@ -137,6 +137,18 @@ TilingContainer* TabManager::createTab(const QString& title) {
         detachPaneToNewTab(pane);
     });
 
+    connect(container, &TilingContainer::tabLoggingStateChanged, this, [this, container](bool) {
+        int idx = indexOf(container);
+        if (idx >= 0) {
+            updateTabHeader(idx);
+        }
+        emit loggingStateChanged();
+    });
+
+    connect(container, &TilingContainer::paneLoggingChanged, this, [this]() {
+        emit loggingStateChanged();
+    });
+
     return container;
 }
 
@@ -266,9 +278,10 @@ void TabManager::updateTabHeader(int index) {
     if (!container || container->panes().isEmpty()) return;
 
     const auto& panes = container->panes();
+    QString title;
     if (panes.size() == 1) {
         auto pane = panes.first();
-        setTabText(index, pane->config().name);
+        title = pane->config().name;
         QString proto = pane->config().protocol.trimmed().toUpper();
         QIcon tabIcon = (proto == "SSH") ? IconHelper::sshIcon() :
                         (proto == "SERIAL") ? IconHelper::serialIcon() :
@@ -276,9 +289,42 @@ void TabManager::updateTabHeader(int index) {
         setTabIcon(index, tabIcon);
     } else {
         auto active = container->activePane() ? container->activePane() : panes.first();
-        QString title = QString("%1 (+%2)").arg(active->config().name).arg(panes.size() - 1);
-        setTabText(index, title);
+        title = QString("%1 (+%2)").arg(active->config().name).arg(panes.size() - 1);
         setTabIcon(index, IconHelper::splitVerticalIcon());
+    }
+
+    if (container->isTabLoggingActive()) {
+        title = "● " + title;
+    }
+    setTabText(index, title);
+}
+
+bool TabManager::isCurrentTabLoggingActive() const {
+    auto c = activeContainer();
+    return c ? c->isTabLoggingActive() : false;
+}
+
+void TabManager::toggleCurrentTabLogging() {
+    auto c = activeContainer();
+    if (!c) return;
+    if (c->isTabLoggingActive()) {
+        c->stopTabLogging();
+    } else {
+        c->startTabLogging();
+    }
+}
+
+void TabManager::startCurrentTabLogging(const QString& baseFolder) {
+    auto c = activeContainer();
+    if (c) {
+        c->startTabLogging(baseFolder);
+    }
+}
+
+void TabManager::stopCurrentTabLogging() {
+    auto c = activeContainer();
+    if (c) {
+        c->stopTabLogging();
     }
 }
 
@@ -351,6 +397,7 @@ void TabManager::onTabCloseRequested(int index) {
 void TabManager::onCurrentTabChanged(int index) {
     Q_UNUSED(index);
     emit activePaneChanged(activePane());
+    emit loggingStateChanged();
 }
 
 void TabManager::dragEnterEvent(QDragEnterEvent* event) {

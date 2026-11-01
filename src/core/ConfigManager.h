@@ -14,8 +14,22 @@ public:
     explicit ConfigManager(QObject* parent = nullptr);
     static ConfigManager& instance();
 
-    bool load(const QString& filePath = QString());
-    bool save(const QString& filePath = QString());
+    bool isFileEncrypted(const QString& filePath = QString()) const;
+    bool load(const QString& filePath = QString(), const QString& passphrase = QString());
+    bool save(const QString& filePath = QString(), const QString& passphrase = QString());
+
+    bool createNewSessionFile(const QString& filePath, const QString& passphrase = QString());
+
+    void setFilePassphrase(const QString& passphrase);
+    QString filePassphrase() const;
+    bool hasFilePassphrase() const;
+    void clearFilePassphrase();
+
+    bool isFileLocked() const;
+    void setFileLocked(bool locked);
+
+    QString currentFilePath() const;
+    void setCurrentFilePath(const QString& path);
 
     // Sessions
     void addSession(const SessionConfig& session);
@@ -47,6 +61,8 @@ private:
     QList<SessionConfig> m_sessions;
     QStringList m_folders;
     QString m_currentFilePath;
+    QString m_filePassphrase;
+    bool m_isLocked = false;
 };
 
 } // namespace NiceTerm

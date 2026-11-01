@@ -1,0 +1,80 @@
+#include <QCoreApplication>
+#include <QTest>
+#include <QTemporaryDir>
+#include <QFile>
+#include "../src/core/AppConfig.h"
+
+using namespace NiceTerm;
+
+class TestAppConfig : public QObject {
+    Q_OBJECT
+private slots:
+    void testDefaults() {
+        AppConfig cfg;
+        QCOMPARE(cfg.theme, QString("NiceTerm Dark"));
+        QCOMPARE(cfg.font.terminalFontFamily, QString("Monospace"));
+        QCOMPARE(cfg.font.terminalFontSize, 11);
+        QVERIFY(cfg.sessionConfigPath.endsWith("sessions.json"));
+        QVERIFY(cfg.logging.defaultLogDirectory.endsWith("logs"));
+        QCOMPARE(cfg.logging.defaultLogMode, QString("Plain"));
+        QCOMPARE(cfg.logging.autoLog, false);
+        QCOMPARE(cfg.logging.logAppend, true);
+    }
+
+    void testSaveAndLoad() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QString testConfigPath = tempDir.path() + "/app_config.json";
+
+        AppConfig cfg;
+        cfg.theme = "Nord Light";
+        cfg.font.terminalFontFamily = "Fira Code";
+        cfg.font.terminalFontSize = 14;
+        cfg.sessionConfigPath = tempDir.path() + "/custom_sessions.json";
+        cfg.logging.defaultLogDirectory = tempDir.path() + "/custom_logs";
+        cfg.logging.defaultLogMode = "Timestamped";
+        cfg.logging.autoLog = true;
+        cfg.logging.logAppend = false;
+
+        QVERIFY(cfg.save(testConfigPath));
+        QVERIFY(QFile::exists(testConfigPath));
+
+        AppConfig loadedCfg;
+        QVERIFY(loadedCfg.load(testConfigPath));
+        QCOMPARE(loadedCfg.theme, QString("Nord Light"));
+        QCOMPARE(loadedCfg.font.terminalFontFamily, QString("Fira Code"));
+        QCOMPARE(loadedCfg.font.terminalFontSize, 14);
+        QCOMPARE(loadedCfg.sessionConfigPath, tempDir.path() + "/custom_sessions.json");
+        QCOMPARE(loadedCfg.logging.defaultLogDirectory, tempDir.path() + "/custom_logs");
+        QCOMPARE(loadedCfg.logging.defaultLogMode, QString("Timestamped"));
+        QCOMPARE(loadedCfg.logging.autoLog, true);
+        QCOMPARE(loadedCfg.logging.logAppend, false);
+    }
+
+    void testPriorityResolution() {
+        AppConfig cfg;
+        cfg.logging.defaultLogDirectory = "/default/log/path";
+        cfg.logging.defaultLogMode = "Plain";
+        cfg.logging.defaultLogFileNamePattern = "%Y%M%D_%n.log";
+        cfg.logging.autoLog = false;
+        cfg.logging.logAppend = true;
+
+        // When session does not specify, use app defaults
+        QCOMPARE(cfg.resolveLogDirectory(""), QString("/default/log/path"));
+        QCOMPARE(cfg.resolveLogMode(""), QString("Plain"));
+        QCOMPARE(cfg.resolveLogFileNamePattern(""), QString("%Y%M%D_%n.log"));
+        QCOMPARE(cfg.resolveAutoLog(false), false);
+        QCOMPARE(cfg.resolveLogAppend(true), true);
+
+        // When session DOES specify, session config overrides app defaults
+        QCOMPARE(cfg.resolveLogDirectory("/custom/session/path"), QString("/custom/session/path"));
+        QCOMPARE(cfg.resolveLogMode("Raw"), QString("Raw"));
+        QCOMPARE(cfg.resolveLogFileNamePattern("custom_%n.log"), QString("custom_%n.log"));
+        QCOMPARE(cfg.resolveAutoLog(true), true);
+        QCOMPARE(cfg.resolveLogAppend(false), false);
+    }
+};
+
+QTEST_MAIN(TestAppConfig)
+#include "test_app_config.moc"
+

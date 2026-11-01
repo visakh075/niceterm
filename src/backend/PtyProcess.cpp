@@ -173,7 +173,7 @@ qint64 PtyProcess::processId() const {
 void PtyProcess::cleanup() {
     if (m_readNotifier) {
         m_readNotifier->setEnabled(false);
-        delete m_readNotifier;
+        m_readNotifier->deleteLater();
         m_readNotifier = nullptr;
     }
     if (m_masterFd >= 0) {

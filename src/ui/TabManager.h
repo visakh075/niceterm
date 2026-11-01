@@ -11,6 +11,7 @@ class TabManager : public QTabWidget {
     Q_OBJECT
 public:
     explicit TabManager(QWidget* parent = nullptr);
+    ~TabManager() override { disconnect(); }
 
     TilingContainer* createTab(const QString& title = "Session");
     TilingContainer* createTabWithSession(const SessionConfig& config);
@@ -28,10 +29,16 @@ public:
     TilingContainer* detachPaneToNewTab(TerminalPane* pane, int targetIndex = -1);
     void updateTabHeader(int index);
 
+    bool isCurrentTabLoggingActive() const;
+    void toggleCurrentTabLogging();
+    void startCurrentTabLogging(const QString& baseFolder = QString());
+    void stopCurrentTabLogging();
+
     void handleDrop(QDropEvent* event) { dropEvent(event); }
 
 signals:
     void activePaneChanged(TerminalPane* pane);
+    void loggingStateChanged();
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;

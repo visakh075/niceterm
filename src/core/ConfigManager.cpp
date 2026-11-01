@@ -1,4 +1,6 @@
 #include "ConfigManager.h"
+#include "AppConfig.h"
+#include "CryptoHelper.h"
 #include <QStandardPaths>
 #include <QDir>
 #include <QFile>
@@ -19,27 +21,24 @@ ConfigManager& ConfigManager::instance() {
 }
 
 QString ConfigManager::defaultStoragePath() const {
-    QString configDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-    if (!configDir.isEmpty()) {
-        QFileInfo fi(configDir);
-        // Check if writable or parent writable
-        QDir parentDir = fi.dir();
-        if (parentDir.exists() && QFileInfo(parentDir.absolutePath()).isWritable()) {
-            return configDir + "/sessions.json";
-        }
+    QString p = AppConfig::instance().sessionConfigPath;
+    if (!p.isEmpty()) {
+        return p;
     }
-
-    // Fallback for portable / sandboxed mode
-    QString localDir = QDir::currentPath() + "/.niceterm";
-    if (QFileInfo(QDir::currentPath()).isWritable()) {
-        return localDir + "/sessions.json";
-    }
-
-    // Ultimate fallback
-    return QDir::tempPath() + "/niceterm/sessions.json";
+    return AppConfig::defaultSessionsPath();
 }
 
-bool ConfigManager::load(const QString& filePath) {
+bool ConfigManager::isFileEncrypted(const QString& filePath) const {
+    QString targetPath = filePath.isEmpty() ? m_currentFilePath : filePath;
+    QFile file(targetPath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QByteArray data = file.readAll();
+    return CryptoHelper::isEncryptedFileContent(data);
+}
+
+bool ConfigManager::load(const QString& filePath, const QString& passphrase) {
     QString targetPath = filePath.isEmpty() ? m_currentFilePath : filePath;
     m_currentFilePath = targetPath;
 
@@ -59,14 +58,52 @@ bool ConfigManager::load(const QString& filePath) {
     QByteArray data = file.readAll();
     file.close();
 
-    QJsonParseError parseError;
-    QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-        qWarning() << "Failed to parse JSON config:" << parseError.errorString();
-        return false;
+    bool isEncrypted = CryptoHelper::isEncryptedFileContent(data);
+    QJsonObject root;
+
+    if (isEncrypted) {
+        QString passToUse = !passphrase.isEmpty() ? passphrase : m_filePassphrase;
+        if (passToUse.isEmpty()) {
+            qWarning() << "Cannot load encrypted config file without passphrase:" << targetPath;
+            return false;
+        }
+
+        QJsonDocument encDoc = QJsonDocument::fromJson(data);
+        if (!encDoc.isObject()) return false;
+
+        EncryptedPayload payload = EncryptedPayload::fromJson(encDoc.object());
+        bool ok = false;
+        QByteArray plainBytes = CryptoHelper::decryptPayload(payload, passToUse, &ok);
+        if (!ok || plainBytes.isEmpty()) {
+            qWarning() << "Decryption failed for session file:" << targetPath;
+            return false;
+        }
+
+        QJsonParseError parseError;
+        QJsonDocument plainDoc = QJsonDocument::fromJson(plainBytes, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !plainDoc.isObject()) {
+            qWarning() << "Failed to parse decrypted JSON config:" << parseError.errorString();
+            return false;
+        }
+        root = plainDoc.object();
+
+        m_filePassphrase = passToUse;
+        m_isLocked = true;
+        CryptoHelper::setMasterPassword(m_filePassphrase);
+    } else {
+        QJsonParseError parseError;
+        QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
+        if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+            qWarning() << "Failed to parse JSON config:" << parseError.errorString();
+            return false;
+        }
+        root = doc.object();
+
+        m_filePassphrase.clear();
+        m_isLocked = false;
+        CryptoHelper::clearMasterPassword();
     }
 
-    QJsonObject root = doc.object();
     m_sessions.clear();
     m_folders.clear();
 
@@ -97,7 +134,7 @@ bool ConfigManager::load(const QString& filePath) {
     return true;
 }
 
-bool ConfigManager::save(const QString& filePath) {
+bool ConfigManager::save(const QString& filePath, const QString& passphrase) {
     QString targetPath = filePath.isEmpty() ? m_currentFilePath : filePath;
     QFileInfo fileInfo(targetPath);
     QDir dir = fileInfo.dir();
@@ -105,22 +142,44 @@ bool ConfigManager::save(const QString& filePath) {
         QDir().mkpath(dir.absolutePath());
     }
 
-    QJsonObject root;
-    root["formatVersion"] = 2;
-    root["encrypted"] = true;
+    if (!passphrase.isEmpty()) {
+        m_filePassphrase = passphrase;
+        m_isLocked = true;
+        CryptoHelper::setMasterPassword(m_filePassphrase);
+    }
+
+    // Build plain inner representation
+    QJsonObject innerRoot;
+    innerRoot["formatVersion"] = 3;
+    innerRoot["encrypted"] = false;
+
     QJsonArray foldersArray;
     for (const auto& f : m_folders) {
         foldersArray.append(f);
     }
-    root["folders"] = foldersArray;
+    innerRoot["folders"] = foldersArray;
 
     QJsonArray sessionsArray;
     for (const auto& s : m_sessions) {
         sessionsArray.append(s.toJson());
     }
-    root["sessions"] = sessionsArray;
+    innerRoot["sessions"] = sessionsArray;
 
-    QJsonDocument doc(root);
+    QByteArray finalData;
+    if (m_isLocked && !m_filePassphrase.isEmpty()) {
+        QJsonDocument innerDoc(innerRoot);
+        EncryptedPayload payload = CryptoHelper::encryptPayload(innerDoc.toJson(QJsonDocument::Compact), m_filePassphrase);
+        if (!payload.valid) {
+            qWarning() << "Failed to encrypt session config file:" << targetPath;
+            return false;
+        }
+        QJsonDocument outerDoc(payload.toJson());
+        finalData = outerDoc.toJson(QJsonDocument::Indented);
+    } else {
+        QJsonDocument doc(innerRoot);
+        finalData = doc.toJson(QJsonDocument::Indented);
+    }
+
     QString tempPath = targetPath + ".tmp";
     QFile tempFile(tempPath);
     if (!tempFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -128,7 +187,7 @@ bool ConfigManager::save(const QString& filePath) {
         return false;
     }
 
-    tempFile.write(doc.toJson(QJsonDocument::Indented));
+    tempFile.write(finalData);
     tempFile.close();
 
     // Atomic replace
@@ -136,6 +195,71 @@ bool ConfigManager::save(const QString& filePath) {
         QFile::remove(targetPath);
     }
     return tempFile.rename(targetPath);
+}
+
+bool ConfigManager::createNewSessionFile(const QString& filePath, const QString& passphrase) {
+    m_sessions.clear();
+    m_folders.clear();
+    populateDefaultSamples();
+
+    m_currentFilePath = filePath;
+    m_filePassphrase = passphrase;
+    m_isLocked = !passphrase.isEmpty();
+    if (m_isLocked) {
+        CryptoHelper::setMasterPassword(passphrase);
+    } else {
+        CryptoHelper::clearMasterPassword();
+    }
+
+    bool ok = save(filePath);
+    if (ok) {
+        emit configLoaded();
+    }
+    return ok;
+}
+
+void ConfigManager::setFilePassphrase(const QString& passphrase) {
+    m_filePassphrase = passphrase;
+    m_isLocked = !passphrase.isEmpty();
+    if (m_isLocked) {
+        CryptoHelper::setMasterPassword(passphrase);
+    } else {
+        CryptoHelper::clearMasterPassword();
+    }
+}
+
+QString ConfigManager::filePassphrase() const {
+    return m_filePassphrase;
+}
+
+bool ConfigManager::hasFilePassphrase() const {
+    return !m_filePassphrase.isEmpty();
+}
+
+void ConfigManager::clearFilePassphrase() {
+    m_filePassphrase.clear();
+    m_isLocked = false;
+    CryptoHelper::clearMasterPassword();
+}
+
+bool ConfigManager::isFileLocked() const {
+    return m_isLocked;
+}
+
+void ConfigManager::setFileLocked(bool locked) {
+    m_isLocked = locked;
+    if (!locked) {
+        m_filePassphrase.clear();
+        CryptoHelper::clearMasterPassword();
+    }
+}
+
+QString ConfigManager::currentFilePath() const {
+    return m_currentFilePath;
+}
+
+void ConfigManager::setCurrentFilePath(const QString& path) {
+    m_currentFilePath = path;
 }
 
 void ConfigManager::addSession(const SessionConfig& session) {

@@ -38,6 +38,7 @@ public:
     static QIcon editIcon(const QColor& color = QColor());
     static QIcon trashIcon(const QColor& color = QColor());
     static QIcon moreIcon(const QColor& color = QColor());
+    static QIcon settingsIcon(const QColor& color = QColor());
 };
 
 } // namespace NiceTerm

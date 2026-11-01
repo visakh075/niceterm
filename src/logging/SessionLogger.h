@@ -3,8 +3,11 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QFile>
 #include <QDateTime>
+#include <QMap>
+#include <memory>
 
 namespace NiceTerm {
 
@@ -14,22 +17,34 @@ enum class LogMode {
     Timestamped  // Add timestamps per line
 };
 
+struct LogSink {
+    QString sinkId;
+    QString filePath;
+    LogMode mode = LogMode::Plain;
+    bool append = true;
+    bool isPaused = false;
+    qint64 bytesWritten = 0;
+    QString timestampLineBuffer;
+    std::unique_ptr<QFile> file;
+};
+
 class SessionLogger : public QObject {
     Q_OBJECT
 public:
     explicit SessionLogger(QObject* parent = nullptr);
     ~SessionLogger() override;
 
-    bool startLogging(const QString& filePath, LogMode mode = LogMode::Plain, bool append = true);
-    void stopLogging();
-    void pauseLogging();
-    void resumeLogging();
+    bool startLogging(const QString& filePath, LogMode mode = LogMode::Plain, bool append = true, const QString& sinkId = "default");
+    void stopLogging(const QString& sinkId = QString()); // empty string stops all sinks
+    void pauseLogging(const QString& sinkId = QString());
+    void resumeLogging(const QString& sinkId = QString());
 
-    bool isLogging() const;
-    bool isPaused() const;
-    QString currentFilePath() const;
-    qint64 bytesWritten() const;
-    LogMode mode() const;
+    bool isLogging(const QString& sinkId = QString()) const; // empty checks if any sink is active
+    bool isPaused(const QString& sinkId = QString()) const;
+    QString currentFilePath(const QString& sinkId = "default") const;
+    qint64 bytesWritten(const QString& sinkId = "default") const;
+    LogMode mode(const QString& sinkId = "default") const;
+    QStringList activeSinkIds() const;
 
     void logData(const QByteArray& data);
 
@@ -43,18 +58,11 @@ signals:
     void loggingError(const QString& error);
 
 private:
-    void writeFormatted(const QString& text);
+    void writeToSink(LogSink* sink, const QByteArray& data);
 
-    QFile m_file;
-    LogMode m_mode = LogMode::Plain;
-    bool m_isLogging = false;
-    bool m_isPaused = false;
-    qint64 m_bytesWritten = 0;
-    QString m_filePath;
-    QString m_timestampLineBuffer;
+    QMap<QString, std::shared_ptr<LogSink>> m_sinks;
 };
 
 } // namespace NiceTerm
 
 #endif // NICETERM_SESSIONLOGGER_H
-

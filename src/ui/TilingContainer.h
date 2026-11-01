@@ -33,7 +33,7 @@ class TilingContainer : public QWidget {
     Q_OBJECT
 public:
     explicit TilingContainer(QWidget* parent = nullptr);
-    ~TilingContainer() override = default;
+    ~TilingContainer() override { disconnect(); }
 
     TerminalPane* createAndAddPane(const SessionConfig& config);
     void addPane(TerminalPane* pane);
@@ -73,12 +73,18 @@ public:
 
     void handleDrop(QDropEvent* event) { dropEvent(event); }
 
+    bool isTabLoggingActive() const;
+    bool startTabLogging(const QString& baseFolder = QString());
+    void stopTabLogging();
+
     void applyTheme();
 
 signals:
     void activePaneChanged(TerminalPane* pane);
     void paneCountChanged(int count);
     void detachPaneRequested(TerminalPane* pane);
+    void tabLoggingStateChanged(bool active);
+    void paneLoggingChanged();
     void empty();
 
 protected:

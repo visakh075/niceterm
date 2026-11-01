@@ -1,0 +1,225 @@
+#include "AppConfig.h"
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStandardPaths>
+#include <QDebug>
+
+namespace NiceTerm {
+
+AppConfig::AppConfig(QObject* parent) : QObject(parent) {
+    initDefaults();
+}
+
+AppConfig& AppConfig::instance() {
+    static AppConfig inst;
+    return inst;
+}
+
+QString AppConfig::defaultDirectory() {
+    QString dir = QDir::homePath() + "/.niceterm";
+    if (!QDir().mkpath(dir)) {
+        QString xdg = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+        if (!xdg.isEmpty() && QDir().mkpath(xdg)) {
+            return xdg;
+        }
+        QString tmp = QDir::tempPath() + "/niceterm";
+        QDir().mkpath(tmp);
+        return tmp;
+    }
+    return dir;
+}
+
+QString AppConfig::defaultAppConfigPath() {
+    return defaultDirectory() + "/app_config.json";
+}
+
+QString AppConfig::defaultSessionsPath() {
+    return defaultDirectory() + "/sessions.json";
+}
+
+QString AppConfig::defaultLogsDirectory() {
+    QString logs = defaultDirectory() + "/logs";
+    QDir().mkpath(logs);
+    return logs;
+}
+
+void AppConfig::initDefaults() {
+    theme = "NiceTerm Dark";
+    font.guiFontFamily = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+    font.guiFontSize = "12px";
+    font.terminalFontFamily = "Monospace";
+    font.terminalFontSize = 11;
+    sessionConfigPath = defaultSessionsPath();
+    logging.defaultLogDirectory = defaultLogsDirectory();
+    logging.defaultLogMode = "Plain";
+    logging.defaultLogFileNamePattern = "%Y%M%D_%h%m%s_%n.log";
+    logging.timestampFormat = "[yyyy-MM-dd hh:mm:ss] ";
+    logging.autoLog = false;
+    logging.logAppend = true;
+    currentFilePath = defaultAppConfigPath();
+}
+
+bool AppConfig::load(const QString& filePath) {
+    QString targetPath = filePath.trimmed().isEmpty() ? defaultAppConfigPath() : filePath.trimmed();
+    currentFilePath = targetPath;
+
+    QFile file(targetPath);
+    if (!file.exists()) {
+        initDefaults();
+
+        // Check if legacy sessions.json exists in ~/.config/niceterm/
+        QString legacyDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+        QString legacySessions = legacyDir + "/sessions.json";
+        if (QFile::exists(legacySessions) && !QFile::exists(sessionConfigPath)) {
+            QFile::copy(legacySessions, sessionConfigPath);
+        }
+
+        save(targetPath);
+        emit configChanged();
+        return true;
+    }
+
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        qWarning() << "Failed to open app_config.json for reading:" << targetPath;
+        return false;
+    }
+
+    QByteArray data = file.readAll();
+    file.close();
+
+    QJsonParseError err;
+    QJsonDocument doc = QJsonDocument::fromJson(data, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        qWarning() << "Failed to parse app_config.json:" << err.errorString();
+        return false;
+    }
+
+    QJsonObject root = doc.object();
+
+    if (root.contains("theme") && root["theme"].isString()) {
+        theme = root["theme"].toString();
+    }
+
+    if (root.contains("sessionConfigPath") && root["sessionConfigPath"].isString()) {
+        QString sPath = root["sessionConfigPath"].toString().trimmed();
+        if (sPath.startsWith("~/")) {
+            sPath = QDir::homePath() + sPath.mid(1);
+        }
+        if (!sPath.isEmpty()) {
+            sessionConfigPath = sPath;
+        }
+    }
+
+    if (root.contains("font") && root["font"].isObject()) {
+        QJsonObject fObj = root["font"].toObject();
+        if (fObj.contains("guiFontFamily")) font.guiFontFamily = fObj["guiFontFamily"].toString();
+        if (fObj.contains("guiFontSize")) font.guiFontSize = fObj["guiFontSize"].toString();
+        if (fObj.contains("terminalFontFamily")) font.terminalFontFamily = fObj["terminalFontFamily"].toString();
+        if (fObj.contains("terminalFontSize")) font.terminalFontSize = fObj["terminalFontSize"].toInt(11);
+    }
+
+    if (root.contains("logging") && root["logging"].isObject()) {
+        QJsonObject lObj = root["logging"].toObject();
+        if (lObj.contains("defaultLogDirectory")) {
+            QString lDir = lObj["defaultLogDirectory"].toString().trimmed();
+            if (lDir.startsWith("~/")) {
+                lDir = QDir::homePath() + lDir.mid(1);
+            }
+            if (!lDir.isEmpty()) {
+                logging.defaultLogDirectory = lDir;
+            }
+        }
+        if (lObj.contains("defaultLogMode")) logging.defaultLogMode = lObj["defaultLogMode"].toString();
+        if (lObj.contains("defaultLogFileNamePattern")) logging.defaultLogFileNamePattern = lObj["defaultLogFileNamePattern"].toString();
+        if (lObj.contains("timestampFormat")) logging.timestampFormat = lObj["timestampFormat"].toString();
+        if (lObj.contains("autoLog")) logging.autoLog = lObj["autoLog"].toBool(false);
+        if (lObj.contains("logAppend")) logging.logAppend = lObj["logAppend"].toBool(true);
+    }
+
+    emit configChanged();
+    return true;
+}
+
+bool AppConfig::save(const QString& filePath) {
+    QString targetPath = filePath.trimmed().isEmpty() ? currentFilePath : filePath.trimmed();
+    if (targetPath.isEmpty()) {
+        targetPath = defaultAppConfigPath();
+    }
+    currentFilePath = targetPath;
+
+    QFileInfo fi(targetPath);
+    QDir().mkpath(fi.dir().absolutePath());
+
+    QJsonObject root;
+    root["theme"] = theme;
+    root["sessionConfigPath"] = sessionConfigPath;
+
+    QJsonObject fObj;
+    fObj["guiFontFamily"] = font.guiFontFamily;
+    fObj["guiFontSize"] = font.guiFontSize;
+    fObj["terminalFontFamily"] = font.terminalFontFamily;
+    fObj["terminalFontSize"] = font.terminalFontSize;
+    root["font"] = fObj;
+
+    QJsonObject lObj;
+    lObj["defaultLogDirectory"] = logging.defaultLogDirectory;
+    lObj["defaultLogMode"] = logging.defaultLogMode;
+    lObj["defaultLogFileNamePattern"] = logging.defaultLogFileNamePattern;
+    lObj["timestampFormat"] = logging.timestampFormat;
+    lObj["autoLog"] = logging.autoLog;
+    lObj["logAppend"] = logging.logAppend;
+    root["logging"] = lObj;
+
+    QJsonDocument doc(root);
+    QFile file(targetPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+        qWarning() << "Failed to open app_config.json for writing:" << targetPath;
+        return false;
+    }
+
+    file.write(doc.toJson(QJsonDocument::Indented));
+    file.close();
+    return true;
+}
+
+QString AppConfig::resolveLogDirectory(const QString& sessionDir) const {
+    if (!sessionDir.trimmed().isEmpty()) {
+        return sessionDir.trimmed();
+    }
+    if (!logging.defaultLogDirectory.trimmed().isEmpty()) {
+        return logging.defaultLogDirectory.trimmed();
+    }
+    return defaultLogsDirectory();
+}
+
+QString AppConfig::resolveLogMode(const QString& sessionMode) const {
+    if (!sessionMode.trimmed().isEmpty()) {
+        return sessionMode.trimmed();
+    }
+    if (!logging.defaultLogMode.trimmed().isEmpty()) {
+        return logging.defaultLogMode.trimmed();
+    }
+    return "Plain";
+}
+
+QString AppConfig::resolveLogFileNamePattern(const QString& sessionPattern) const {
+    if (!sessionPattern.trimmed().isEmpty()) {
+        return sessionPattern.trimmed();
+    }
+    if (!logging.defaultLogFileNamePattern.trimmed().isEmpty()) {
+        return logging.defaultLogFileNamePattern.trimmed();
+    }
+    return "%Y%M%D_%h%m%s_%n.log";
+}
+
+bool AppConfig::resolveAutoLog(bool sessionAutoLog) const {
+    return sessionAutoLog || logging.autoLog;
+}
+
+bool AppConfig::resolveLogAppend(bool sessionLogAppend) const {
+    return sessionLogAppend;
+}
+
+} // namespace NiceTerm
