@@ -44,6 +44,15 @@ public:
     LoggingConfig logging;
     QString currentFilePath;
 
+    // SSH Client settings
+    QString sshBinaryMode = "System"; // "System" (default), "Bundled", "Custom"
+    QString customSshPath;
+
+    // Detection & resolution helpers (First priority to system)
+    static QString detectSystemSsh();
+    static QString detectBundledSsh();
+    QString resolveSshBinary(const QString& sessionOverride = QString()) const;
+
     // Priority resolution helpers: session-specific configs take precedence if set
     QString resolveLogDirectory(const QString& sessionDir = QString()) const;
     QString resolveLogMode(const QString& sessionMode = QString()) const;

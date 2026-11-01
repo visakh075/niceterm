@@ -7,6 +7,7 @@
 #include "core/AppConfig.h"
 #include "ui/AuthPromptDialog.h"
 #include "ui/Theme.h"
+#include "ui/IconHelper.h"
 
 int main(int argc, char* argv[]) {
     QString prompt = (argc > 1) ? QString::fromLocal8Bit(argv[1]) : "Verification code:";
@@ -39,6 +40,7 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setOrganizationName("NiceTerm");
     app.setApplicationName("NiceTerm");
+    app.setWindowIcon(NiceTerm::IconHelper::appIcon());
 
     NiceTerm::AppConfig::instance().load();
     QString themeName = qEnvironmentVariable("NICETERM_THEME");

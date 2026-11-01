@@ -11,6 +11,8 @@ RUN dnf install -y \
     mingw64-qt5-qtsvg \
     mingw64-qt5-qttools-tools \
     mingw64-openssl \
+    mingw32-nsis \
+    mingw64-nsis \
     && dnf clean all
 
 WORKDIR /app

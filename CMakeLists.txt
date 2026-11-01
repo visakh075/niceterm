@@ -76,12 +76,14 @@ set(NICETERM_SOURCES
     src/ui/MainWindow.cpp
     src/backend/PtyProcess.h
     src/backend/PtyProcess.cpp
+    resources/niceterm.qrc
 )
 
 # Core Library (OBJECT library so all object files link without static archive ordering issues on MinGW)
 add_library(niceterm_core OBJECT ${NICETERM_SOURCES})
 target_include_directories(niceterm_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/resources
 )
 target_link_libraries(niceterm_core PUBLIC
     Qt${QT_VERSION_MAJOR}::Core
@@ -93,12 +95,18 @@ target_link_libraries(niceterm_core PUBLIC
     OpenSSL::SSL       # 2. Linked explicitly to ensure all OpenSSL symbols resolve on MinGW
 )
 
+# Windows Resource (Embed icon into .exe binary)
+set(WIN32_RESOURCES "")
+if(WIN32)
+    set(WIN32_RESOURCES resources/niceterm.rc)
+endif()
+
 # 3. Main Executable (WIN32 flag hides the background black console box on Windows)
-add_executable(niceterm WIN32 src/main.cpp)
+add_executable(niceterm WIN32 src/main.cpp ${WIN32_RESOURCES})
 target_link_libraries(niceterm PRIVATE niceterm_core)
 
 # Askpass Helper Executable (WIN32 flag hides the console window here too)
-add_executable(niceterm-askpass WIN32 src/askpass_main.cpp)
+add_executable(niceterm-askpass WIN32 src/askpass_main.cpp ${WIN32_RESOURCES})
 target_link_libraries(niceterm-askpass PRIVATE niceterm_core)
 
 # Tests (Kept as console applications so test output dumps to the terminal)

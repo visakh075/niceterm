@@ -57,6 +57,7 @@ private:
 
     // Advanced SSH
     QLineEdit* m_customConfigFileEdit = nullptr;
+    QLineEdit* m_sshBinaryEdit = nullptr;
     QCheckBox* m_forwardAgentCheck = nullptr;
     QCheckBox* m_compressionCheck = nullptr;
     QLineEdit* m_localForwardEdit = nullptr;

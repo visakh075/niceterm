@@ -38,7 +38,11 @@ docker run --rm -v "$(pwd):/app" "$IMAGE_NAME" bash -c '
     done
 '
 
+echo "=== 4. Creating Windows Installer with NSIS ==="
+docker run --rm -v "$(pwd):/app" "$IMAGE_NAME" makensis /app/installer.nsi
+
 echo "=== Done! ==="
-echo "Standalone folder: ./dist/"
-echo "Zip or copy the dist/ folder to any Windows machine and run niceterm.exe."
+echo "Official Installer:  ./NiceTerm-Setup-1.0.0.exe"
+echo "Portable Directory:  ./dist/"
+echo "Ready to distribute to Windows users!"
 

@@ -113,6 +113,19 @@ QIcon IconHelper::createIcon(const QString& svgTemplate, const QColor& color, co
     return icon;
 }
 
+QIcon IconHelper::appIcon() {
+    QIcon icon;
+    icon.addFile(":/icons/niceterm-16.png", QSize(16, 16));
+    icon.addFile(":/icons/niceterm-32.png", QSize(32, 32));
+    icon.addFile(":/icons/niceterm-48.png", QSize(48, 48));
+    icon.addFile(":/icons/niceterm-64.png", QSize(64, 64));
+    icon.addFile(":/icons/niceterm-128.png", QSize(128, 128));
+    icon.addFile(":/icons/niceterm-256.png", QSize(256, 256));
+    icon.addFile(":/icons/niceterm.png", QSize(512, 512));
+    icon.addFile(":/icons/niceterm.svg");
+    return icon;
+}
+
 QIcon IconHelper::newTabIcon(const QColor& color) {
     return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>)", resolveColor(color));
 }

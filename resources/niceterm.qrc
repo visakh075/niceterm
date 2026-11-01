@@ -1,0 +1,14 @@
+<RCC>
+    <qresource prefix="/icons">
+        <file>niceterm.svg</file>
+        <file>niceterm.png</file>
+        <file>niceterm-256.png</file>
+        <file>niceterm-128.png</file>
+        <file>niceterm-64.png</file>
+        <file>niceterm-48.png</file>
+        <file>niceterm-32.png</file>
+        <file>niceterm-16.png</file>
+        <file>niceterm.ico</file>
+    </qresource>
+</RCC>
+

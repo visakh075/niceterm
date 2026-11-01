@@ -21,6 +21,8 @@ private slots:
     void onOpenDirectory();
     void onBrowseSessionsFile();
     void onTimestampFormatChanged(const QString& format);
+    void onSshModeChanged(int index);
+    void onBrowseSshBinary();
     void onSaveClicked();
     void onResetDefaultsClicked();
 
@@ -42,6 +44,12 @@ private:
 
     QLineEdit* m_sessionsFileEdit = nullptr;
     QToolButton* m_browseSessionsBtn = nullptr;
+
+    // SSH Client Executable
+    QComboBox* m_sshModeCombo = nullptr;
+    QLineEdit* m_customSshEdit = nullptr;
+    QToolButton* m_browseSshBtn = nullptr;
+    QLabel* m_sshDetectedLabel = nullptr;
 
     QPushButton* m_saveBtn = nullptr;
     QPushButton* m_cancelBtn = nullptr;

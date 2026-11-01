@@ -73,6 +73,32 @@ private slots:
         QCOMPARE(cfg.resolveAutoLog(true), true);
         QCOMPARE(cfg.resolveLogAppend(false), false);
     }
+
+    void testSshBinaryResolution() {
+        AppConfig cfg;
+        QCOMPARE(cfg.sshBinaryMode, QString("System"));
+        QCOMPARE(cfg.customSshPath, QString(""));
+
+        // Default: 1st priority to system OpenSSH
+        QString resolved = cfg.resolveSshBinary();
+        QVERIFY(!resolved.isEmpty());
+#ifndef Q_OS_WIN
+        QVERIFY(resolved == "/usr/bin/ssh" || resolved == "ssh" || resolved.endsWith("ssh"));
+#else
+        QVERIFY(resolved.contains("ssh", Qt::CaseInsensitive));
+#endif
+
+        // Session-level override takes highest priority
+        QCOMPARE(cfg.resolveSshBinary("/custom/session/ssh"), QString("/custom/session/ssh"));
+
+        // Custom path configured in AppConfig
+        cfg.sshBinaryMode = "Custom";
+        cfg.customSshPath = "/usr/local/bin/custom-ssh";
+        QCOMPARE(cfg.resolveSshBinary(), QString("/usr/local/bin/custom-ssh"));
+
+        // Session-level override still beats custom app config
+        QCOMPARE(cfg.resolveSshBinary("/session/specific/ssh"), QString("/session/specific/ssh"));
+    }
 };
 
 QTEST_MAIN(TestAppConfig)

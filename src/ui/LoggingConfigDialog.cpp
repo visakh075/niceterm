@@ -119,6 +119,46 @@ void LoggingConfigDialog::setupUi() {
 
     mainLayout->addWidget(sessionsGroup);
 
+    // 5. SSH Client Executable Configuration
+    auto sshGroup = new QGroupBox("SSH Client Executable", this);
+    auto sshLayout = new QVBoxLayout(sshGroup);
+    sshLayout->setSpacing(6);
+
+    auto sshModeLayout = new QHBoxLayout();
+    sshModeLayout->addWidget(new QLabel("SSH Binary Selection:", this));
+    m_sshModeCombo = new QComboBox(this);
+    m_sshModeCombo->addItem("System OpenSSH (Default - 1st Priority)", "System");
+    m_sshModeCombo->addItem("Bundled OpenSSH (if available)", "Bundled");
+    m_sshModeCombo->addItem("Custom SSH Binary...", "Custom");
+    sshModeLayout->addWidget(m_sshModeCombo, 1);
+    sshLayout->addLayout(sshModeLayout);
+
+    auto customSshLayout = new QHBoxLayout();
+    m_customSshEdit = new QLineEdit(this);
+    m_customSshEdit->setPlaceholderText("Path to custom ssh executable (e.g. C:\\Windows\\System32\\OpenSSH\\ssh.exe or /usr/bin/ssh)");
+    customSshLayout->addWidget(m_customSshEdit, 1);
+
+    m_browseSshBtn = new QToolButton(this);
+    m_browseSshBtn->setIcon(IconHelper::folderOpenIcon());
+    m_browseSshBtn->setToolTip("Browse SSH Binary...");
+    connect(m_browseSshBtn, &QToolButton::clicked, this, &LoggingConfigDialog::onBrowseSshBinary);
+    customSshLayout->addWidget(m_browseSshBtn);
+    sshLayout->addLayout(customSshLayout);
+
+    m_sshDetectedLabel = new QLabel(this);
+    m_sshDetectedLabel->setStyleSheet(helpStyle);
+    sshLayout->addWidget(m_sshDetectedLabel);
+
+    connect(m_sshModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &LoggingConfigDialog::onSshModeChanged);
+    connect(m_customSshEdit, &QLineEdit::textChanged, this, [this](const QString&) {
+        if (m_sshModeCombo->currentData().toString() == "Custom") {
+            onSshModeChanged(m_sshModeCombo->currentIndex());
+        }
+    });
+
+    mainLayout->addWidget(sshGroup);
+
     mainLayout->addStretch();
 
     // 5. Action Buttons
@@ -160,6 +200,15 @@ void LoggingConfigDialog::loadValues() {
     m_logAppendCheck->setChecked(cfg.logging.logAppend);
 
     m_sessionsFileEdit->setText(cfg.sessionConfigPath);
+
+    int sshIdx = m_sshModeCombo->findData(cfg.sshBinaryMode);
+    if (sshIdx >= 0) {
+        m_sshModeCombo->setCurrentIndex(sshIdx);
+    } else {
+        m_sshModeCombo->setCurrentIndex(0);
+    }
+    m_customSshEdit->setText(cfg.customSshPath);
+    onSshModeChanged(m_sshModeCombo->currentIndex());
 }
 
 void LoggingConfigDialog::onBrowseDirectory() {
@@ -195,6 +244,40 @@ void LoggingConfigDialog::onTimestampFormatChanged(const QString& format) {
     m_timestampPreviewLabel->setText(QString("Preview: %1Line content").arg(preview));
 }
 
+void LoggingConfigDialog::onSshModeChanged(int index) {
+    QString mode = m_sshModeCombo->itemData(index).toString();
+    bool isCustom = (mode == "Custom");
+    m_customSshEdit->setEnabled(isCustom);
+    m_browseSshBtn->setEnabled(isCustom);
+
+    QString sys = AppConfig::detectSystemSsh();
+    QString bnd = AppConfig::detectBundledSsh();
+    if (mode == "System") {
+        m_sshDetectedLabel->setText(QString("ℹ Active: %1 (System OpenSSH - 1st Priority)").arg(sys));
+    } else if (mode == "Bundled") {
+        if (!bnd.isEmpty()) {
+            m_sshDetectedLabel->setText(QString("ℹ Active: %1 (Bundled OpenSSH)").arg(bnd));
+        } else {
+            m_sshDetectedLabel->setText(QString("⚠ Bundled OpenSSH not found on disk, will fall back to: %1").arg(sys));
+        }
+    } else {
+        QString custom = m_customSshEdit->text().trimmed();
+        m_sshDetectedLabel->setText(custom.isEmpty() ? "ℹ Please specify a custom SSH executable path." : QString("ℹ Custom binary: %1").arg(custom));
+    }
+}
+
+void LoggingConfigDialog::onBrowseSshBinary() {
+    QString filter = "Executables (*.exe);;All Files (*)";
+#ifndef Q_OS_WIN
+    filter = "All Files (*)";
+#endif
+    QString file = QFileDialog::getOpenFileName(this, "Select SSH Executable", m_customSshEdit->text(), filter);
+    if (!file.isEmpty()) {
+        m_customSshEdit->setText(file);
+        onSshModeChanged(m_sshModeCombo->currentIndex());
+    }
+}
+
 void LoggingConfigDialog::onSaveClicked() {
     auto& cfg = AppConfig::instance();
 
@@ -216,6 +299,9 @@ void LoggingConfigDialog::onSaveClicked() {
         cfg.sessionConfigPath = sessPath;
     }
 
+    cfg.sshBinaryMode = m_sshModeCombo->currentData().toString();
+    cfg.customSshPath = m_customSshEdit->text().trimmed();
+
     if (cfg.save()) {
         accept();
     } else {
@@ -232,6 +318,9 @@ void LoggingConfigDialog::onResetDefaultsClicked() {
     m_autoLogCheck->setChecked(false);
     m_logAppendCheck->setChecked(true);
     m_sessionsFileEdit->setText(AppConfig::defaultSessionsPath());
+    m_sshModeCombo->setCurrentIndex(0);
+    m_customSshEdit->clear();
+    onSshModeChanged(0);
 }
 
 } // namespace NiceTerm

@@ -155,7 +155,25 @@ void SessionDialog::setupUi() {
     m_compressionCheck = new QCheckBox("Enable Compression (-C)", configGroup);
     m_compressionCheck->setChecked(m_config.compression);
 
+    auto sshBinLayout = new QHBoxLayout();
+    m_sshBinaryEdit = new QLineEdit(m_config.sshBinary, configGroup);
+    m_sshBinaryEdit->setPlaceholderText("Default: App Preference (System OpenSSH)");
+    auto sshBinBrowseBtn = new QPushButton("Browse...", configGroup);
+    connect(sshBinBrowseBtn, &QPushButton::clicked, this, [this]() {
+        QString filter = "Executables (*.exe);;All Files (*)";
+#ifndef Q_OS_WIN
+        filter = "All Files (*)";
+#endif
+        QString f = QFileDialog::getOpenFileName(this, "Select SSH Executable", m_sshBinaryEdit->text(), filter);
+        if (!f.isEmpty()) {
+            m_sshBinaryEdit->setText(f);
+        }
+    });
+    sshBinLayout->addWidget(m_sshBinaryEdit);
+    sshBinLayout->addWidget(sshBinBrowseBtn);
+
     configForm->addRow("Config File (-F):", cfgFileLayout);
+    configForm->addRow("SSH Binary:", sshBinLayout);
     configForm->addRow("", m_forwardAgentCheck);
     configForm->addRow("", m_compressionCheck);
     advLayout->addWidget(configGroup);
@@ -369,6 +387,7 @@ SessionConfig SessionDialog::sessionConfig() const {
     cfg.proxyCommand = m_proxyCommandEdit->text().trimmed();
 
     cfg.customConfigFile = m_customConfigFileEdit->text().trimmed();
+    cfg.sshBinary = m_sshBinaryEdit->text().trimmed();
     cfg.forwardAgent = m_forwardAgentCheck->isChecked();
     cfg.compression = m_compressionCheck->isChecked();
     cfg.localForward = m_localForwardEdit->text().trimmed();
@@ -445,6 +464,9 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
     // Advanced SSH & Config File
     if (!cfg.customConfigFile.isEmpty()) {
         m_customConfigFileEdit->setText(cfg.customConfigFile);
+    }
+    if (!cfg.sshBinary.isEmpty()) {
+        m_sshBinaryEdit->setText(cfg.sshBinary);
     }
     m_forwardAgentCheck->setChecked(cfg.forwardAgent);
     m_compressionCheck->setChecked(cfg.compression);

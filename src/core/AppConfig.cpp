@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <QCoreApplication>
 #include <QDebug>
 
 namespace NiceTerm {
@@ -58,6 +59,8 @@ void AppConfig::initDefaults() {
     logging.timestampFormat = "[yyyy-MM-dd hh:mm:ss] ";
     logging.autoLog = false;
     logging.logAppend = true;
+    sshBinaryMode = "System";
+    customSshPath = "";
     currentFilePath = defaultAppConfigPath();
 }
 
@@ -100,6 +103,13 @@ bool AppConfig::load(const QString& filePath) {
 
     if (root.contains("theme") && root["theme"].isString()) {
         theme = root["theme"].toString();
+    }
+
+    if (root.contains("sshBinaryMode") && root["sshBinaryMode"].isString()) {
+        sshBinaryMode = root["sshBinaryMode"].toString();
+    }
+    if (root.contains("customSshPath") && root["customSshPath"].isString()) {
+        customSshPath = root["customSshPath"].toString();
     }
 
     if (root.contains("sessionConfigPath") && root["sessionConfigPath"].isString()) {
@@ -155,6 +165,8 @@ bool AppConfig::save(const QString& filePath) {
     QJsonObject root;
     root["theme"] = theme;
     root["sessionConfigPath"] = sessionConfigPath;
+    root["sshBinaryMode"] = sshBinaryMode;
+    root["customSshPath"] = customSshPath;
 
     QJsonObject fObj;
     fObj["guiFontFamily"] = font.guiFontFamily;
@@ -220,6 +232,78 @@ bool AppConfig::resolveAutoLog(bool sessionAutoLog) const {
 
 bool AppConfig::resolveLogAppend(bool sessionLogAppend) const {
     return sessionLogAppend;
+}
+
+QString AppConfig::detectSystemSsh() {
+#ifdef Q_OS_WIN
+    QString winSsh = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
+    if (QFileInfo::exists(winSsh)) {
+        return winSsh;
+    }
+#else
+    if (QFileInfo::exists("/usr/bin/ssh")) {
+        return "/usr/bin/ssh";
+    }
+#endif
+    QString found = QStandardPaths::findExecutable("ssh");
+    if (!found.isEmpty()) {
+        return found;
+    }
+    return "ssh";
+}
+
+QString AppConfig::detectBundledSsh() {
+    QString appDir = QCoreApplication::applicationDirPath();
+#ifdef Q_OS_WIN
+    if (QFileInfo::exists(appDir + "/ssh/ssh.exe")) {
+        return appDir + "/ssh/ssh.exe";
+    }
+    if (QFileInfo::exists(appDir + "/ssh.exe")) {
+        return appDir + "/ssh.exe";
+    }
+#else
+    if (QFileInfo::exists(appDir + "/ssh/ssh")) {
+        return appDir + "/ssh/ssh";
+    }
+    if (QFileInfo::exists(appDir + "/ssh")) {
+        return appDir + "/ssh";
+    }
+#endif
+    return QString();
+}
+
+QString AppConfig::resolveSshBinary(const QString& sessionOverride) const {
+    // 1. Session-level explicit override takes highest precedence if provided
+    if (!sessionOverride.trimmed().isEmpty()) {
+        return sessionOverride.trimmed();
+    }
+
+    // 2. Custom binary specified in App Preferences
+    if (sshBinaryMode == "Custom" && !customSshPath.trimmed().isEmpty()) {
+        return customSshPath.trimmed();
+    }
+
+    // 3. User explicitly selected "Bundled"
+    if (sshBinaryMode == "Bundled") {
+        QString bundled = detectBundledSsh();
+        if (!bundled.isEmpty()) {
+            return bundled;
+        }
+    }
+
+    // 4. Default / "System" mode: System OpenSSH has 1st priority!
+    QString sysSsh = detectSystemSsh();
+    if (!sysSsh.isEmpty()) {
+        return sysSsh;
+    }
+
+    // Fall back to bundled if system is not found
+    QString bundled = detectBundledSsh();
+    if (!bundled.isEmpty()) {
+        return bundled;
+    }
+
+    return "ssh";
 }
 
 } // namespace NiceTerm

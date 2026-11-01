@@ -2,6 +2,7 @@
 #include <QStyleFactory>
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
+#include "ui/IconHelper.h"
 #include "core/AppConfig.h"
 
 int main(int argc, char* argv[]) {
@@ -18,6 +19,7 @@ int main(int argc, char* argv[]) {
     app.setApplicationName("NiceTerm");
     app.setApplicationVersion("1.0.0");
     app.setOrganizationName("NiceTerm");
+    app.setWindowIcon(NiceTerm::IconHelper::appIcon());
 
     // Initialize central AppConfig from ~/.niceterm/app_config.json
     NiceTerm::AppConfig::instance().load();

@@ -13,6 +13,7 @@ public:
     static QIcon createIcon(const QString& svgData, const QColor& color = QColor(), const QSize& size = QSize(16, 16));
 
     // Application Icons
+    static QIcon appIcon();
     static QIcon newTabIcon(const QColor& color = QColor());
     static QIcon splitVerticalIcon(const QColor& color = QColor());
     static QIcon splitHorizontalIcon(const QColor& color = QColor());

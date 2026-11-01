@@ -40,6 +40,7 @@ struct SessionConfig {
     QStringList remoteForwards; // Multiple -R [bind:]port:host:hostport
     QString dynamicForward = ""; // -D [bind_address:]port (SOCKS5 proxy)
     QStringList extraOptions;   // -o Key=Value pairs
+    QString sshBinary = "";     // Custom SSH executable override (empty = use AppConfig default)
 
     // 2FA / TOTP Settings
     QString totpSecret = "";    // Base32 TOTP secret key
@@ -94,6 +95,7 @@ struct SessionConfig {
             sshData["proxyJump"] = proxyJump;
             sshData["proxyCommand"] = proxyCommand;
             sshData["customConfigFile"] = customConfigFile;
+            sshData["sshBinary"] = sshBinary;
             sshData["forwardAgent"] = forwardAgent;
             sshData["compression"] = compression;
             sshData["localForward"] = localForward;
@@ -156,6 +158,7 @@ struct SessionConfig {
         obj["proxyJump"] = proxyJump;
         obj["proxyCommand"] = proxyCommand;
         obj["customConfigFile"] = customConfigFile;
+        obj["sshBinary"] = sshBinary;
         obj["forwardAgent"] = forwardAgent;
         obj["compression"] = compression;
         obj["localForward"] = localForward;
@@ -243,6 +246,7 @@ struct SessionConfig {
         if (dataObj.contains("proxyJump")) cfg.proxyJump = dataObj["proxyJump"].toString();
         if (dataObj.contains("proxyCommand")) cfg.proxyCommand = dataObj["proxyCommand"].toString();
         if (dataObj.contains("customConfigFile")) cfg.customConfigFile = dataObj["customConfigFile"].toString();
+        if (dataObj.contains("sshBinary")) cfg.sshBinary = dataObj["sshBinary"].toString();
         if (dataObj.contains("forwardAgent")) cfg.forwardAgent = dataObj["forwardAgent"].toBool(false);
         if (dataObj.contains("compression")) cfg.compression = dataObj["compression"].toBool(false);
         if (dataObj.contains("localForward")) cfg.localForward = dataObj["localForward"].toString();

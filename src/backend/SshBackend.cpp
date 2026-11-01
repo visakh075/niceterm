@@ -26,14 +26,8 @@ void SshBackend::connectSession(const SessionConfig& config) {
         m_pty->terminate();
     }
 
-    QString sshExe = "ssh";
-#ifdef Q_OS_WIN
-    // Check if ssh.exe is in System32
-    QString winSsh = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
-    if (QFileInfo::exists(winSsh)) {
-        sshExe = winSsh;
-    }
-#endif
+    // Resolve SSH client executable (System OpenSSH has 1st priority, or user/session selection)
+    QString sshExe = AppConfig::instance().resolveSshBinary(m_config.sshBinary);
 
     QStringList args;
     args << "-tt"; // Force pseudo-terminal allocation
