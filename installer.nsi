@@ -3,8 +3,12 @@
 !include "x64.nsh"
 
 ; General Definitions
-Name "NiceTerm"
-OutFile "NiceTerm-Setup-1.0.0.exe"
+!ifndef PRODUCT_VERSION
+  !define PRODUCT_VERSION "1.1.0"
+!endif
+
+Name "NiceTerm ${PRODUCT_VERSION}"
+OutFile "NiceTerm-Setup-${PRODUCT_VERSION}.exe"
 Unicode True
 RequestExecutionLevel admin
 
@@ -65,7 +69,7 @@ Section "NiceTerm (required)" SecCore
 
     ; Register in Windows "Installed Apps" / "Add or Remove Programs"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NiceTerm" "DisplayName" "NiceTerm"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NiceTerm" "DisplayVersion" "1.0.0"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NiceTerm" "DisplayVersion" "${PRODUCT_VERSION}"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NiceTerm" "Publisher" "NiceTerm Project"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NiceTerm" "DisplayIcon" "$INSTDIR\niceterm.exe"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\NiceTerm" "UninstallString" '"$INSTDIR\uninstall.exe"'

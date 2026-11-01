@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(niceterm VERSION 1.0.0 LANGUAGES CXX)
+project(niceterm VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,9 +9,38 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-# Find Qt (Qt5 or Qt6)
-find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Test Svg)
-find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets Network Test Svg)
+# Version & Git Metadata
+set(NICETERM_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
+set(NICETERM_VERSION_MINOR ${PROJECT_VERSION_MINOR})
+set(NICETERM_VERSION_PATCH ${PROJECT_VERSION_PATCH})
+set(NICETERM_VERSION_STRING "${PROJECT_VERSION}")
+
+execute_process(
+    COMMAND git rev-parse --short HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE NICETERM_GIT_HASH
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+if(NOT NICETERM_GIT_HASH)
+    set(NICETERM_GIT_HASH "release")
+endif()
+
+# Configure generated headers and resources
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/core/Version.h.in
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/Version.h
+    @ONLY
+)
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/resources/niceterm.rc.in
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/niceterm.rc
+    @ONLY
+)
+
+# Find Qt (Qt5 or Qt6) including SerialPort
+find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Test Svg SerialPort)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets Network Test Svg SerialPort)
 
 # Find OpenSSL for authenticated AES-256-GCM encryption
 find_package(OpenSSL REQUIRED)
@@ -36,6 +65,8 @@ set(NICETERM_SOURCES
     src/backend/SshConfigParser.cpp
     src/backend/SerialBackend.h
     src/backend/SerialBackend.cpp
+    src/backend/LocalBackend.h
+    src/backend/LocalBackend.cpp
     src/logging/SessionLogger.h
     src/logging/SessionLogger.cpp
     src/terminal/TerminalCell.h
@@ -84,6 +115,7 @@ add_library(niceterm_core OBJECT ${NICETERM_SOURCES})
 target_include_directories(niceterm_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/resources
+    ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 target_link_libraries(niceterm_core PUBLIC
     Qt${QT_VERSION_MAJOR}::Core
@@ -91,14 +123,15 @@ target_link_libraries(niceterm_core PUBLIC
     Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::Network
     Qt${QT_VERSION_MAJOR}::Svg
+    Qt${QT_VERSION_MAJOR}::SerialPort
     OpenSSL::Crypto
     OpenSSL::SSL       # 2. Linked explicitly to ensure all OpenSSL symbols resolve on MinGW
 )
 
-# Windows Resource (Embed icon into .exe binary)
+# Windows Resource (Embed icon and version into .exe binary)
 set(WIN32_RESOURCES "")
 if(WIN32)
-    set(WIN32_RESOURCES resources/niceterm.rc)
+    set(WIN32_RESOURCES ${CMAKE_CURRENT_BINARY_DIR}/generated/niceterm.rc)
 endif()
 
 # 3. Main Executable (WIN32 flag hides the background black console box on Windows)
@@ -185,6 +218,11 @@ target_link_libraries(test_theme PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Te
 target_compile_definitions(test_theme PRIVATE SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME test_theme COMMAND test_theme)
 set_tests_properties(test_theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(test_serial tests/test_serial.cpp)
+target_link_libraries(test_serial PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME test_serial COMMAND test_serial)
+set_tests_properties(test_serial PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Copy themes folder into build tree
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/themes DESTINATION ${CMAKE_CURRENT_BINARY_DIR})

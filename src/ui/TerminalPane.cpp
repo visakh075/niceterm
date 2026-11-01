@@ -8,6 +8,7 @@
 #include "../backend/SshBackend.h"
 #include "../backend/MockBackend.h"
 #include "../backend/SerialBackend.h"
+#include "../backend/LocalBackend.h"
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QFileInfo>
@@ -38,6 +39,8 @@ TerminalPane::TerminalPane(const SessionConfig& config, QWidget* parent)
         m_backend = new MockBackend(this);
     } else if (m_config.protocol == "Serial") {
         m_backend = new SerialBackend(this);
+    } else if (m_config.protocol == "Local") {
+        m_backend = new LocalBackend(this);
     } else {
         m_backend = new SshBackend(this);
     }
@@ -333,6 +336,13 @@ void TerminalPane::contextMenuEvent(QContextMenuEvent* event) {
 void TerminalPane::connectSession() {
     m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Connecting));
     m_statusDot->setToolTip("Connecting...");
+    if (m_terminalWidget && m_backend) {
+        int r = m_terminalWidget->terminalRows();
+        int c = m_terminalWidget->terminalCols();
+        if (r > 0 && c > 0) {
+            m_backend->resizePty(r, c);
+        }
+    }
     m_backend->connectSession(m_config);
 }
 
@@ -363,7 +373,9 @@ void TerminalPane::onBackendConnected() {
     if (autoLog && !m_logger->isLogging("individual")) {
         QString dir = AppConfig::instance().resolveLogDirectory(m_config.logDirectory);
         QString pattern = AppConfig::instance().resolveLogFileNamePattern(m_config.logFileNamePattern);
-        QString fname = SessionLogger::generateLogFilename(pattern, m_config.name, m_config.host);
+        QString target = (m_config.protocol == "Serial") ? (m_config.portName.isEmpty() ? "serial" : m_config.portName) :
+                         (m_config.protocol == "Local") ? "localhost" : m_config.host;
+        QString fname = SessionLogger::generateLogFilename(pattern, m_config.name, target);
         QString fullPath = dir + "/" + fname;
         QString modeStr = AppConfig::instance().resolveLogMode(m_config.logMode);
         LogMode mode = (modeStr == "Raw") ? LogMode::Raw :
@@ -396,7 +408,9 @@ void TerminalPane::toggleLogging() {
 void TerminalPane::startLoggingWithDialog() {
     QString dir = AppConfig::instance().resolveLogDirectory(m_config.logDirectory);
     QString pattern = AppConfig::instance().resolveLogFileNamePattern(m_config.logFileNamePattern);
-    QString defaultName = SessionLogger::generateLogFilename(pattern, m_config.name, m_config.host);
+    QString target = (m_config.protocol == "Serial") ? (m_config.portName.isEmpty() ? "serial" : m_config.portName) :
+                     (m_config.protocol == "Local") ? "localhost" : m_config.host;
+    QString defaultName = SessionLogger::generateLogFilename(pattern, m_config.name, target);
     QString fullDefault = dir + "/" + defaultName;
 
     QString chosen = QFileDialog::getSaveFileName(this, "Select Session Log File", fullDefault,

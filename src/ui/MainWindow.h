@@ -24,6 +24,7 @@ public slots:
 
 private slots:
     void onNewTabTriggered();
+    void onNewLocalTerminalTriggered();
     void onDuplicatePaneTriggered();
     void onSplitVerticalTriggered();
     void onSplitHorizontalTriggered();
@@ -56,6 +57,7 @@ private:
     QDockWidget* m_navigatorDock = nullptr;
     QToolButton* m_layoutBtn = nullptr;
     QAction* m_newTabAct = nullptr;
+    QAction* m_newLocalTabAct = nullptr;
     QAction* m_closeAct = nullptr;
     QAction* m_dupAct = nullptr;
     QAction* m_splitVAct = nullptr;

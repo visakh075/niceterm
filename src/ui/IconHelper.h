@@ -27,6 +27,7 @@ public:
     static QIcon folderOpenIcon(const QColor& color = QColor());
     static QIcon sshIcon(const QColor& color = QColor());
     static QIcon serialIcon(const QColor& color = QColor());
+    static QIcon localIcon(const QColor& color = QColor());
     static QIcon mockIcon(const QColor& color = QColor());
 
     static QIcon searchIcon(const QColor& color = QColor());

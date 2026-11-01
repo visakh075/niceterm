@@ -146,7 +146,17 @@ void SessionNavigator::refreshTree() {
 
         auto item = new QTreeWidgetItem(parentItem);
         item->setText(0, s.name);
-        item->setToolTip(0, QString("%1\nHost: %2:%3\nProtocol: %4").arg(s.name, s.host).arg(s.port).arg(s.protocol));
+        if (s.protocol == "Serial") {
+            item->setToolTip(0, QString("%1\nPort: %2 (%3 baud)\nProtocol: %4")
+                .arg(s.name, s.portName.isEmpty() ? "Default" : s.portName)
+                .arg(s.baudRate)
+                .arg(s.protocol));
+        } else if (s.protocol == "Local") {
+            item->setToolTip(0, QString("%1\nShell: %2\nProtocol: Local Terminal")
+                .arg(s.name, s.localShell.isEmpty() ? "Default" : s.localShell));
+        } else {
+            item->setToolTip(0, QString("%1\nHost: %2:%3\nProtocol: %4").arg(s.name, s.host).arg(s.port).arg(s.protocol));
+        }
         item->setData(0, Qt::UserRole, s.id);
         item->setData(0, Qt::UserRole + 1, ItemType_Session);
 
@@ -154,6 +164,8 @@ void SessionNavigator::refreshTree() {
             item->setIcon(0, IconHelper::sshIcon());
         } else if (s.protocol == "Serial") {
             item->setIcon(0, IconHelper::serialIcon());
+        } else if (s.protocol == "Local") {
+            item->setIcon(0, IconHelper::localIcon());
         } else {
             item->setIcon(0, IconHelper::mockIcon());
         }
@@ -207,6 +219,8 @@ void SessionNavigator::onFilterTextChanged(const QString& filter) {
             if (q.isEmpty() ||
                 cfg.name.toLower().contains(q) ||
                 cfg.host.toLower().contains(q) ||
+                cfg.portName.toLower().contains(q) ||
+                cfg.localShell.toLower().contains(q) ||
                 cfg.protocol.toLower().contains(q)) {
                 match = true;
             }

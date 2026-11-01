@@ -9,6 +9,7 @@
 #include <QCheckBox>
 #include <QFontComboBox>
 #include <QPlainTextEdit>
+#include <QGroupBox>
 #include "../core/SessionConfig.h"
 
 namespace NiceTerm {
@@ -28,11 +29,18 @@ private slots:
     void browseLogDirectory();
     void onProxyTypeChanged(int index);
     void onTestTotpClicked();
+    void onProtocolChanged(const QString& protocol);
+    void refreshSerialPorts();
+    void browseWorkingDirectory();
 
 private:
     void setupUi();
 
     SessionConfig m_config;
+
+    // Tabs
+    QTabWidget* m_tabWidget = nullptr;
+    QWidget* m_advTab = nullptr;
 
     // General
     QLineEdit* m_nameEdit = nullptr;
@@ -40,6 +48,7 @@ private:
     QComboBox* m_protocolCombo = nullptr;
 
     // SSH Connection
+    QGroupBox* m_sshGroup = nullptr;
     QLineEdit* m_hostEdit = nullptr;
     QSpinBox* m_portSpin = nullptr;
     QLineEdit* m_userEdit = nullptr;
@@ -49,11 +58,31 @@ private:
     QLineEdit* m_initialCommandEdit = nullptr;
 
     // Proxy & Jump Hosts
+    QGroupBox* m_proxyGroup = nullptr;
     QComboBox* m_proxyTypeCombo = nullptr;
     QLineEdit* m_proxyJumpEdit = nullptr;
     QLineEdit* m_proxyCommandEdit = nullptr;
     QWidget* m_proxyJumpWidget = nullptr;
     QWidget* m_proxyCommandWidget = nullptr;
+
+    // Serial Connection
+    QGroupBox* m_serialGroup = nullptr;
+    QComboBox* m_serialPortCombo = nullptr;
+    QComboBox* m_serialBaudCombo = nullptr;
+    QComboBox* m_serialDataBitsCombo = nullptr;
+    QComboBox* m_serialParityCombo = nullptr;
+    QComboBox* m_serialStopBitsCombo = nullptr;
+    QComboBox* m_serialFlowCombo = nullptr;
+    QComboBox* m_serialNewlineTxCombo = nullptr;
+    QCheckBox* m_serialLocalEchoCheck = nullptr;
+    QCheckBox* m_serialDtrCheck = nullptr;
+    QCheckBox* m_serialRtsCheck = nullptr;
+
+    // Local Shell Connection
+    QGroupBox* m_localGroup = nullptr;
+    QComboBox* m_localShellCombo = nullptr;
+    QLineEdit* m_localArgsEdit = nullptr;
+    QLineEdit* m_localWorkDirEdit = nullptr;
 
     // Advanced SSH
     QLineEdit* m_customConfigFileEdit = nullptr;

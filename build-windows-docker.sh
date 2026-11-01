@@ -29,7 +29,7 @@ docker run --rm -v "$(pwd):/app" "$IMAGE_NAME" bash -c '
     
     # Copy essential MinGW, Qt, OpenSSL runtime DLLs
     for dll in \
-        Qt5Core.dll Qt5Gui.dll Qt5Widgets.dll Qt5Network.dll Qt5Svg.dll \
+        Qt5Core.dll Qt5Gui.dll Qt5Widgets.dll Qt5Network.dll Qt5Svg.dll Qt5SerialPort.dll \
         libcrypto-*.dll libssl-*.dll \
         libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll \
         zlib1.dll libpcre2-16-0.dll libharfbuzz-0.dll libpng16-16.dll
@@ -38,11 +38,17 @@ docker run --rm -v "$(pwd):/app" "$IMAGE_NAME" bash -c '
     done
 '
 
-echo "=== 4. Creating Windows Installer with NSIS ==="
-docker run --rm -v "$(pwd):/app" "$IMAGE_NAME" makensis /app/installer.nsi
+# Read version directly from CMakeLists.txt
+APP_VERSION=$(grep -E '^\s*project\(niceterm VERSION' CMakeLists.txt | sed -E 's/.*VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
+if [ -z "$APP_VERSION" ]; then
+    APP_VERSION="1.1.0"
+fi
+
+echo "=== 4. Creating Windows Installer (v$APP_VERSION) with NSIS ==="
+docker run --rm -v "$(pwd):/app" "$IMAGE_NAME" makensis -DPRODUCT_VERSION="${APP_VERSION}" /app/installer.nsi
 
 echo "=== Done! ==="
-echo "Official Installer:  ./NiceTerm-Setup-1.0.0.exe"
+echo "Official Installer:  ./NiceTerm-Setup-${APP_VERSION}.exe"
 echo "Portable Directory:  ./dist/"
 echo "Ready to distribute to Windows users!"
 

@@ -537,6 +537,18 @@ void VtParser::handleCsiCommand(char command) {
                 }
             }
         }
+        if (command == 'u') {
+            // Kitty keyboard protocol query: CSI ? u
+            emit responseRequired("\x1B[?0u");
+        }
+        return;
+    }
+
+    if (m_csiPrefix == '>' || m_csiPrefix == '=' || m_csiPrefix == '<') {
+        if (m_csiPrefix == '>' && command == 'c') {
+            emit responseRequired("\x1B[>0;10;1c"); // Secondary DA: NiceTerm terminal version
+        }
+        // Absorb vendor extensions: Kitty keyboard protocol (=u, >u, <u) and xterm modifyOtherKeys (>m)
         return;
     }
 
@@ -679,9 +691,11 @@ void VtParser::handleCsiCommand(char command) {
         m_cursorRow = m_topMargin;
         m_cursorCol = 0;
         break;
-    case 's': // Save cursor
-        m_savedCursorRow = m_cursorRow;
-        m_savedCursorCol = m_cursorCol;
+    case 's': // Save cursor (ANSI.SYS)
+        if (m_csiPrefix == '\0') {
+            m_savedCursorRow = m_cursorRow;
+            m_savedCursorCol = m_cursorCol;
+        }
         break;
     case 't': { // Window manipulation (safely absorbed; size report if requested)
         if (p1 == 18) { // Report terminal size in characters
@@ -689,10 +703,12 @@ void VtParser::handleCsiCommand(char command) {
         }
         break;
     }
-    case 'u': // Restore cursor
-        m_cursorRow = m_savedCursorRow;
-        m_cursorCol = m_savedCursorCol;
-        clampCursor();
+    case 'u': // Restore cursor (ANSI.SYS)
+        if (m_csiPrefix == '\0') {
+            m_cursorRow = m_savedCursorRow;
+            m_cursorCol = m_savedCursorCol;
+            clampCursor();
+        }
         break;
     default:
         break;

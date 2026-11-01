@@ -6,6 +6,8 @@
 #include "SessionSetupDialog.h"
 #include "../core/ConfigManager.h"
 #include "../core/AppConfig.h"
+#include "../backend/LocalBackend.h"
+#include "Version.h"
 #include <QMenuBar>
 #include <QToolBar>
 #include <QStatusBar>
@@ -42,7 +44,9 @@ MainWindow::MainWindow(QWidget* parent)
     } else {
         SessionConfig defaultCfg;
         defaultCfg.name = "Local Terminal";
-        defaultCfg.protocol = "Mock";
+        defaultCfg.protocol = "Local";
+        defaultCfg.localShell = LocalBackend::defaultShell();
+        defaultCfg.workingDirectory = QDir::homePath();
         m_tabManager->createTabWithSession(defaultCfg);
     }
 }
@@ -80,6 +84,12 @@ void MainWindow::setupMenuBar() {
     m_newTabAct->setToolTip("Open New Tab (Ctrl+Shift+T / Ctrl+T)");
     connect(m_newTabAct, &QAction::triggered, this, &MainWindow::onNewTabTriggered);
     fileMenu->addAction(m_newTabAct);
+
+    m_newLocalTabAct = new QAction(IconHelper::localIcon(), "New &Local Terminal", this);
+    m_newLocalTabAct->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_T));
+    m_newLocalTabAct->setToolTip("Open New Local Terminal (Ctrl+Alt+T)");
+    connect(m_newLocalTabAct, &QAction::triggered, this, &MainWindow::onNewLocalTerminalTriggered);
+    fileMenu->addAction(m_newLocalTabAct);
 
     m_closeAct = new QAction(IconHelper::closeIcon(), "&Close Pane / Tab", this);
     m_closeAct->setShortcuts({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W), QKeySequence(Qt::CTRL | Qt::Key_W)});
@@ -220,6 +230,9 @@ void MainWindow::setupToolBar() {
     // New Tab
     toolBar->addAction(m_newTabAct);
 
+    // New Local Terminal
+    toolBar->addAction(m_newLocalTabAct);
+
     toolBar->addSeparator();
 
     // Duplicate Pane
@@ -281,8 +294,19 @@ void MainWindow::setupStatusBar() {
 
 void MainWindow::onNewTabTriggered() {
     SessionConfig cfg;
-    cfg.name = "Terminal";
-    cfg.protocol = "Mock";
+    cfg.name = "Local Terminal";
+    cfg.protocol = "Local";
+    cfg.localShell = LocalBackend::defaultShell();
+    cfg.workingDirectory = QDir::homePath();
+    m_tabManager->createTabWithSession(cfg);
+}
+
+void MainWindow::onNewLocalTerminalTriggered() {
+    SessionConfig cfg;
+    cfg.name = "Local Terminal";
+    cfg.protocol = "Local";
+    cfg.localShell = LocalBackend::defaultShell();
+    cfg.workingDirectory = QDir::homePath();
     m_tabManager->createTabWithSession(cfg);
 }
 
@@ -344,7 +368,23 @@ void MainWindow::onActivePaneChanged(TerminalPane* pane) {
     bool connected = pane->backend()->isConnected();
     m_statusDot->setStyleSheet(Theme::statusDotStyle(connected ? StatusState::Connected : StatusState::Disconnected));
 
-    m_statusSessionLabel->setText(QString("%1 — %2:%3 (%4)").arg(cfg.name, cfg.host).arg(cfg.port).arg(cfg.protocol));
+    QString connDetails;
+    if (cfg.protocol == "Serial") {
+        connDetails = QString("%1 (%2 baud)").arg(cfg.portName.isEmpty() ? "Serial" : cfg.portName).arg(cfg.baudRate);
+    } else if (cfg.protocol == "Local") {
+        QFileInfo fi(cfg.localShell.isEmpty() ? LocalBackend::defaultShell() : cfg.localShell);
+        connDetails = fi.fileName();
+    } else if (cfg.protocol == "SSH") {
+        connDetails = QString("%1:%2").arg(cfg.host).arg(cfg.port);
+    } else {
+        connDetails = cfg.host;
+    }
+
+    if (cfg.protocol == "Local") {
+        m_statusSessionLabel->setText(QString("%1 — %2 (Local Shell)").arg(cfg.name, connDetails));
+    } else {
+        m_statusSessionLabel->setText(QString("%1 — %2 (%3)").arg(cfg.name, connDetails, cfg.protocol));
+    }
     m_statusDimensionsLabel->setText(QString("%1 × %2").arg(pane->terminalWidget()->terminalCols()).arg(pane->terminalWidget()->terminalRows()));
 
     if (pane->isIndividualLogging() && pane->isTabLogging()) {
@@ -502,16 +542,27 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void MainWindow::onAboutTriggered() {
-    QMessageBox::about(this, "About NiceTerm",
-        "<h3>NiceTerm</h3>"
-        "<p>Modern Cross-Platform C++ Tera Term Alternative</p>"
+    QString aboutText = QString(
+        "<h3>NiceTerm v%1</h3>"
+        "<p><b>Version:</b> %2</p>"
+        "<p><b>Build / Git:</b> %3</p>"
+        "<p><b>Qt Runtime:</b> %4</p>"
+        "<p>Modern Cross-Platform Terminal Emulator for SSH, Serial (UART), and Local Shells.</p>"
         "<ul>"
         "<li><b>Tiling:</b> Tabs consolidate Panes with Single, Vertical, Horizontal, Grid, and 1+2 layouts.</li>"
+        "<li><b>Protocols:</b> SSH with ProxyJump/ProxyCommand/2FA, Serial (UART) with DTR/RTS and Break signals.</li>"
         "<li><b>Duplication:</b> Instant duplicate pane with identical session settings.</li>"
         "<li><b>Navigator:</b> Hierarchical folders and session configurations with search filter.</li>"
         "<li><b>Logging:</b> Tera Term-style logging (Plain, Raw, Timestamped).</li>"
-        "<li><b>Engine:</b> High-DPI double-buffered VT100 / xterm-256color terminal engine.</li>"
-        "</ul>");
+        "<li><b>Engine:</b> Double-buffered VT100 / xterm-256color terminal engine.</li>"
+        "</ul>"
+        "<p style='color: gray;'>Copyright &copy; 2026 NiceTerm Project. All rights reserved.</p>"
+    ).arg(NICETERM_VERSION_STRING)
+     .arg(NICETERM_VERSION_STRING)
+     .arg(NICETERM_GIT_HASH)
+     .arg(qVersion());
+
+    QMessageBox::about(this, "About NiceTerm", aboutText);
 }
 
 bool MainWindow::initSessionConfig() {

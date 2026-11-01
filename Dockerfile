@@ -9,6 +9,7 @@ RUN dnf install -y \
     mingw64-cmake \
     mingw64-qt5-qtbase-devel \
     mingw64-qt5-qtsvg \
+    mingw64-qt5-qtserialport \
     mingw64-qt5-qttools-tools \
     mingw64-openssl \
     mingw32-nsis \

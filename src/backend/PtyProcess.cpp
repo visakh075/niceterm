@@ -58,6 +58,13 @@ bool PtyProcess::start(const QString& program, const QStringList& arguments, int
         close(m_masterFd);
         login_tty(slaveFd);
 
+        // Change working directory if specified
+        if (!m_workingDirectory.isEmpty()) {
+            if (chdir(m_workingDirectory.toLocal8Bit().constData()) != 0) {
+                // Ignore error and continue
+            }
+        }
+
         // Apply environment variables
         QStringList envList = m_environment.toStringList();
         for (const QString& entry : envList) {
@@ -197,6 +204,9 @@ bool PtyProcess::start(const QString& program, const QStringList& arguments, int
 
     m_winProcess = new QProcess(this);
     m_winProcess->setProcessEnvironment(m_environment);
+    if (!m_workingDirectory.isEmpty()) {
+        m_winProcess->setWorkingDirectory(m_workingDirectory);
+    }
     connect(m_winProcess, &QProcess::readyReadStandardOutput, this, &PtyProcess::onWinProcessReadyRead);
     connect(m_winProcess, &QProcess::readyReadStandardError, this, &PtyProcess::onWinProcessReadyRead);
     connect(m_winProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),

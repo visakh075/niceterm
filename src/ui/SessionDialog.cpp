@@ -2,6 +2,8 @@
 #include "Theme.h"
 #include "IconHelper.h"
 #include "../backend/SshConfigParser.h"
+#include "../backend/SerialBackend.h"
+#include "../backend/LocalBackend.h"
 #include "../core/TotpGenerator.h"
 #include <QTabWidget>
 #include <QFormLayout>
@@ -27,7 +29,7 @@ SessionDialog::SessionDialog(const SessionConfig& config, QWidget* parent)
 
 void SessionDialog::setupUi() {
     auto mainLayout = new QVBoxLayout(this);
-    auto tabs = new QTabWidget(this);
+    m_tabWidget = new QTabWidget(this);
 
     // ================= TAB 1: Connection & Proxy =================
     auto connTab = new QWidget();
@@ -39,45 +41,46 @@ void SessionDialog::setupUi() {
     m_nameEdit = new QLineEdit(m_config.name, generalGroup);
     m_folderEdit = new QLineEdit(m_config.folder, generalGroup);
     m_protocolCombo = new QComboBox(generalGroup);
-    m_protocolCombo->addItems({"SSH", "Mock", "Serial"});
+    m_protocolCombo->addItems({"SSH", "Serial", "Local", "Mock"});
     m_protocolCombo->setCurrentText(m_config.protocol);
+    connect(m_protocolCombo, &QComboBox::currentTextChanged, this, &SessionDialog::onProtocolChanged);
 
     generalForm->addRow("Session Name:", m_nameEdit);
     generalForm->addRow("Folder:", m_folderEdit);
     generalForm->addRow("Protocol:", m_protocolCombo);
     connLayout->addWidget(generalGroup);
 
-    auto sshGroup = new QGroupBox("SSH Host & Authentication", connTab);
-    auto sshForm = new QFormLayout(sshGroup);
+    m_sshGroup = new QGroupBox("SSH Host & Authentication", connTab);
+    auto sshForm = new QFormLayout(m_sshGroup);
 
-    auto importBtn = new QPushButton("Import from SSH Config...", sshGroup);
+    auto importBtn = new QPushButton("Import from SSH Config...", m_sshGroup);
     importBtn->setIcon(IconHelper::sshIcon());
     importBtn->setToolTip("Import host parameters from ~/.ssh/config or a custom OpenSSH configuration file");
     connect(importBtn, &QPushButton::clicked, this, &SessionDialog::onImportSshConfigClicked);
     sshForm->addRow("Quick Fill:", importBtn);
 
-    m_hostEdit = new QLineEdit(m_config.host, sshGroup);
-    m_portSpin = new QSpinBox(sshGroup);
+    m_hostEdit = new QLineEdit(m_config.host, m_sshGroup);
+    m_portSpin = new QSpinBox(m_sshGroup);
     m_portSpin->setRange(1, 65535);
     m_portSpin->setValue(m_config.port);
 
-    m_userEdit = new QLineEdit(m_config.username, sshGroup);
-    m_authCombo = new QComboBox(sshGroup);
+    m_userEdit = new QLineEdit(m_config.username, m_sshGroup);
+    m_authCombo = new QComboBox(m_sshGroup);
     m_authCombo->addItems({"interactive", "password", "key", "agent"});
     m_authCombo->setCurrentText(m_config.authType);
 
-    m_passwordEdit = new QLineEdit(m_config.password, sshGroup);
+    m_passwordEdit = new QLineEdit(m_config.password, m_sshGroup);
     m_passwordEdit->setEchoMode(QLineEdit::Password);
     m_passwordEdit->setPlaceholderText("Enter password to save");
 
     auto keyLayout = new QHBoxLayout();
-    m_keyPathEdit = new QLineEdit(m_config.keyPath, sshGroup);
-    auto keyBrowseBtn = new QPushButton("Browse...", sshGroup);
+    m_keyPathEdit = new QLineEdit(m_config.keyPath, m_sshGroup);
+    auto keyBrowseBtn = new QPushButton("Browse...", m_sshGroup);
     connect(keyBrowseBtn, &QPushButton::clicked, this, &SessionDialog::browseKeyFile);
     keyLayout->addWidget(m_keyPathEdit);
     keyLayout->addWidget(keyBrowseBtn);
 
-    m_initialCommandEdit = new QLineEdit(m_config.initialCommand, sshGroup);
+    m_initialCommandEdit = new QLineEdit(m_config.initialCommand, m_sshGroup);
     m_initialCommandEdit->setPlaceholderText("e.g. /bin/zsh, bash -l, tmux new -A -s main, or custom command");
     m_initialCommandEdit->setToolTip("Command or shell to execute immediately on connection (allocates interactive pseudo-terminal)");
 
@@ -88,13 +91,13 @@ void SessionDialog::setupUi() {
     sshForm->addRow("Password:", m_passwordEdit);
     sshForm->addRow("Private Key File:", keyLayout);
     sshForm->addRow("Remote Command / Shell:", m_initialCommandEdit);
-    connLayout->addWidget(sshGroup);
+    connLayout->addWidget(m_sshGroup);
 
     // Proxy & Bastion Group
-    auto proxyGroup = new QGroupBox("Proxy & Bastion (Jump Host / ProxyCommand)", connTab);
-    auto proxyForm = new QFormLayout(proxyGroup);
+    m_proxyGroup = new QGroupBox("Proxy & Bastion (Jump Host / ProxyCommand)", connTab);
+    auto proxyForm = new QFormLayout(m_proxyGroup);
 
-    m_proxyTypeCombo = new QComboBox(proxyGroup);
+    m_proxyTypeCombo = new QComboBox(m_proxyGroup);
     m_proxyTypeCombo->addItem("None (Direct Connection)", "None");
     m_proxyTypeCombo->addItem("ProxyJump (-J)", "ProxyJump");
     m_proxyTypeCombo->addItem("ProxyCommand (-o ProxyCommand)", "ProxyCommand");
@@ -105,7 +108,7 @@ void SessionDialog::setupUi() {
             this, &SessionDialog::onProxyTypeChanged);
 
     // ProxyJump row
-    m_proxyJumpWidget = new QWidget(proxyGroup);
+    m_proxyJumpWidget = new QWidget(m_proxyGroup);
     auto jumpLayout = new QHBoxLayout(m_proxyJumpWidget);
     jumpLayout->setContentsMargins(0, 0, 0, 0);
     m_proxyJumpEdit = new QLineEdit(m_config.proxyJump, m_proxyJumpWidget);
@@ -113,7 +116,7 @@ void SessionDialog::setupUi() {
     jumpLayout->addWidget(m_proxyJumpEdit);
 
     // ProxyCommand row
-    m_proxyCommandWidget = new QWidget(proxyGroup);
+    m_proxyCommandWidget = new QWidget(m_proxyGroup);
     auto cmdLayout = new QHBoxLayout(m_proxyCommandWidget);
     cmdLayout->setContentsMargins(0, 0, 0, 0);
     m_proxyCommandEdit = new QLineEdit(m_config.proxyCommand, m_proxyCommandWidget);
@@ -123,18 +126,114 @@ void SessionDialog::setupUi() {
     proxyForm->addRow("Proxy Type:", m_proxyTypeCombo);
     proxyForm->addRow("Jump Host (-J):", m_proxyJumpWidget);
     proxyForm->addRow("ProxyCommand:", m_proxyCommandWidget);
-    connLayout->addWidget(proxyGroup);
+    connLayout->addWidget(m_proxyGroup);
 
     onProxyTypeChanged(m_proxyTypeCombo->currentIndex());
 
+    // ================= Serial Port Settings Group =================
+    m_serialGroup = new QGroupBox("Serial Port Settings", connTab);
+    auto serialForm = new QFormLayout(m_serialGroup);
+
+    auto portLayout = new QHBoxLayout();
+    m_serialPortCombo = new QComboBox(m_serialGroup);
+    m_serialPortCombo->setEditable(true);
+    auto refreshPortsBtn = new QPushButton("Refresh", m_serialGroup);
+    connect(refreshPortsBtn, &QPushButton::clicked, this, &SessionDialog::refreshSerialPorts);
+    portLayout->addWidget(m_serialPortCombo, 1);
+    portLayout->addWidget(refreshPortsBtn);
+
+    m_serialBaudCombo = new QComboBox(m_serialGroup);
+    m_serialBaudCombo->setEditable(true);
+    m_serialBaudCombo->addItems({"300", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600"});
+    m_serialBaudCombo->setCurrentText(QString::number(m_config.baudRate > 0 ? m_config.baudRate : 115200));
+
+    m_serialDataBitsCombo = new QComboBox(m_serialGroup);
+    m_serialDataBitsCombo->addItems({"8", "7", "6", "5"});
+    m_serialDataBitsCombo->setCurrentText(QString::number(m_config.dataBits > 0 ? m_config.dataBits : 8));
+
+    m_serialParityCombo = new QComboBox(m_serialGroup);
+    m_serialParityCombo->addItems({"None", "Even", "Odd", "Mark", "Space"});
+    m_serialParityCombo->setCurrentText(m_config.parity);
+
+    m_serialStopBitsCombo = new QComboBox(m_serialGroup);
+    m_serialStopBitsCombo->addItems({"1", "1.5", "2"});
+    m_serialStopBitsCombo->setCurrentText(m_config.stopBits);
+
+    m_serialFlowCombo = new QComboBox(m_serialGroup);
+    m_serialFlowCombo->addItems({"None", "Hardware", "Software"});
+    m_serialFlowCombo->setCurrentText(m_config.flowControl);
+
+    m_serialNewlineTxCombo = new QComboBox(m_serialGroup);
+    m_serialNewlineTxCombo->addItems({"CRLF", "CR", "LF"});
+    m_serialNewlineTxCombo->setCurrentText(m_config.newlineTx);
+
+    m_serialLocalEchoCheck = new QCheckBox("Local Echo (half-duplex)", m_serialGroup);
+    m_serialLocalEchoCheck->setChecked(m_config.localEcho);
+
+    auto lineSignalsLayout = new QHBoxLayout();
+    m_serialDtrCheck = new QCheckBox("Assert DTR on connect", m_serialGroup);
+    m_serialDtrCheck->setChecked(m_config.dtrOnOpen);
+    m_serialRtsCheck = new QCheckBox("Assert RTS on connect", m_serialGroup);
+    m_serialRtsCheck->setChecked(m_config.rtsOnOpen);
+    lineSignalsLayout->addWidget(m_serialDtrCheck);
+    lineSignalsLayout->addWidget(m_serialRtsCheck);
+
+    serialForm->addRow("Serial Port:", portLayout);
+    serialForm->addRow("Baud Rate:", m_serialBaudCombo);
+    serialForm->addRow("Data Bits:", m_serialDataBitsCombo);
+    serialForm->addRow("Parity:", m_serialParityCombo);
+    serialForm->addRow("Stop Bits:", m_serialStopBitsCombo);
+    serialForm->addRow("Flow Control:", m_serialFlowCombo);
+    serialForm->addRow("Transmit Newline:", m_serialNewlineTxCombo);
+    serialForm->addRow("", m_serialLocalEchoCheck);
+    serialForm->addRow("Line Signals:", lineSignalsLayout);
+
+    connLayout->addWidget(m_serialGroup);
+
+    // ================= Local Shell Settings Group =================
+    m_localGroup = new QGroupBox("Local Shell Settings", connTab);
+    auto localForm = new QFormLayout(m_localGroup);
+
+    m_localShellCombo = new QComboBox(m_localGroup);
+    m_localShellCombo->setEditable(true);
+    const QStringList shells = LocalBackend::availableShells();
+    for (const auto& sh : shells) {
+        m_localShellCombo->addItem(sh);
+    }
+    QString defShell = LocalBackend::defaultShell();
+    if (!m_config.localShell.isEmpty()) {
+        m_localShellCombo->setCurrentText(m_config.localShell);
+    } else {
+        m_localShellCombo->setCurrentText(defShell);
+    }
+
+    m_localArgsEdit = new QLineEdit(m_config.localShellArgs, m_localGroup);
+    m_localArgsEdit->setPlaceholderText("e.g. -l for login shell, or custom args");
+
+    auto workDirLayout = new QHBoxLayout();
+    m_localWorkDirEdit = new QLineEdit(m_config.workingDirectory.isEmpty() ? QDir::homePath() : m_config.workingDirectory, m_localGroup);
+    m_localWorkDirEdit->setPlaceholderText("Default: User Home Directory");
+    auto workDirBrowseBtn = new QPushButton("Browse...", m_localGroup);
+    connect(workDirBrowseBtn, &QPushButton::clicked, this, &SessionDialog::browseWorkingDirectory);
+    workDirLayout->addWidget(m_localWorkDirEdit);
+    workDirLayout->addWidget(workDirBrowseBtn);
+
+    localForm->addRow("Shell Binary:", m_localShellCombo);
+    localForm->addRow("Shell Arguments:", m_localArgsEdit);
+    localForm->addRow("Working Directory:", workDirLayout);
+
+    connLayout->addWidget(m_localGroup);
+
+    refreshSerialPorts();
+
     connLayout->addStretch();
-    tabs->addTab(connTab, "Connection");
+    m_tabWidget->addTab(connTab, "Connection");
 
     // ================= TAB 2: Advanced SSH =================
-    auto advTab = new QWidget();
-    auto advLayout = new QVBoxLayout(advTab);
+    m_advTab = new QWidget();
+    auto advLayout = new QVBoxLayout(m_advTab);
 
-    auto configGroup = new QGroupBox("OpenSSH Config File & Flags", advTab);
+    auto configGroup = new QGroupBox("OpenSSH Config File & Flags", m_advTab);
     auto configForm = new QFormLayout(configGroup);
 
     auto cfgFileLayout = new QHBoxLayout();
@@ -178,7 +277,7 @@ void SessionDialog::setupUi() {
     configForm->addRow("", m_compressionCheck);
     advLayout->addWidget(configGroup);
 
-    auto tunnelsGroup = new QGroupBox("Port Forwarding & Tunnels", advTab);
+    auto tunnelsGroup = new QGroupBox("Port Forwarding & Tunnels", m_advTab);
     auto tunnelsForm = new QFormLayout(tunnelsGroup);
 
     m_localForwardEdit = new QLineEdit(m_config.localForwards.isEmpty() ? m_config.localForward : m_config.localForwards.join(", "), tunnelsGroup);
@@ -195,7 +294,7 @@ void SessionDialog::setupUi() {
     tunnelsForm->addRow("Dynamic SOCKS (-D):", m_dynamicForwardEdit);
     advLayout->addWidget(tunnelsGroup);
 
-    auto extraGroup = new QGroupBox("Additional OpenSSH Options (-o)", advTab);
+    auto extraGroup = new QGroupBox("Additional OpenSSH Options (-o)", m_advTab);
     auto extraLayout = new QVBoxLayout(extraGroup);
     m_extraOptionsEdit = new QPlainTextEdit(extraGroup);
     m_extraOptionsEdit->setPlaceholderText("Key=Value directives (one per line)\nExample:\nStrictHostKeyChecking=accept-new\nServerAliveCountMax=3");
@@ -205,7 +304,7 @@ void SessionDialog::setupUi() {
     advLayout->addWidget(extraGroup);
 
     // 2FA / TOTP Group
-    auto totpGroup = new QGroupBox("Two-Factor Authentication (2FA / OTP)", advTab);
+    auto totpGroup = new QGroupBox("Two-Factor Authentication (2FA / OTP)", m_advTab);
     auto totpForm = new QFormLayout(totpGroup);
 
     m_showGui2FaCheck = new QCheckBox("Prompt for 2FA in NiceTerm dialog (instead of shell text)", totpGroup);
@@ -233,7 +332,7 @@ void SessionDialog::setupUi() {
     advLayout->addWidget(totpGroup);
 
     advLayout->addStretch();
-    tabs->addTab(advTab, "Advanced SSH");
+    m_tabWidget->addTab(m_advTab, "Advanced SSH");
 
     // ================= TAB 3: Terminal Appearance =================
     auto termTab = new QWidget();
@@ -274,7 +373,7 @@ void SessionDialog::setupUi() {
 
     termLayout->addWidget(termGroup);
     termLayout->addStretch();
-    tabs->addTab(termTab, "Terminal");
+    m_tabWidget->addTab(termTab, "Terminal");
 
     // ================= TAB 4: Logging =================
     auto logTab = new QWidget();
@@ -307,9 +406,11 @@ void SessionDialog::setupUi() {
 
     logLayout->addWidget(logGroup);
     logLayout->addStretch();
-    tabs->addTab(logTab, "Logging");
+    m_tabWidget->addTab(logTab, "Logging");
 
-    mainLayout->addWidget(tabs);
+    mainLayout->addWidget(m_tabWidget);
+
+    onProtocolChanged(m_protocolCombo->currentText());
 
     // Dialog Buttons
     auto btnBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -347,6 +448,14 @@ void SessionDialog::browseLogDirectory() {
     QString dir = QFileDialog::getExistingDirectory(this, "Select Log Directory", QDir::homePath());
     if (!dir.isEmpty()) {
         m_logDirEdit->setText(dir);
+    }
+}
+
+void SessionDialog::browseWorkingDirectory() {
+    QString current = m_localWorkDirEdit ? m_localWorkDirEdit->text().trimmed() : QDir::homePath();
+    QString dir = QFileDialog::getExistingDirectory(this, "Select Working Directory", current);
+    if (!dir.isEmpty() && m_localWorkDirEdit) {
+        m_localWorkDirEdit->setText(dir);
     }
 }
 
@@ -421,12 +530,62 @@ SessionConfig SessionDialog::sessionConfig() const {
     cfg.logFileNamePattern = m_logPatternEdit->text().trimmed();
     cfg.logMode = m_logModeCombo->currentText();
 
+    // Serial
+    if (m_serialPortCombo) {
+        QString port = m_serialPortCombo->currentData().toString();
+        if (port.isEmpty()) {
+            port = m_serialPortCombo->currentText().trimmed();
+        }
+        cfg.portName = port;
+    }
+    if (m_serialBaudCombo) {
+        cfg.baudRate = m_serialBaudCombo->currentText().toInt();
+    }
+    if (m_serialDataBitsCombo) {
+        cfg.dataBits = m_serialDataBitsCombo->currentText().toInt();
+    }
+    if (m_serialParityCombo) {
+        cfg.parity = m_serialParityCombo->currentText();
+    }
+    if (m_serialStopBitsCombo) {
+        cfg.stopBits = m_serialStopBitsCombo->currentText();
+    }
+    if (m_serialFlowCombo) {
+        cfg.flowControl = m_serialFlowCombo->currentText();
+    }
+    if (m_serialNewlineTxCombo) {
+        cfg.newlineTx = m_serialNewlineTxCombo->currentText();
+    }
+    if (m_serialLocalEchoCheck) {
+        cfg.localEcho = m_serialLocalEchoCheck->isChecked();
+    }
+    if (m_serialDtrCheck) {
+        cfg.dtrOnOpen = m_serialDtrCheck->isChecked();
+    }
+    if (m_serialRtsCheck) {
+        cfg.rtsOnOpen = m_serialRtsCheck->isChecked();
+    }
+
+    // Local Shell
+    if (m_localShellCombo) {
+        cfg.localShell = m_localShellCombo->currentText().trimmed();
+    }
+    if (m_localArgsEdit) {
+        cfg.localShellArgs = m_localArgsEdit->text().trimmed();
+    }
+    if (m_localWorkDirEdit) {
+        cfg.workingDirectory = m_localWorkDirEdit->text().trimmed();
+    }
+
     return cfg;
 }
 
 void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
     if (!cfg.name.isEmpty()) {
         m_nameEdit->setText(cfg.name);
+    }
+    if (!cfg.protocol.isEmpty() && m_protocolCombo) {
+        m_protocolCombo->setCurrentText(cfg.protocol);
     }
     if (!cfg.host.isEmpty()) {
         m_hostEdit->setText(cfg.host);
@@ -477,6 +636,94 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
 
     if (!cfg.extraOptions.isEmpty()) {
         m_extraOptionsEdit->setPlainText(cfg.extraOptions.join('\n'));
+    }
+
+    // Serial
+    if (m_serialPortCombo) {
+        int idx = m_serialPortCombo->findData(cfg.portName);
+        if (idx >= 0) {
+            m_serialPortCombo->setCurrentIndex(idx);
+        } else if (!cfg.portName.isEmpty()) {
+            m_serialPortCombo->setEditText(cfg.portName);
+        }
+    }
+    if (m_serialBaudCombo && cfg.baudRate > 0) {
+        m_serialBaudCombo->setCurrentText(QString::number(cfg.baudRate));
+    }
+    if (m_serialDataBitsCombo && cfg.dataBits > 0) {
+        m_serialDataBitsCombo->setCurrentText(QString::number(cfg.dataBits));
+    }
+    if (m_serialParityCombo && !cfg.parity.isEmpty()) {
+        m_serialParityCombo->setCurrentText(cfg.parity);
+    }
+    if (m_serialStopBitsCombo && !cfg.stopBits.isEmpty()) {
+        m_serialStopBitsCombo->setCurrentText(cfg.stopBits);
+    }
+    if (m_serialFlowCombo && !cfg.flowControl.isEmpty()) {
+        m_serialFlowCombo->setCurrentText(cfg.flowControl);
+    }
+    if (m_serialNewlineTxCombo && !cfg.newlineTx.isEmpty()) {
+        m_serialNewlineTxCombo->setCurrentText(cfg.newlineTx);
+    }
+    if (m_serialLocalEchoCheck) {
+        m_serialLocalEchoCheck->setChecked(cfg.localEcho);
+    }
+    if (m_serialDtrCheck) {
+        m_serialDtrCheck->setChecked(cfg.dtrOnOpen);
+    }
+    if (m_serialRtsCheck) {
+        m_serialRtsCheck->setChecked(cfg.rtsOnOpen);
+    }
+
+    // Local Shell
+    if (m_localShellCombo) {
+        m_localShellCombo->setCurrentText(cfg.localShell.isEmpty() ? LocalBackend::defaultShell() : cfg.localShell);
+    }
+    if (m_localArgsEdit) {
+        m_localArgsEdit->setText(cfg.localShellArgs);
+    }
+    if (m_localWorkDirEdit) {
+        m_localWorkDirEdit->setText(cfg.workingDirectory.isEmpty() ? QDir::homePath() : cfg.workingDirectory);
+    }
+
+    onProtocolChanged(cfg.protocol.isEmpty() ? m_protocolCombo->currentText() : cfg.protocol);
+}
+
+void SessionDialog::onProtocolChanged(const QString& protocol) {
+    bool isSsh = (protocol == "SSH");
+    bool isSerial = (protocol == "Serial");
+    bool isLocal = (protocol == "Local");
+
+    if (m_sshGroup) m_sshGroup->setVisible(isSsh);
+    if (m_proxyGroup) m_proxyGroup->setVisible(isSsh);
+    if (m_serialGroup) m_serialGroup->setVisible(isSerial);
+    if (m_localGroup) m_localGroup->setVisible(isLocal);
+
+    if (m_tabWidget && m_advTab) {
+        int advIdx = m_tabWidget->indexOf(m_advTab);
+        if (advIdx >= 0) {
+            m_tabWidget->setTabEnabled(advIdx, isSsh);
+        }
+    }
+}
+
+void SessionDialog::refreshSerialPorts() {
+    if (!m_serialPortCombo) return;
+    QString current = m_serialPortCombo->currentText();
+    m_serialPortCombo->clear();
+    const auto ports = SerialBackend::availablePorts();
+    for (const auto& info : ports) {
+        QString label = info.portName();
+        if (!info.description().isEmpty()) {
+            label += QString(" (%1)").arg(info.description());
+        }
+        m_serialPortCombo->addItem(label, info.portName());
+    }
+    int idx = m_serialPortCombo->findData(current);
+    if (idx >= 0) {
+        m_serialPortCombo->setCurrentIndex(idx);
+    } else if (!current.isEmpty()) {
+        m_serialPortCombo->setEditText(current);
     }
 }
 

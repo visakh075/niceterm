@@ -87,6 +87,37 @@ private slots:
         QCOMPARE(line0[9].codepoint, static_cast<char32_t>('D'));
         QCOMPARE(parser.cursorCol(), 10);
     }
+
+    void testKittyKeyboardPrefixAndCsiPrefixes() {
+        VtParser parser(24, 80);
+        // Move to col 39
+        parser.feed("\x1B[39C");
+        QCOMPARE(parser.cursorCol(), 39);
+
+        // Fish shell sends \x1B[=5u (Kitty progressive keyboard enhancement)
+        // This must NOT be treated as ANSI.SYS cursor restore (which would reset col to 0)
+        parser.feed("\x1B[=5u");
+        QCOMPARE(parser.cursorCol(), 39);
+
+        // \x1B[=0u must also not reset cursor
+        parser.feed("\x1B[=0u");
+        QCOMPARE(parser.cursorCol(), 39);
+
+        // \x1B[>4;1m (modifyOtherKeys) must not reset or affect SGR attributes
+        parser.feed("\x1B[>4;1m");
+        QCOMPARE(parser.cursorCol(), 39);
+
+        // Query Kitty keyboard protocol: \x1B[?u should respond with \x1B[?0u
+        bool gotResponse = false;
+        QByteArray responseData;
+        connect(&parser, &VtParser::responseRequired, [&](const QByteArray& resp) {
+            gotResponse = true;
+            responseData = resp;
+        });
+        parser.feed("\x1B[?u");
+        QVERIFY(gotResponse);
+        QCOMPARE(responseData, QByteArray("\x1B[?0u"));
+    }
 };
 
 QTEST_MAIN(TestVtParser)

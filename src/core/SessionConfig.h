@@ -51,9 +51,19 @@ struct SessionConfig {
     QString portName = "";
     int baudRate = 115200;
     int dataBits = 8;
-    QString parity = "None";
-    QString stopBits = "1";
-    QString flowControl = "None";
+    QString parity = "None"; // "None", "Even", "Odd", "Mark", "Space"
+    QString stopBits = "1";  // "1", "1.5", "2"
+    QString flowControl = "None"; // "None", "Hardware", "Software"
+    bool localEcho = false;
+    QString newlineTx = "CRLF"; // "CRLF", "CR", "LF"
+    QString newlineRx = "LF";   // "LF", "CRLF", "Auto"
+    bool dtrOnOpen = true;
+    bool rtsOnOpen = true;
+
+    // Local Shell settings
+    QString localShell = "";        // e.g. "/bin/bash", "powershell.exe", or empty for system default
+    QString localShellArgs = "";    // e.g. "-l"
+    QString workingDirectory = "";  // e.g. "/home/user" or "C:\Users\User"
 
     // Terminal settings
     QString fontFamily = "monospace";
@@ -191,6 +201,16 @@ struct SessionConfig {
         obj["parity"] = parity;
         obj["stopBits"] = stopBits;
         obj["flowControl"] = flowControl;
+        obj["localEcho"] = localEcho;
+        obj["newlineTx"] = newlineTx;
+        obj["newlineRx"] = newlineRx;
+        obj["dtrOnOpen"] = dtrOnOpen;
+        obj["rtsOnOpen"] = rtsOnOpen;
+
+        // Local Shell
+        obj["localShell"] = localShell;
+        obj["localShellArgs"] = localShellArgs;
+        obj["workingDirectory"] = workingDirectory;
 
         // Terminal
         obj["fontFamily"] = fontFamily;
@@ -300,6 +320,15 @@ struct SessionConfig {
         if (dataObj.contains("parity")) cfg.parity = dataObj["parity"].toString();
         if (dataObj.contains("stopBits")) cfg.stopBits = dataObj["stopBits"].toString();
         if (dataObj.contains("flowControl")) cfg.flowControl = dataObj["flowControl"].toString();
+        if (dataObj.contains("localEcho")) cfg.localEcho = dataObj["localEcho"].toBool(false);
+        if (dataObj.contains("newlineTx")) cfg.newlineTx = dataObj["newlineTx"].toString("CRLF");
+        if (dataObj.contains("newlineRx")) cfg.newlineRx = dataObj["newlineRx"].toString("LF");
+        if (dataObj.contains("dtrOnOpen")) cfg.dtrOnOpen = dataObj["dtrOnOpen"].toBool(true);
+        if (dataObj.contains("rtsOnOpen")) cfg.rtsOnOpen = dataObj["rtsOnOpen"].toBool(true);
+
+        if (dataObj.contains("localShell")) cfg.localShell = dataObj["localShell"].toString();
+        if (dataObj.contains("localShellArgs")) cfg.localShellArgs = dataObj["localShellArgs"].toString();
+        if (dataObj.contains("workingDirectory")) cfg.workingDirectory = dataObj["workingDirectory"].toString();
 
         if (dataObj.contains("fontFamily")) cfg.fontFamily = dataObj["fontFamily"].toString();
         if (dataObj.contains("fontSize")) cfg.fontSize = dataObj["fontSize"].toInt(11);

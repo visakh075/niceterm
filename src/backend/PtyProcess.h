@@ -33,6 +33,13 @@ public:
         m_environment = environment;
     }
 
+    void setWorkingDirectory(const QString& dir) {
+        m_workingDirectory = dir;
+    }
+    QString workingDirectory() const {
+        return m_workingDirectory;
+    }
+
 signals:
     void readyRead(const QByteArray& data);
     void finished(int exitCode);
@@ -51,6 +58,7 @@ private:
     void cleanup();
 
     QProcessEnvironment m_environment;
+    QString m_workingDirectory;
     int m_rows = 24;
     int m_cols = 80;
 
