@@ -814,6 +814,60 @@ private slots:
         QVERIFY(!p1->isTabLogging());
         QVERIFY(!p2->isTabLogging());
     }
+
+    void testApplicationShortcutsAwayFromPane() {
+        MainWindow window;
+        window.show();
+        auto tm = window.findChild<TabManager*>();
+        QVERIFY(tm != nullptr);
+        int initialTabCount = tm->count();
+
+        // Focus away from pane: focus the navigator
+        auto nav = window.findChild<SessionNavigator*>();
+        QVERIFY(nav != nullptr);
+        nav->setFocus();
+
+        // Find New Tab action
+        QAction* newTabAct = nullptr;
+        QAction* closeAct = nullptr;
+        QAction* navAct = nullptr;
+        for (auto action : window.menuBar()->actions()) {
+            if (action->menu()) {
+                for (auto subAct : action->menu()->actions()) {
+                    if (subAct->text().contains("New &Tab")) newTabAct = subAct;
+                    if (subAct->text().contains("Close")) closeAct = subAct;
+                    if (subAct->text().contains("Navigator")) navAct = subAct;
+                }
+            }
+        }
+        QVERIFY(newTabAct != nullptr);
+        QVERIFY(closeAct != nullptr);
+        QVERIFY(navAct != nullptr);
+
+        // Verify shortcuts are bound
+        QVERIFY(newTabAct->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_T)));
+        QVERIFY(newTabAct->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T)));
+        QVERIFY(closeAct->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_W)));
+        QVERIFY(closeAct->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W)));
+        QCOMPARE(navAct->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_B));
+
+        // Trigger New Tab action while away from pane
+        newTabAct->trigger();
+        QCOMPARE(tm->count(), initialTabCount + 1);
+
+        // Trigger Close Tab action
+        closeAct->trigger();
+        QCOMPARE(tm->count(), initialTabCount);
+
+        // Toggle Navigator
+        auto dock = window.findChild<QDockWidget*>();
+        QVERIFY(dock != nullptr);
+        bool initialVisible = dock->isVisible();
+        navAct->trigger();
+        QCOMPARE(dock->isVisible(), !initialVisible);
+        navAct->trigger();
+        QCOMPARE(dock->isVisible(), initialVisible);
+    }
 };
 
 QTEST_MAIN(TestTiling)

@@ -27,6 +27,8 @@ public:
     int terminalRows() const { return m_parser.rows(); }
     int terminalCols() const { return m_parser.cols(); }
 
+    bool shouldSendToTerminal(QKeyEvent* event) const;
+
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
 

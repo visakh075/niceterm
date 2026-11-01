@@ -396,7 +396,11 @@ void TabManager::onTabCloseRequested(int index) {
 
 void TabManager::onCurrentTabChanged(int index) {
     Q_UNUSED(index);
-    emit activePaneChanged(activePane());
+    auto pane = activePane();
+    if (pane && pane->terminalWidget()) {
+        pane->terminalWidget()->setFocus();
+    }
+    emit activePaneChanged(pane);
     emit loggingStateChanged();
 }
 

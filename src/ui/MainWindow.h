@@ -42,6 +42,9 @@ private slots:
     void onSaveSessionFileAsTriggered();
     void onSessionSecurityTriggered();
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     void setupUi();
     void setupMenuBar();
@@ -53,6 +56,7 @@ private:
     QDockWidget* m_navigatorDock = nullptr;
     QToolButton* m_layoutBtn = nullptr;
     QAction* m_newTabAct = nullptr;
+    QAction* m_closeAct = nullptr;
     QAction* m_dupAct = nullptr;
     QAction* m_splitVAct = nullptr;
     QAction* m_splitHAct = nullptr;

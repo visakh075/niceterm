@@ -415,8 +415,77 @@ QSize TerminalWidget::minimumSizeHint() const {
                  static_cast<int>(m_cellHeight * 4));
 }
 
+bool TerminalWidget::shouldSendToTerminal(QKeyEvent* event) const {
+    if (!event) return false;
+    Qt::KeyboardModifiers mods = event->modifiers();
+
+    // 1. In-terminal copy & paste shortcuts (Ctrl+Shift+C, Ctrl+Shift+V)
+    if ((mods & (Qt::ControlModifier | Qt::ShiftModifier)) == (Qt::ControlModifier | Qt::ShiftModifier)) {
+        if (event->key() == Qt::Key_C || event->key() == Qt::Key_V) {
+            return true;
+        }
+        // Dedicated application actions (Ctrl+Shift+T, Ctrl+Shift+W, Ctrl+Shift+D, Ctrl+Shift+E, Ctrl+Shift+O, etc.)
+        // bubble up to MainWindow actions.
+        return false;
+    }
+
+    // 2. Alt+L is reserved for Application Logging toggle
+    if (mods == Qt::AltModifier && event->key() == Qt::Key_L) {
+        return false;
+    }
+
+    // 3. Pure Ctrl combinations: All control sequences (Ctrl+A .. Ctrl+Z, Ctrl+Space, etc.)
+    // must be delivered directly to the terminal PTY to preserve shell semantics.
+    if ((mods & (Qt::ControlModifier | Qt::ShiftModifier | Qt::AltModifier | Qt::MetaModifier)) == Qt::ControlModifier) {
+        int key = event->key();
+        if ((key >= Qt::Key_A && key <= Qt::Key_Z) ||
+            key == Qt::Key_Space || key == Qt::Key_At ||
+            key == Qt::Key_BracketLeft || key == Qt::Key_Backslash ||
+            key == Qt::Key_BracketRight || key == Qt::Key_AsciiCircum ||
+            key == Qt::Key_Underscore) {
+            return true;
+        }
+    }
+
+    // 4. Standard terminal control and navigation keys
+    switch (event->key()) {
+    case Qt::Key_Tab:
+    case Qt::Key_Backtab:
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+    case Qt::Key_Backspace:
+    case Qt::Key_Escape:
+    case Qt::Key_Up:
+    case Qt::Key_Down:
+    case Qt::Key_Left:
+    case Qt::Key_Right:
+    case Qt::Key_Home:
+    case Qt::Key_End:
+    case Qt::Key_PageUp:
+    case Qt::Key_PageDown:
+    case Qt::Key_Insert:
+    case Qt::Key_Delete:
+        return true;
+    default:
+        break;
+    }
+
+    // Function keys F1 - F12
+    if (event->key() >= Qt::Key_F1 && event->key() <= Qt::Key_F12) {
+        return true;
+    }
+
+    return false;
+}
+
 bool TerminalWidget::event(QEvent* event) {
-    if (event->type() == QEvent::KeyPress) {
+    if (event->type() == QEvent::ShortcutOverride) {
+        auto* keyEvent = static_cast<QKeyEvent*>(event);
+        if (shouldSendToTerminal(keyEvent)) {
+            event->accept();
+            return true;
+        }
+    } else if (event->type() == QEvent::KeyPress) {
         auto* keyEvent = static_cast<QKeyEvent*>(event);
         if (keyEvent->key() == Qt::Key_Tab || keyEvent->key() == Qt::Key_Backtab) {
             keyPressEvent(keyEvent);

@@ -188,6 +188,61 @@ private slots:
         QCOMPARE(sendSpy.count(), 1);
         QCOMPARE(sendSpy.takeFirst().at(0).toByteArray(), QByteArray("\x1B[Z"));
     }
+
+    void testShortcutOverrideAndTerminalPrecedence() {
+        TerminalWidget widget;
+        QSignalSpy sendSpy(&widget, &TerminalWidget::sendData);
+
+        // 1. Verify that pure Ctrl keys (Ctrl+L, Ctrl+C, Ctrl+T, Ctrl+W, Ctrl+O, Ctrl+B)
+        // are overridden so Qt does NOT trigger window application shortcuts.
+        struct Case {
+            int key;
+            char expectedByte;
+        };
+        QList<Case> cases = {
+            { Qt::Key_L, '\x0C' }, // Clear screen
+            { Qt::Key_C, '\x03' }, // SIGINT
+            { Qt::Key_T, '\x14' }, // Transpose chars in bash
+            { Qt::Key_W, '\x17' }, // Backward kill word in bash
+            { Qt::Key_O, '\x0F' }, // Operate and get next in bash
+            { Qt::Key_B, '\x02' }, // Backward char in bash
+            { Qt::Key_A, '\x01' }, // Beginning of line in bash
+            { Qt::Key_E, '\x05' }, // End of line in bash
+            { Qt::Key_D, '\x04' }, // EOF in bash
+            { Qt::Key_Z, '\x1A' }  // Suspend
+        };
+
+        for (const auto& c : cases) {
+            // Test ShortcutOverride event
+            QKeyEvent overrideEv(QEvent::ShortcutOverride, c.key, Qt::ControlModifier);
+            QCoreApplication::sendEvent(&widget, &overrideEv);
+            QVERIFY2(overrideEv.isAccepted(), QString("Key %1 should be accepted in ShortcutOverride").arg(c.key).toUtf8());
+
+            // Test KeyPress delivery to shell
+            QKeyEvent pressEv(QEvent::KeyPress, c.key, Qt::ControlModifier);
+            QCoreApplication::sendEvent(&widget, &pressEv);
+            QCOMPARE(sendSpy.count(), 1);
+            QCOMPARE(sendSpy.takeFirst().at(0).toByteArray(), QByteArray(1, c.expectedByte));
+        }
+
+        // 2. Verify that dedicated application shortcuts (Ctrl+Shift+T, Ctrl+Shift+W, Alt+L)
+        // are NOT overridden by TerminalWidget, allowing them to bubble up to MainWindow actions.
+        QKeyEvent evCtrlShiftT(QEvent::ShortcutOverride, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+        QCoreApplication::sendEvent(&widget, &evCtrlShiftT);
+        QVERIFY(!evCtrlShiftT.isAccepted());
+
+        QKeyEvent evCtrlShiftW(QEvent::ShortcutOverride, Qt::Key_W, Qt::ControlModifier | Qt::ShiftModifier);
+        QCoreApplication::sendEvent(&widget, &evCtrlShiftW);
+        QVERIFY(!evCtrlShiftW.isAccepted());
+
+        QKeyEvent evCtrlShiftD(QEvent::ShortcutOverride, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+        QCoreApplication::sendEvent(&widget, &evCtrlShiftD);
+        QVERIFY(!evCtrlShiftD.isAccepted());
+
+        QKeyEvent evAltL(QEvent::ShortcutOverride, Qt::Key_L, Qt::AltModifier);
+        QCoreApplication::sendEvent(&widget, &evAltL);
+        QVERIFY(!evAltL.isAccepted());
+    }
 };
 
 QTEST_MAIN(TestTuiAndControlKeys)

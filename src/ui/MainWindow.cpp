@@ -19,6 +19,7 @@
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QKeyEvent>
 
 namespace NiceTerm {
 
@@ -28,6 +29,8 @@ MainWindow::MainWindow(QWidget* parent)
     setWindowTitle("NiceTerm");
     resize(1200, 750);
     setStyleSheet(Theme::getDarkStyleSheet());
+
+    installEventFilter(this);
 
     setupUi();
 
@@ -72,14 +75,23 @@ void MainWindow::setupMenuBar() {
 
     // File Menu
     auto fileMenu = menuBar->addMenu("&File");
-    fileMenu->addAction(IconHelper::newTabIcon(), "New &Tab", this, &MainWindow::onNewTabTriggered, QKeySequence::AddTab);
-    fileMenu->addAction(IconHelper::closeIcon(), "&Close Pane / Tab", this, [this]() {
+    m_newTabAct = new QAction(IconHelper::newTabIcon(), "New &Tab", this);
+    m_newTabAct->setShortcuts({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T), QKeySequence(Qt::CTRL | Qt::Key_T)});
+    m_newTabAct->setToolTip("Open New Tab (Ctrl+Shift+T / Ctrl+T)");
+    connect(m_newTabAct, &QAction::triggered, this, &MainWindow::onNewTabTriggered);
+    fileMenu->addAction(m_newTabAct);
+
+    m_closeAct = new QAction(IconHelper::closeIcon(), "&Close Pane / Tab", this);
+    m_closeAct->setShortcuts({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W), QKeySequence(Qt::CTRL | Qt::Key_W)});
+    m_closeAct->setToolTip("Close Current Pane or Tab (Ctrl+Shift+W / Ctrl+W)");
+    connect(m_closeAct, &QAction::triggered, this, [this]() {
         auto pane = m_tabManager->activePane();
         auto container = m_tabManager->activeContainer();
         if (container && pane) {
             container->removePane(pane);
         }
-    }, QKeySequence::Close);
+    });
+    fileMenu->addAction(m_closeAct);
     fileMenu->addSeparator();
 
     // Session File Management
@@ -100,18 +112,18 @@ void MainWindow::setupMenuBar() {
 
     // Edit Menu
     auto editMenu = menuBar->addMenu("&Edit");
-    editMenu->addAction("&Copy", this, [this]() {
+    editMenu->addAction("&Copy (Ctrl+Shift+C)", this, [this]() {
         auto pane = m_tabManager->activePane();
         if (pane) pane->terminalWidget()->copySelectionToClipboard();
-    }, QKeySequence::Copy);
-    editMenu->addAction("&Paste", this, [this]() {
+    }, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C));
+    editMenu->addAction("&Paste (Ctrl+Shift+V)", this, [this]() {
         auto pane = m_tabManager->activePane();
         if (pane) pane->terminalWidget()->pasteFromClipboard();
-    }, QKeySequence::Paste);
+    }, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_V));
     editMenu->addAction("Select &All", this, [this]() {
         auto pane = m_tabManager->activePane();
         if (pane) pane->terminalWidget()->selectAll();
-    }, QKeySequence::SelectAll);
+    });
     editMenu->addAction("Clear &Buffer", this, [this]() {
         auto pane = m_tabManager->activePane();
         if (pane) pane->terminalWidget()->clearScreen();
@@ -119,9 +131,13 @@ void MainWindow::setupMenuBar() {
 
     // View Menu
     auto viewMenu = menuBar->addMenu("&View");
-    viewMenu->addAction(IconHelper::sidebarIcon(), "Toggle &Navigator Sidebar", this, [this]() {
+    m_navAct = new QAction(IconHelper::sidebarIcon(), "Toggle &Navigator Sidebar", this);
+    m_navAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
+    m_navAct->setToolTip("Toggle Session Navigator (Ctrl+B)");
+    connect(m_navAct, &QAction::triggered, this, [this]() {
         m_navigatorDock->setVisible(!m_navigatorDock->isVisible());
-    }, QKeySequence(Qt::CTRL | Qt::Key_B));
+    });
+    viewMenu->addAction(m_navAct);
 
     // Theme Submenu under View
     auto themeMenu = viewMenu->addMenu("&Theme");
@@ -147,16 +163,31 @@ void MainWindow::setupMenuBar() {
 
     // Tiling Menu
     auto tilingMenu = menuBar->addMenu("&Tiling");
-    tilingMenu->addAction(IconHelper::duplicateIcon(), "&Duplicate Current Pane", this, &MainWindow::onDuplicatePaneTriggered, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D));
-    tilingMenu->addAction(IconHelper::splitVerticalIcon(), "Split &Vertically (Side-by-Side)", this, &MainWindow::onSplitVerticalTriggered, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
-    tilingMenu->addAction(IconHelper::splitHorizontalIcon(), "Split &Horizontally (Top/Bottom)", this, &MainWindow::onSplitHorizontalTriggered, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
+    m_dupAct = new QAction(IconHelper::duplicateIcon(), "&Duplicate Current Pane", this);
+    m_dupAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D));
+    m_dupAct->setToolTip("Duplicate Active Pane (Ctrl+Shift+D)");
+    connect(m_dupAct, &QAction::triggered, this, &MainWindow::onDuplicatePaneTriggered);
+    tilingMenu->addAction(m_dupAct);
+
+    m_splitVAct = new QAction(IconHelper::splitVerticalIcon(), "Split &Vertically (Side-by-Side)", this);
+    m_splitVAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
+    m_splitVAct->setToolTip("Split Vertically Side-by-Side (Ctrl+Shift+E)");
+    connect(m_splitVAct, &QAction::triggered, this, &MainWindow::onSplitVerticalTriggered);
+    tilingMenu->addAction(m_splitVAct);
+
+    m_splitHAct = new QAction(IconHelper::splitHorizontalIcon(), "Split &Horizontally (Top/Bottom)", this);
+    m_splitHAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
+    m_splitHAct->setToolTip("Split Horizontally Top/Bottom (Ctrl+Shift+O)");
+    connect(m_splitHAct, &QAction::triggered, this, &MainWindow::onSplitHorizontalTriggered);
+    tilingMenu->addAction(m_splitHAct);
+
     tilingMenu->addSeparator();
-    tilingMenu->addAction(IconHelper::singlePaneIcon(), "Single Pane", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::Single); });
-    tilingMenu->addAction(IconHelper::splitVerticalIcon(), "2 Panes (Vertical Split)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::SplitVertical); });
-    tilingMenu->addAction(IconHelper::splitHorizontalIcon(), "2 Panes (Horizontal Split)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::SplitHorizontal); });
-    tilingMenu->addAction(IconHelper::grid2x2Icon(), "4 Panes (2x2 Grid)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::Grid2x2); });
-    tilingMenu->addAction(IconHelper::onePlusTwoIcon(), "3 Panes (1+2 Layout)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::OnePlusTwo); });
-    tilingMenu->addAction(IconHelper::layoutIcon(), "Free Tiling (Custom Splits)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::Custom); });
+    m_singlePaneAct = tilingMenu->addAction(IconHelper::singlePaneIcon(), "Single Pane", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::Single); });
+    m_splitVLayoutAct = tilingMenu->addAction(IconHelper::splitVerticalIcon(), "2 Panes (Vertical Split)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::SplitVertical); });
+    m_splitHLayoutAct = tilingMenu->addAction(IconHelper::splitHorizontalIcon(), "2 Panes (Horizontal Split)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::SplitHorizontal); });
+    m_grid2x2Act = tilingMenu->addAction(IconHelper::grid2x2Icon(), "4 Panes (2x2 Grid)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::Grid2x2); });
+    m_onePlusTwoAct = tilingMenu->addAction(IconHelper::onePlusTwoIcon(), "3 Panes (1+2 Layout)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::OnePlusTwo); });
+    m_freeTilingAct = tilingMenu->addAction(IconHelper::layoutIcon(), "Free Tiling (Custom Splits)", this, [this]() { m_tabManager->applyTilingToActiveTab(TilingMethod::Custom); });
 
     // Session Menu
     auto sessionMenu = menuBar->addMenu("&Session");
@@ -187,22 +218,18 @@ void MainWindow::setupToolBar() {
     toolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
 
     // New Tab
-    m_newTabAct = toolBar->addAction(IconHelper::newTabIcon(), "New Tab (Ctrl+T)", this, &MainWindow::onNewTabTriggered);
-    m_newTabAct->setToolTip("Open New Tab (Ctrl+T)");
+    toolBar->addAction(m_newTabAct);
 
     toolBar->addSeparator();
 
     // Duplicate Pane
-    m_dupAct = toolBar->addAction(IconHelper::duplicateIcon(), "Duplicate Current Pane (Ctrl+Shift+D)", this, &MainWindow::onDuplicatePaneTriggered);
-    m_dupAct->setToolTip("Duplicate Active Pane (Ctrl+Shift+D)");
+    toolBar->addAction(m_dupAct);
 
     // Split Vertical
-    m_splitVAct = toolBar->addAction(IconHelper::splitVerticalIcon(), "Split Vertically (Ctrl+Shift+E)", this, &MainWindow::onSplitVerticalTriggered);
-    m_splitVAct->setToolTip("Split Vertically Side-by-Side (Ctrl+Shift+E)");
+    toolBar->addAction(m_splitVAct);
 
     // Split Horizontal
-    m_splitHAct = toolBar->addAction(IconHelper::splitHorizontalIcon(), "Split Horizontally (Ctrl+Shift+O)", this, &MainWindow::onSplitHorizontalTriggered);
-    m_splitHAct->setToolTip("Split Horizontally Top/Bottom (Ctrl+Shift+O)");
+    toolBar->addAction(m_splitHAct);
 
     // Tiling Layout Picker Button with Menu
     m_layoutBtn = new QToolButton(toolBar);
@@ -213,24 +240,12 @@ void MainWindow::setupToolBar() {
     m_layoutBtn->setAutoRaise(true);
 
     auto layoutMenu = new QMenu(m_layoutBtn);
-    m_singlePaneAct = layoutMenu->addAction(IconHelper::singlePaneIcon(), "Single Pane", this, [this]() {
-        m_tabManager->applyTilingToActiveTab(TilingMethod::Single);
-    });
-    m_splitVLayoutAct = layoutMenu->addAction(IconHelper::splitVerticalIcon(), "Split Vertical", this, [this]() {
-        m_tabManager->applyTilingToActiveTab(TilingMethod::SplitVertical);
-    });
-    m_splitHLayoutAct = layoutMenu->addAction(IconHelper::splitHorizontalIcon(), "Split Horizontal", this, [this]() {
-        m_tabManager->applyTilingToActiveTab(TilingMethod::SplitHorizontal);
-    });
-    m_grid2x2Act = layoutMenu->addAction(IconHelper::grid2x2Icon(), "2x2 Grid", this, [this]() {
-        m_tabManager->applyTilingToActiveTab(TilingMethod::Grid2x2);
-    });
-    m_onePlusTwoAct = layoutMenu->addAction(IconHelper::onePlusTwoIcon(), "1+2 Layout", this, [this]() {
-        m_tabManager->applyTilingToActiveTab(TilingMethod::OnePlusTwo);
-    });
-    m_freeTilingAct = layoutMenu->addAction(IconHelper::layoutIcon(), "Free Tiling", this, [this]() {
-        m_tabManager->applyTilingToActiveTab(TilingMethod::Custom);
-    });
+    layoutMenu->addAction(m_singlePaneAct);
+    layoutMenu->addAction(m_splitVLayoutAct);
+    layoutMenu->addAction(m_splitHLayoutAct);
+    layoutMenu->addAction(m_grid2x2Act);
+    layoutMenu->addAction(m_onePlusTwoAct);
+    layoutMenu->addAction(m_freeTilingAct);
     m_layoutBtn->setMenu(layoutMenu);
     toolBar->addWidget(m_layoutBtn);
 
@@ -240,10 +255,7 @@ void MainWindow::setupToolBar() {
     toolBar->addAction(m_logAct);
 
     // Toggle Navigator
-    m_navAct = toolBar->addAction(IconHelper::sidebarIcon(), "Toggle Navigator (Ctrl+B)", this, [this]() {
-        m_navigatorDock->setVisible(!m_navigatorDock->isVisible());
-    });
-    m_navAct->setToolTip("Toggle Session Navigator (Ctrl+B)");
+    toolBar->addAction(m_navAct);
 }
 
 void MainWindow::setupStatusBar() {
@@ -388,6 +400,7 @@ void MainWindow::applyCurrentTheme() {
         m_tabManager->applyTheme();
     }
     if (m_newTabAct) m_newTabAct->setIcon(IconHelper::newTabIcon());
+    if (m_closeAct) m_closeAct->setIcon(IconHelper::closeIcon());
     if (m_dupAct) m_dupAct->setIcon(IconHelper::duplicateIcon());
     if (m_splitVAct) m_splitVAct->setIcon(IconHelper::splitVerticalIcon());
     if (m_splitHAct) m_splitHAct->setIcon(IconHelper::splitHorizontalIcon());
@@ -469,6 +482,23 @@ void MainWindow::updateLoggingUiState() {
 void MainWindow::onLoggingConfigTriggered() {
     LoggingConfigDialog dlg(this);
     dlg.exec();
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::ShortcutOverride) {
+        QWidget* focused = QApplication::focusWidget();
+        auto activePane = m_tabManager ? m_tabManager->activePane() : nullptr;
+        if (activePane && activePane->terminalWidget()) {
+            if (focused == activePane->terminalWidget() || activePane->isAncestorOf(focused)) {
+                auto* ke = static_cast<QKeyEvent*>(event);
+                if (activePane->terminalWidget()->shouldSendToTerminal(ke)) {
+                    event->accept();
+                    return true;
+                }
+            }
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::onAboutTriggered() {
