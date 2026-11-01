@@ -36,6 +36,8 @@ public:
     void updateSession(const SessionConfig& session);
     void addOrUpdateSession(const SessionConfig& session);
     void removeSession(const QString& sessionId);
+    bool renameSession(const QString& sessionId, const QString& newName);
+    bool moveSession(const QString& sessionId, const QString& targetFolder);
     SessionConfig getSession(const QString& sessionId) const;
     bool hasSession(const QString& sessionId) const;
     QList<SessionConfig> sessions() const;
@@ -44,6 +46,7 @@ public:
     // Folders
     void addFolder(const QString& folderPath);
     void removeFolder(const QString& folderPath);
+    bool renameFolder(const QString& oldFolderPath, const QString& newFolderPath);
     QStringList folders() const;
 
     QString defaultStoragePath() const;
@@ -54,6 +57,7 @@ signals:
     void sessionRemoved(const QString& sessionId);
     void folderAdded(const QString& folderPath);
     void folderRemoved(const QString& folderPath);
+    void folderRenamed(const QString& oldFolderPath, const QString& newFolderPath);
     void configLoaded();
 
 private:

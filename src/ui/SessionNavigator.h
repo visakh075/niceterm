@@ -18,6 +18,21 @@ enum class ConnectMode {
     SplitHorizontal
 };
 
+class SessionTreeWidget : public QTreeWidget {
+    Q_OBJECT
+public:
+    explicit SessionTreeWidget(QWidget* parent = nullptr);
+
+signals:
+    void sessionDropped(const QString& sessionId, const QString& targetFolder);
+    void folderDropped(const QString& folderPath, const QString& targetFolder);
+
+protected:
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dragMoveEvent(QDragMoveEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
+};
+
 class SessionNavigator : public QWidget {
     Q_OBJECT
 public:
@@ -25,6 +40,9 @@ public:
 
     void refreshTree();
     void applyTheme();
+
+    void selectSession(const QString& sessionId);
+    void selectFolder(const QString& folderPath);
 
 public slots:
     void onImportSshConfigTriggered();
@@ -41,12 +59,18 @@ private slots:
     void onItemExpanded(QTreeWidgetItem* item);
     void onItemCollapsed(QTreeWidgetItem* item);
     void onCustomContextMenuRequested(const QPoint& pos);
+    void onItemChanged(QTreeWidgetItem* item, int column);
 
     void onAddSessionTriggered(const QString& targetFolder = QString());
     void onAddFolderTriggered(const QString& parentFolder = QString());
+    void onRenameSelected();
+    void onMoveSelected();
     void onEditSelected();
     void onDuplicateSelected();
     void onDeleteSelected();
+
+    void onSessionDropped(const QString& sessionId, const QString& targetFolder);
+    void onFolderDropped(const QString& folderPath, const QString& targetFolder);
 
 private:
     void setupUi();
@@ -56,7 +80,8 @@ private:
     QToolButton* m_refreshBtn = nullptr;
     QAction* m_searchAction = nullptr;
     QLineEdit* m_filterEdit = nullptr;
-    QTreeWidget* m_treeWidget = nullptr;
+    SessionTreeWidget* m_treeWidget = nullptr;
+    bool m_isRefreshing = false;
 };
 
 } // namespace NiceTerm

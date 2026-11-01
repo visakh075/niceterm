@@ -423,6 +423,95 @@ private slots:
         QVERIFY(!cm2.folders().contains("Cloud"));
         QCOMPARE(cm2.getSession("s1").folder, QString(""));
     }
+
+    void testRenameAndMoveSession() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QString filePath = tempDir.path() + "/rename_move.json";
+
+        ConfigManager cm;
+        QVERIFY(cm.createNewSessionFile(filePath, ""));
+
+        SessionConfig s;
+        s.id = "router-01";
+        s.name = "Core Router";
+        s.folder = "";
+        cm.addSession(s);
+
+        // Rename
+        QVERIFY(cm.renameSession("router-01", "Core Gateway"));
+        QCOMPARE(cm.getSession("router-01").name, QString("Core Gateway"));
+        // Empty rename rejected
+        QVERIFY(!cm.renameSession("router-01", "  "));
+
+        // Move to folder
+        QVERIFY(cm.moveSession("router-01", "Network"));
+        QCOMPARE(cm.getSession("router-01").folder, QString("Network"));
+        QVERIFY(cm.folders().contains("Network"));
+
+        // Move to subfolder
+        QVERIFY(cm.moveSession("router-01", "Network/Routers"));
+        QCOMPARE(cm.getSession("router-01").folder, QString("Network/Routers"));
+
+        // Move back to root
+        QVERIFY(cm.moveSession("router-01", ""));
+        QCOMPARE(cm.getSession("router-01").folder, QString(""));
+
+        // Persistence
+        ConfigManager cm2;
+        QVERIFY(cm2.load(filePath));
+        QCOMPARE(cm2.getSession("router-01").name, QString("Core Gateway"));
+        QCOMPARE(cm2.getSession("router-01").folder, QString(""));
+    }
+
+    void testRenameFolderCascadingAndCycles() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QString filePath = tempDir.path() + "/rename_folder.json";
+
+        ConfigManager cm;
+        QVERIFY(cm.createNewSessionFile(filePath, ""));
+
+        cm.addFolder("Infra");
+        cm.addFolder("Infra/Net");
+        cm.addFolder("Infra/Net/Switches");
+
+        SessionConfig s1; s1.id = "s1"; s1.name = "Switch 1"; s1.folder = "Infra/Net/Switches"; cm.addSession(s1);
+        SessionConfig s2; s2.id = "s2"; s2.name = "Firewall"; s2.folder = "Infra/Net"; cm.addSession(s2);
+        SessionConfig s3; s3.id = "s3"; s3.name = "Host"; s3.folder = "Infra"; cm.addSession(s3);
+
+        // Cycle check: cannot rename/move Infra to Infra/Net/Child
+        QVERIFY(!cm.renameFolder("Infra", "Infra/Net/Child"));
+
+        // Rename Infra/Net -> Infra/Networking
+        QVERIFY(cm.renameFolder("Infra/Net", "Infra/Networking"));
+
+        QVERIFY(cm.folders().contains("Infra/Networking"));
+        QVERIFY(cm.folders().contains("Infra/Networking/Switches"));
+        QVERIFY(!cm.folders().contains("Infra/Net"));
+        QVERIFY(!cm.folders().contains("Infra/Net/Switches"));
+
+        // Verify sessions updated
+        QCOMPARE(cm.getSession("s1").folder, QString("Infra/Networking/Switches"));
+        QCOMPARE(cm.getSession("s2").folder, QString("Infra/Networking"));
+        QCOMPARE(cm.getSession("s3").folder, QString("Infra"));
+
+        // Rename top-level Infra -> Hardware
+        QVERIFY(cm.renameFolder("Infra", "Hardware"));
+        QVERIFY(cm.folders().contains("Hardware"));
+        QVERIFY(cm.folders().contains("Hardware/Networking"));
+        QVERIFY(cm.folders().contains("Hardware/Networking/Switches"));
+
+        QCOMPARE(cm.getSession("s1").folder, QString("Hardware/Networking/Switches"));
+        QCOMPARE(cm.getSession("s2").folder, QString("Hardware/Networking"));
+        QCOMPARE(cm.getSession("s3").folder, QString("Hardware"));
+
+        // Persistence
+        ConfigManager cm2;
+        QVERIFY(cm2.load(filePath));
+        QVERIFY(cm2.folders().contains("Hardware/Networking/Switches"));
+        QCOMPARE(cm2.getSession("s1").folder, QString("Hardware/Networking/Switches"));
+    }
 };
 
 QTEST_MAIN(TestConfig)

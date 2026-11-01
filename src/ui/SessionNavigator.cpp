@@ -16,6 +16,10 @@
 #include <QAction>
 #include <QFileDialog>
 #include <QStyle>
+#include <QDropEvent>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QSet>
 
 namespace NiceTerm {
 
@@ -23,6 +27,114 @@ enum ItemType {
     ItemType_Folder = QTreeWidgetItem::UserType + 1,
     ItemType_Session = QTreeWidgetItem::UserType + 2
 };
+
+// ============================================================================
+// SessionTreeWidget Implementation
+// ============================================================================
+
+SessionTreeWidget::SessionTreeWidget(QWidget* parent)
+    : QTreeWidget(parent)
+{
+    setDragEnabled(true);
+    setAcceptDrops(true);
+    setDropIndicatorShown(true);
+    setDragDropMode(QAbstractItemView::InternalMove);
+    setDefaultDropAction(Qt::MoveAction);
+    setEditTriggers(QAbstractItemView::EditKeyPressed);
+}
+
+void SessionTreeWidget::dragEnterEvent(QDragEnterEvent* event) {
+    if (event->source() == this) {
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
+    }
+}
+
+void SessionTreeWidget::dragMoveEvent(QDragMoveEvent* event) {
+    if (event->source() != this) {
+        event->ignore();
+        return;
+    }
+
+    auto draggedItem = currentItem();
+    if (!draggedItem) {
+        event->ignore();
+        return;
+    }
+
+    auto targetItem = itemAt(event->pos());
+    int draggedType = draggedItem->data(0, Qt::UserRole + 1).toInt();
+
+    if (draggedType == ItemType_Folder && targetItem) {
+        int targetType = targetItem->data(0, Qt::UserRole + 1).toInt();
+        QString draggedPath = draggedItem->data(0, Qt::UserRole).toString();
+
+        QString targetPath;
+        if (targetType == ItemType_Folder) {
+            targetPath = targetItem->data(0, Qt::UserRole).toString();
+        } else if (targetItem->parent()) {
+            targetPath = targetItem->parent()->data(0, Qt::UserRole).toString();
+        }
+
+        // Prevent dropping a folder into itself or its own subfolder
+        if (targetPath == draggedPath || targetPath.startsWith(draggedPath + "/")) {
+            event->ignore();
+            return;
+        }
+    }
+
+    QTreeWidget::dragMoveEvent(event);
+    event->acceptProposedAction();
+}
+
+void SessionTreeWidget::dropEvent(QDropEvent* event) {
+    if (event->source() != this) {
+        event->ignore();
+        return;
+    }
+
+    auto draggedItem = currentItem();
+    if (!draggedItem) {
+        event->ignore();
+        return;
+    }
+
+    int draggedType = draggedItem->data(0, Qt::UserRole + 1).toInt();
+    QString draggedIdOrPath = draggedItem->data(0, Qt::UserRole).toString();
+
+    auto targetItem = itemAt(event->pos());
+    QString targetFolder;
+
+    if (targetItem) {
+        int targetType = targetItem->data(0, Qt::UserRole + 1).toInt();
+        auto indicator = dropIndicatorPosition();
+
+        if (targetType == ItemType_Folder) {
+            if (indicator == QAbstractItemView::OnItem) {
+                targetFolder = targetItem->data(0, Qt::UserRole).toString();
+            } else {
+                targetFolder = targetItem->parent() ? targetItem->parent()->data(0, Qt::UserRole).toString() : "";
+            }
+        } else {
+            targetFolder = targetItem->parent() ? targetItem->parent()->data(0, Qt::UserRole).toString() : "";
+        }
+    } else {
+        targetFolder = "";
+    }
+
+    event->accept();
+
+    if (draggedType == ItemType_Session) {
+        emit sessionDropped(draggedIdOrPath, targetFolder);
+    } else if (draggedType == ItemType_Folder) {
+        emit folderDropped(draggedIdOrPath, targetFolder);
+    }
+}
+
+// ============================================================================
+// SessionNavigator Implementation
+// ============================================================================
 
 SessionNavigator::SessionNavigator(QWidget* parent)
     : QWidget(parent)
@@ -39,6 +151,7 @@ SessionNavigator::SessionNavigator(QWidget* parent)
     connect(&ConfigManager::instance(), &ConfigManager::sessionRemoved, this, &SessionNavigator::refreshTree);
     connect(&ConfigManager::instance(), &ConfigManager::folderAdded, this, &SessionNavigator::refreshTree);
     connect(&ConfigManager::instance(), &ConfigManager::folderRemoved, this, &SessionNavigator::refreshTree);
+    connect(&ConfigManager::instance(), &ConfigManager::folderRenamed, this, &SessionNavigator::refreshTree);
 }
 
 void SessionNavigator::setupUi() {
@@ -94,7 +207,7 @@ void SessionNavigator::setupUi() {
     layout->addLayout(toolbarLayout);
 
     // Tree Widget
-    m_treeWidget = new QTreeWidget(this);
+    m_treeWidget = new SessionTreeWidget(this);
     m_treeWidget->setHeaderHidden(true);
     m_treeWidget->setIndentation(14);
     m_treeWidget->setIconSize(QSize(16, 16));
@@ -102,15 +215,49 @@ void SessionNavigator::setupUi() {
     QPalette pal = m_treeWidget->palette();
     pal.setColor(QPalette::Highlight, Qt::transparent);
     m_treeWidget->setPalette(pal);
+
     connect(m_treeWidget, &QTreeWidget::itemDoubleClicked, this, &SessionNavigator::onItemDoubleClicked);
     connect(m_treeWidget, &QTreeWidget::itemExpanded, this, &SessionNavigator::onItemExpanded);
     connect(m_treeWidget, &QTreeWidget::itemCollapsed, this, &SessionNavigator::onItemCollapsed);
     connect(m_treeWidget, &QTreeWidget::customContextMenuRequested, this, &SessionNavigator::onCustomContextMenuRequested);
+    connect(m_treeWidget, &QTreeWidget::itemChanged, this, &SessionNavigator::onItemChanged);
+    connect(m_treeWidget, &SessionTreeWidget::sessionDropped, this, &SessionNavigator::onSessionDropped);
+    connect(m_treeWidget, &SessionTreeWidget::folderDropped, this, &SessionNavigator::onFolderDropped);
 
     layout->addWidget(m_treeWidget);
 }
 
 void SessionNavigator::refreshTree() {
+    // Collect expanded folders before clearing
+    QSet<QString> expandedFolders;
+    bool hasPreviousItems = (m_treeWidget->topLevelItemCount() > 0);
+    std::function<void(QTreeWidgetItem*)> saveExpanded = [&](QTreeWidgetItem* item) {
+        if (!item) return;
+        if (item->data(0, Qt::UserRole + 1).toInt() == ItemType_Folder && item->isExpanded()) {
+            expandedFolders.insert(item->data(0, Qt::UserRole).toString());
+        }
+        for (int i = 0; i < item->childCount(); ++i) {
+            saveExpanded(item->child(i));
+        }
+    };
+    for (int i = 0; i < m_treeWidget->topLevelItemCount(); ++i) {
+        saveExpanded(m_treeWidget->topLevelItem(i));
+    }
+
+    // Collect current selection
+    QString prevSelectedSessionId;
+    QString prevSelectedFolderPath;
+    auto cur = m_treeWidget->currentItem();
+    if (cur) {
+        int t = cur->data(0, Qt::UserRole + 1).toInt();
+        if (t == ItemType_Session) {
+            prevSelectedSessionId = cur->data(0, Qt::UserRole).toString();
+        } else if (t == ItemType_Folder) {
+            prevSelectedFolderPath = cur->data(0, Qt::UserRole).toString();
+        }
+    }
+
+    m_isRefreshing = true;
     m_treeWidget->clear();
     auto& cm = ConfigManager::instance();
 
@@ -130,7 +277,12 @@ void SessionNavigator::refreshTree() {
                 folderItem->setIcon(0, IconHelper::folderIcon());
                 folderItem->setData(0, Qt::UserRole, currentPath);
                 folderItem->setData(0, Qt::UserRole + 1, ItemType_Folder);
-                folderItem->setExpanded(true);
+                folderItem->setFlags(folderItem->flags() | Qt::ItemIsEditable | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled);
+                if (!hasPreviousItems || expandedFolders.contains(currentPath)) {
+                    folderItem->setExpanded(true);
+                } else {
+                    folderItem->setExpanded(false);
+                }
                 folderItems[currentPath] = folderItem;
             }
             parentItem = folderItems[currentPath];
@@ -146,6 +298,7 @@ void SessionNavigator::refreshTree() {
 
         auto item = new QTreeWidgetItem(parentItem);
         item->setText(0, s.name);
+        item->setFlags(item->flags() | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
         if (s.protocol == "Serial") {
             item->setToolTip(0, QString("%1\nPort: %2 (%3 baud)\nProtocol: %4")
                 .arg(s.name, s.portName.isEmpty() ? "Default" : s.portName)
@@ -172,6 +325,14 @@ void SessionNavigator::refreshTree() {
     }
 
     onFilterTextChanged(m_filterEdit->text());
+
+    if (!prevSelectedSessionId.isEmpty()) {
+        selectSession(prevSelectedSessionId);
+    } else if (!prevSelectedFolderPath.isEmpty()) {
+        selectFolder(prevSelectedFolderPath);
+    }
+
+    m_isRefreshing = false;
 }
 
 void SessionNavigator::applyTheme() {
@@ -267,6 +428,7 @@ void SessionNavigator::onCustomContextMenuRequested(const QPoint& pos) {
     QMenu menu(this);
 
     if (item) {
+        m_treeWidget->setCurrentItem(item);
         int type = item->data(0, Qt::UserRole + 1).toInt();
         if (type == ItemType_Session) {
             QString id = item->data(0, Qt::UserRole).toString();
@@ -291,6 +453,9 @@ void SessionNavigator::onCustomContextMenuRequested(const QPoint& pos) {
             menu.addSeparator();
             menu.addAction(IconHelper::editIcon(), "Edit Configuration...", this, &SessionNavigator::onEditSelected);
             menu.addAction(IconHelper::duplicateIcon(), "Duplicate Configuration", this, &SessionNavigator::onDuplicateSelected);
+            menu.addAction("Rename...\tF2", this, &SessionNavigator::onRenameSelected);
+            menu.addAction("Move to Folder...", this, &SessionNavigator::onMoveSelected);
+            menu.addSeparator();
             menu.addAction(IconHelper::trashIcon(), "Delete Session", this, &SessionNavigator::onDeleteSelected);
         } else if (type == ItemType_Folder) {
             QString folderPath = item->data(0, Qt::UserRole).toString();
@@ -301,6 +466,12 @@ void SessionNavigator::onCustomContextMenuRequested(const QPoint& pos) {
                 onAddFolderTriggered(folderPath);
             });
             menu.addSeparator();
+            menu.addAction("Rename...\tF2", this, &SessionNavigator::onRenameSelected);
+            menu.addAction("Move to Folder...", this, &SessionNavigator::onMoveSelected);
+            menu.addSeparator();
+            menu.addAction("Expand All", m_treeWidget, &QTreeWidget::expandAll);
+            menu.addAction("Collapse All", m_treeWidget, &QTreeWidget::collapseAll);
+            menu.addSeparator();
             menu.addAction(IconHelper::sshIcon(), "Import from ~/.ssh/config...", this, &SessionNavigator::onImportSshConfigTriggered);
             menu.addSeparator();
             menu.addAction(IconHelper::trashIcon(), "Delete Folder", this, &SessionNavigator::onDeleteSelected);
@@ -309,6 +480,9 @@ void SessionNavigator::onCustomContextMenuRequested(const QPoint& pos) {
         menu.addAction(IconHelper::plusIcon(), "New Session...", this, [this]() { onAddSessionTriggered(); });
         menu.addAction(IconHelper::folderIcon(), "New Folder...", this, [this]() { onAddFolderTriggered(); });
         menu.addSeparator();
+        menu.addAction("Expand All", m_treeWidget, &QTreeWidget::expandAll);
+        menu.addAction("Collapse All", m_treeWidget, &QTreeWidget::collapseAll);
+        menu.addSeparator();
         menu.addAction(IconHelper::sshIcon(), "Import from ~/.ssh/config...", this, &SessionNavigator::onImportSshConfigTriggered);
     }
 
@@ -316,7 +490,10 @@ void SessionNavigator::onCustomContextMenuRequested(const QPoint& pos) {
 }
 
 void SessionNavigator::keyPressEvent(QKeyEvent* event) {
-    if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
+    if (event->key() == Qt::Key_F2) {
+        onRenameSelected();
+        return;
+    } else if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
         onDeleteSelected();
         return;
     } else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
@@ -365,28 +542,7 @@ void SessionNavigator::onAddFolderTriggered(const QString& parentFolder) {
     }
 
     ConfigManager::instance().addFolder(fullPath);
-
-    // Find and select the newly added folder
-    std::function<QTreeWidgetItem*(QTreeWidgetItem*, const QString&)> findFolderItem =
-        [&](QTreeWidgetItem* parent, const QString& path) -> QTreeWidgetItem* {
-        int count = parent ? parent->childCount() : m_treeWidget->topLevelItemCount();
-        for (int i = 0; i < count; ++i) {
-            auto child = parent ? parent->child(i) : m_treeWidget->topLevelItem(i);
-            if (child->data(0, Qt::UserRole + 1).toInt() == ItemType_Folder &&
-                child->data(0, Qt::UserRole).toString() == path) {
-                return child;
-            }
-            auto found = findFolderItem(child, path);
-            if (found) return found;
-        }
-        return nullptr;
-    };
-
-    auto item = findFolderItem(nullptr, fullPath);
-    if (item) {
-        m_treeWidget->setCurrentItem(item);
-        m_treeWidget->scrollToItem(item);
-    }
+    selectFolder(fullPath);
 }
 
 void SessionNavigator::onImportSshConfigTriggered() {
@@ -488,6 +644,247 @@ void SessionNavigator::onDeleteSelected() {
         if (reply == QMessageBox::Yes) {
             ConfigManager::instance().removeFolder(folder);
         }
+    }
+}
+
+void SessionNavigator::onRenameSelected() {
+    auto item = m_treeWidget->currentItem();
+    if (!item) return;
+    m_treeWidget->editItem(item, 0);
+}
+
+void SessionNavigator::onItemChanged(QTreeWidgetItem* item, int column) {
+    if (m_isRefreshing || !item || column != 0) return;
+
+    int type = item->data(0, Qt::UserRole + 1).toInt();
+    QString newText = item->text(0).trimmed();
+    auto& cm = ConfigManager::instance();
+
+    if (type == ItemType_Session) {
+        QString id = item->data(0, Qt::UserRole).toString();
+        SessionConfig cfg = cm.getSession(id);
+        if (cfg.id.isEmpty()) return;
+
+        if (newText.isEmpty()) {
+            m_isRefreshing = true;
+            item->setText(0, cfg.name);
+            m_isRefreshing = false;
+            return;
+        }
+
+        if (newText != cfg.name) {
+            cm.renameSession(id, newText);
+        }
+    } else if (type == ItemType_Folder) {
+        QString oldPath = item->data(0, Qt::UserRole).toString();
+        QString lastPart = oldPath.split('/', Qt::SkipEmptyParts).last();
+
+        if (newText.isEmpty() || newText.contains('/') || newText.contains('\\')) {
+            m_isRefreshing = true;
+            item->setText(0, lastPart);
+            m_isRefreshing = false;
+            if (newText.contains('/') || newText.contains('\\')) {
+                QMessageBox::warning(this, "Invalid Folder Name", "Folder name cannot contain '/' or '\\'.");
+            }
+            return;
+        }
+
+        if (newText == lastPart) {
+            return;
+        }
+
+        QString parentPath;
+        int lastSlash = oldPath.lastIndexOf('/');
+        if (lastSlash != -1) {
+            parentPath = oldPath.left(lastSlash);
+        }
+        QString newPath = parentPath.isEmpty() ? newText : (parentPath + "/" + newText);
+
+        if (cm.folders().contains(newPath)) {
+            QMessageBox::warning(this, "Folder Exists", QString("A folder named '%1' already exists here.").arg(newText));
+            m_isRefreshing = true;
+            item->setText(0, lastPart);
+            m_isRefreshing = false;
+            return;
+        }
+
+        if (cm.renameFolder(oldPath, newPath)) {
+            selectFolder(newPath);
+        }
+    }
+}
+
+void SessionNavigator::onMoveSelected() {
+    auto item = m_treeWidget->currentItem();
+    if (!item) return;
+
+    auto& cm = ConfigManager::instance();
+    int type = item->data(0, Qt::UserRole + 1).toInt();
+
+    QStringList folderChoices;
+    folderChoices << "[Root Level]";
+
+    if (type == ItemType_Session) {
+        QString sessionId = item->data(0, Qt::UserRole).toString();
+        SessionConfig cfg = cm.getSession(sessionId);
+        for (const auto& f : cm.folders()) {
+            folderChoices << f;
+        }
+        int currentIndex = 0;
+        if (!cfg.folder.isEmpty()) {
+            int idx = folderChoices.indexOf(cfg.folder);
+            if (idx != -1) currentIndex = idx;
+        }
+
+        bool ok = false;
+        QString chosen = QInputDialog::getItem(this, "Move Session",
+                                              QString("Move '%1' to folder:").arg(cfg.name),
+                                              folderChoices, currentIndex, false, &ok);
+        if (!ok) return;
+
+        QString targetFolder = (chosen == "[Root Level]") ? "" : chosen;
+        if (targetFolder != cfg.folder) {
+            if (cm.moveSession(sessionId, targetFolder)) {
+                selectSession(sessionId);
+            }
+        }
+    } else if (type == ItemType_Folder) {
+        QString folderPath = item->data(0, Qt::UserRole).toString();
+        for (const auto& f : cm.folders()) {
+            if (f == folderPath || f.startsWith(folderPath + "/")) {
+                continue;
+            }
+            folderChoices << f;
+        }
+
+        QString parentPath;
+        int lastSlash = folderPath.lastIndexOf('/');
+        if (lastSlash != -1) {
+            parentPath = folderPath.left(lastSlash);
+        }
+
+        int currentIndex = 0;
+        if (!parentPath.isEmpty()) {
+            int idx = folderChoices.indexOf(parentPath);
+            if (idx != -1) currentIndex = idx;
+        }
+
+        bool ok = false;
+        QString chosen = QInputDialog::getItem(this, "Move Folder",
+                                              QString("Move folder '%1' into:").arg(folderPath),
+                                              folderChoices, currentIndex, false, &ok);
+        if (!ok) return;
+
+        QString targetParent = (chosen == "[Root Level]") ? "" : chosen;
+        if (targetParent == parentPath) return;
+
+        QString folderName = folderPath.split('/', Qt::SkipEmptyParts).last();
+        QString newPath = targetParent.isEmpty() ? folderName : (targetParent + "/" + folderName);
+
+        if (cm.folders().contains(newPath)) {
+            QMessageBox::warning(this, "Folder Exists", QString("Folder '%1' already exists in target destination.").arg(newPath));
+            return;
+        }
+
+        if (cm.renameFolder(folderPath, newPath)) {
+            selectFolder(newPath);
+        }
+    }
+}
+
+void SessionNavigator::onSessionDropped(const QString& sessionId, const QString& targetFolder) {
+    auto& cm = ConfigManager::instance();
+    SessionConfig cfg = cm.getSession(sessionId);
+    if (cfg.id.isEmpty() || cfg.folder == targetFolder) return;
+
+    if (cm.moveSession(sessionId, targetFolder)) {
+        selectSession(sessionId);
+    }
+}
+
+void SessionNavigator::onFolderDropped(const QString& folderPath, const QString& targetFolder) {
+    auto& cm = ConfigManager::instance();
+    if (folderPath.isEmpty() || folderPath == targetFolder || targetFolder.startsWith(folderPath + "/")) {
+        return;
+    }
+
+    QString parentPath;
+    int lastSlash = folderPath.lastIndexOf('/');
+    if (lastSlash != -1) {
+        parentPath = folderPath.left(lastSlash);
+    }
+    if (parentPath == targetFolder) {
+        return;
+    }
+
+    QString folderName = folderPath.split('/', Qt::SkipEmptyParts).last();
+    QString newPath = targetFolder.isEmpty() ? folderName : (targetFolder + "/" + folderName);
+
+    if (cm.folders().contains(newPath)) {
+        QMessageBox::warning(this, "Folder Exists", QString("Folder '%1' already exists in target destination.").arg(newPath));
+        return;
+    }
+
+    if (cm.renameFolder(folderPath, newPath)) {
+        selectFolder(newPath);
+    }
+}
+
+void SessionNavigator::selectSession(const QString& sessionId) {
+    if (sessionId.isEmpty() || !m_treeWidget) return;
+
+    std::function<QTreeWidgetItem*(QTreeWidgetItem*)> findSession = [&](QTreeWidgetItem* parent) -> QTreeWidgetItem* {
+        int count = parent ? parent->childCount() : m_treeWidget->topLevelItemCount();
+        for (int i = 0; i < count; ++i) {
+            auto child = parent ? parent->child(i) : m_treeWidget->topLevelItem(i);
+            if (child->data(0, Qt::UserRole + 1).toInt() == ItemType_Session &&
+                child->data(0, Qt::UserRole).toString() == sessionId) {
+                return child;
+            }
+            auto found = findSession(child);
+            if (found) return found;
+        }
+        return nullptr;
+    };
+
+    auto item = findSession(nullptr);
+    if (item) {
+        auto p = item->parent();
+        while (p) {
+            p->setExpanded(true);
+            p = p->parent();
+        }
+        m_treeWidget->setCurrentItem(item);
+        m_treeWidget->scrollToItem(item);
+    }
+}
+
+void SessionNavigator::selectFolder(const QString& folderPath) {
+    if (folderPath.isEmpty() || !m_treeWidget) return;
+
+    std::function<QTreeWidgetItem*(QTreeWidgetItem*)> findFolder = [&](QTreeWidgetItem* parent) -> QTreeWidgetItem* {
+        int count = parent ? parent->childCount() : m_treeWidget->topLevelItemCount();
+        for (int i = 0; i < count; ++i) {
+            auto child = parent ? parent->child(i) : m_treeWidget->topLevelItem(i);
+            if (child->data(0, Qt::UserRole + 1).toInt() == ItemType_Folder &&
+                child->data(0, Qt::UserRole).toString() == folderPath) {
+                return child;
+            }
+            auto found = findFolder(child);
+            if (found) return found;
+        }
+        return nullptr;
+    };
+
+    auto item = findFolder(nullptr);
+    if (item) {
+        auto p = item->parent();
+        while (p) {
+            p->setExpanded(true);
+            p = p->parent();
+        }
+        m_treeWidget->setCurrentItem(item);
+        m_treeWidget->scrollToItem(item);
     }
 }
 

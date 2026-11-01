@@ -317,6 +317,42 @@ void ConfigManager::removeSession(const QString& sessionId) {
     }
 }
 
+bool ConfigManager::renameSession(const QString& sessionId, const QString& newName) {
+    QString cleanName = newName.trimmed();
+    if (cleanName.isEmpty()) return false;
+
+    for (int i = 0; i < m_sessions.size(); ++i) {
+        if (m_sessions[i].id == sessionId) {
+            if (m_sessions[i].name == cleanName) return true;
+            m_sessions[i].name = cleanName;
+            save();
+            emit sessionUpdated(m_sessions[i]);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ConfigManager::moveSession(const QString& sessionId, const QString& targetFolder) {
+    QString cleanFolder = targetFolder.trimmed();
+    while (cleanFolder.startsWith('/')) cleanFolder.remove(0, 1);
+    while (cleanFolder.endsWith('/')) cleanFolder.chop(1);
+
+    for (int i = 0; i < m_sessions.size(); ++i) {
+        if (m_sessions[i].id == sessionId) {
+            if (m_sessions[i].folder == cleanFolder) return true;
+            m_sessions[i].folder = cleanFolder;
+            if (!cleanFolder.isEmpty() && !m_folders.contains(cleanFolder)) {
+                m_folders.append(cleanFolder);
+            }
+            save();
+            emit sessionUpdated(m_sessions[i]);
+            return true;
+        }
+    }
+    return false;
+}
+
 SessionConfig ConfigManager::getSession(const QString& sessionId) const {
     for (const auto& s : m_sessions) {
         if (s.id == sessionId) {
@@ -382,6 +418,72 @@ void ConfigManager::removeFolder(const QString& folderPath) {
         save();
         emit folderRemoved(folderPath);
     }
+}
+
+bool ConfigManager::renameFolder(const QString& oldFolderPath, const QString& newFolderPath) {
+    QString oldClean = oldFolderPath.trimmed();
+    while (oldClean.startsWith('/')) oldClean.remove(0, 1);
+    while (oldClean.endsWith('/')) oldClean.chop(1);
+
+    QString newClean = newFolderPath.trimmed();
+    while (newClean.startsWith('/')) newClean.remove(0, 1);
+    while (newClean.endsWith('/')) newClean.chop(1);
+
+    if (oldClean.isEmpty() || newClean.isEmpty()) return false;
+    if (oldClean == newClean) return true;
+
+    // Cycle check: cannot rename/move a folder into its own descendant
+    if (newClean.startsWith(oldClean + "/")) {
+        return false;
+    }
+
+    bool folderExists = m_folders.contains(oldClean);
+    QString oldPrefix = oldClean + "/";
+
+    // Update folders
+    for (int i = 0; i < m_folders.size(); ++i) {
+        if (m_folders[i] == oldClean) {
+            m_folders[i] = newClean;
+            folderExists = true;
+        } else if (m_folders[i].startsWith(oldPrefix)) {
+            QString suffix = m_folders[i].mid(oldClean.length());
+            m_folders[i] = newClean + suffix;
+            folderExists = true;
+        }
+    }
+
+    if (!folderExists) {
+        return false;
+    }
+
+    // Remove any duplicates
+    m_folders.removeDuplicates();
+
+    // Ensure parent folders of newClean exist in m_folders if nested
+    QStringList parts = newClean.split('/', Qt::SkipEmptyParts);
+    QString curPath;
+    for (int i = 0; i < parts.size() - 1; ++i) {
+        curPath = curPath.isEmpty() ? parts[i] : (curPath + "/" + parts[i]);
+        if (!m_folders.contains(curPath)) {
+            m_folders.append(curPath);
+        }
+    }
+
+    // Update sessions
+    for (int i = 0; i < m_sessions.size(); ++i) {
+        if (m_sessions[i].folder == oldClean) {
+            m_sessions[i].folder = newClean;
+            emit sessionUpdated(m_sessions[i]);
+        } else if (m_sessions[i].folder.startsWith(oldPrefix)) {
+            QString suffix = m_sessions[i].folder.mid(oldClean.length());
+            m_sessions[i].folder = newClean + suffix;
+            emit sessionUpdated(m_sessions[i]);
+        }
+    }
+
+    save();
+    emit folderRenamed(oldClean, newClean);
+    return true;
 }
 
 QStringList ConfigManager::folders() const {
