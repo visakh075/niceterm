@@ -268,3 +268,5 @@ void PtyProcess::cleanup() {
 
 } // namespace NiceTerm
 
+#include "moc_PtyProcess.cpp"
+

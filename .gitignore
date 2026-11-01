@@ -1,2 +1,4 @@
 .niceterm
 build
+build-win
+dist

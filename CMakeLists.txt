@@ -28,8 +28,6 @@ set(NICETERM_SOURCES
     src/core/TotpGenerator.h
     src/core/TotpGenerator.cpp
     src/backend/ITerminalBackend.h
-    src/backend/PtyProcess.h
-    src/backend/PtyProcess.cpp
     src/backend/MockBackend.h
     src/backend/MockBackend.cpp
     src/backend/SshBackend.h
@@ -76,10 +74,12 @@ set(NICETERM_SOURCES
     src/ui/Theme.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
+    src/backend/PtyProcess.h
+    src/backend/PtyProcess.cpp
 )
 
-# Core Library
-add_library(niceterm_core STATIC ${NICETERM_SOURCES})
+# Core Library (OBJECT library so all object files link without static archive ordering issues on MinGW)
+add_library(niceterm_core OBJECT ${NICETERM_SOURCES})
 target_include_directories(niceterm_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
@@ -90,17 +90,18 @@ target_link_libraries(niceterm_core PUBLIC
     Qt${QT_VERSION_MAJOR}::Network
     Qt${QT_VERSION_MAJOR}::Svg
     OpenSSL::Crypto
+    OpenSSL::SSL       # 2. Linked explicitly to ensure all OpenSSL symbols resolve on MinGW
 )
 
-# Main Executable
-add_executable(niceterm src/main.cpp)
+# 3. Main Executable (WIN32 flag hides the background black console box on Windows)
+add_executable(niceterm WIN32 src/main.cpp)
 target_link_libraries(niceterm PRIVATE niceterm_core)
 
-# Askpass Helper Executable
-add_executable(niceterm-askpass src/askpass_main.cpp)
+# Askpass Helper Executable (WIN32 flag hides the console window here too)
+add_executable(niceterm-askpass WIN32 src/askpass_main.cpp)
 target_link_libraries(niceterm-askpass PRIVATE niceterm_core)
 
-# Tests
+# Tests (Kept as console applications so test output dumps to the terminal)
 enable_testing()
 
 add_executable(test_app_config tests/test_app_config.cpp)
@@ -148,10 +149,13 @@ target_link_libraries(test_unicode_vtparser PRIVATE niceterm_core Qt${QT_VERSION
 add_test(NAME test_unicode_vtparser COMMAND test_unicode_vtparser)
 set_tests_properties(test_unicode_vtparser PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-add_executable(test_pty_resize tests/test_pty_resize.cpp)
-target_link_libraries(test_pty_resize PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_pty_resize COMMAND test_pty_resize)
-set_tests_properties(test_pty_resize PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# 4. Conditionally include Linux-specific test files
+if(NOT WIN32)
+    add_executable(test_pty_resize tests/test_pty_resize.cpp)
+    target_link_libraries(test_pty_resize PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
+    add_test(NAME test_pty_resize COMMAND test_pty_resize)
+    set_tests_properties(test_pty_resize PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 
 add_executable(test_tui_and_control_keys tests/test_tui_and_control_keys.cpp)
 target_link_libraries(test_tui_and_control_keys PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)

@@ -9,6 +9,9 @@ class TestPtyResize : public QObject {
     Q_OBJECT
 private slots:
     void testPtyEcho() {
+#ifdef Q_OS_WIN
+        QSKIP("PTY resize tests require POSIX PTY environment");
+#else
         PtyProcess pty;
         QSignalSpy readSpy(&pty, &PtyProcess::readyRead);
         QSignalSpy finishedSpy(&pty, &PtyProcess::finished);
@@ -24,9 +27,13 @@ private slots:
             allData.append(signalArgs.at(0).toByteArray());
         }
         QVERIFY(allData.contains("PTY_ECHO_HELLO"));
+#endif
     }
 
     void testPtyDynamicResize() {
+#ifdef Q_OS_WIN
+        QSKIP("PTY dynamic resize tests require POSIX SIGWINCH");
+#else
         PtyProcess pty;
         QSignalSpy readSpy(&pty, &PtyProcess::readyRead);
 
@@ -63,6 +70,7 @@ private slots:
         );
 
         pty.terminate();
+#endif
     }
 };
 
