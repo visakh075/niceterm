@@ -351,6 +351,8 @@ QList<SessionConfig> ConfigManager::sessionsInFolder(const QString& folder) cons
 
 void ConfigManager::addFolder(const QString& folderPath) {
     QString clean = folderPath.trimmed();
+    while (clean.startsWith('/')) clean.remove(0, 1);
+    while (clean.endsWith('/')) clean.chop(1);
     if (!clean.isEmpty() && !m_folders.contains(clean)) {
         m_folders.append(clean);
         save();
@@ -359,7 +361,24 @@ void ConfigManager::addFolder(const QString& folderPath) {
 }
 
 void ConfigManager::removeFolder(const QString& folderPath) {
-    if (m_folders.removeOne(folderPath)) {
+    bool changed = false;
+    QString subPrefix = folderPath + "/";
+
+    for (int i = 0; i < m_sessions.size(); ++i) {
+        if (m_sessions[i].folder == folderPath || m_sessions[i].folder.startsWith(subPrefix)) {
+            m_sessions[i].folder.clear();
+            changed = true;
+        }
+    }
+
+    for (int i = m_folders.size() - 1; i >= 0; --i) {
+        if (m_folders[i] == folderPath || m_folders[i].startsWith(subPrefix)) {
+            m_folders.removeAt(i);
+            changed = true;
+        }
+    }
+
+    if (changed) {
         save();
         emit folderRemoved(folderPath);
     }

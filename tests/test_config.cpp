@@ -378,6 +378,51 @@ private slots:
         QVERIFY(cm2.hasSession("plain-web-1"));
         QCOMPARE(cm2.getSession("plain-web-1").host, QString("mirror.kernel.org"));
     }
+
+    void testFolderManagement() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QString filePath = tempDir.path() + "/folders_test.json";
+
+        ConfigManager cm;
+        QVERIFY(cm.createNewSessionFile(filePath, ""));
+
+        // Clean additions
+        cm.addFolder("Cloud");
+        cm.addFolder("Cloud/AWS");
+        cm.addFolder("Cloud/GCP");
+        cm.addFolder("/LeadingSlash/"); // slashes should be cleaned
+
+        QVERIFY(cm.folders().contains("Cloud"));
+        QVERIFY(cm.folders().contains("Cloud/AWS"));
+        QVERIFY(cm.folders().contains("Cloud/GCP"));
+        QVERIFY(cm.folders().contains("LeadingSlash"));
+
+        // Add sessions to folders
+        SessionConfig s1; s1.id = "s1"; s1.name = "EC2"; s1.folder = "Cloud/AWS"; cm.addSession(s1);
+        SessionConfig s2; s2.id = "s2"; s2.name = "GCE"; s2.folder = "Cloud/GCP"; cm.addSession(s2);
+        SessionConfig s3; s3.id = "s3"; s3.name = "General"; s3.folder = "Cloud"; cm.addSession(s3);
+
+        QCOMPARE(cm.sessionsInFolder("Cloud/AWS").size(), 1);
+        QCOMPARE(cm.sessionsInFolder("Cloud").size(), 1);
+
+        // Delete parent folder "Cloud" -> subfolders and child sessions must be cleaned up
+        cm.removeFolder("Cloud");
+        QVERIFY(!cm.folders().contains("Cloud"));
+        QVERIFY(!cm.folders().contains("Cloud/AWS"));
+        QVERIFY(!cm.folders().contains("Cloud/GCP"));
+
+        // Sessions should be moved to root
+        QCOMPARE(cm.getSession("s1").folder, QString(""));
+        QCOMPARE(cm.getSession("s2").folder, QString(""));
+        QCOMPARE(cm.getSession("s3").folder, QString(""));
+
+        // Reload from disk
+        ConfigManager cm2;
+        QVERIFY(cm2.load(filePath));
+        QVERIFY(!cm2.folders().contains("Cloud"));
+        QCOMPARE(cm2.getSession("s1").folder, QString(""));
+    }
 };
 
 QTEST_MAIN(TestConfig)

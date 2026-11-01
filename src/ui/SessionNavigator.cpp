@@ -224,6 +224,10 @@ void SessionNavigator::onFilterTextChanged(const QString& filter) {
                 cfg.protocol.toLower().contains(q)) {
                 match = true;
             }
+        } else if (type == ItemType_Folder) {
+            if (q.isEmpty() || item->text(0).toLower().contains(q)) {
+                match = true;
+            }
         }
 
         bool hasVisibleChild = false;
@@ -345,18 +349,43 @@ void SessionNavigator::onAddSessionTriggered(const QString& targetFolder) {
 
 void SessionNavigator::onAddFolderTriggered(const QString& parentFolder) {
     bool ok = false;
-    QString parent = parentFolder;
-    if (parent.isEmpty()) {
-        auto item = m_treeWidget->currentItem();
-        if (item && item->data(0, Qt::UserRole + 1).toInt() == ItemType_Folder) {
-            parent = item->data(0, Qt::UserRole).toString();
-        }
+    QString promptTitle = parentFolder.isEmpty() ? "New Folder" : QString("New Subfolder in '%1'").arg(parentFolder);
+    QString name = QInputDialog::getText(this, promptTitle, "Folder Name:", QLineEdit::Normal, "", &ok);
+    if (!ok) return;
+
+    QString cleanName = name.trimmed();
+    while (cleanName.startsWith('/')) cleanName.remove(0, 1);
+    while (cleanName.endsWith('/')) cleanName.chop(1);
+    if (cleanName.isEmpty()) return;
+
+    QString fullPath = parentFolder.isEmpty() ? cleanName : (parentFolder + "/" + cleanName);
+    if (ConfigManager::instance().folders().contains(fullPath)) {
+        QMessageBox::information(this, "Folder Exists", QString("Folder '%1' already exists.").arg(cleanName));
+        return;
     }
 
-    QString name = QInputDialog::getText(this, "New Folder", "Folder Name:", QLineEdit::Normal, "", &ok);
-    if (ok && !name.trimmed().isEmpty()) {
-        QString fullPath = parent.isEmpty() ? name.trimmed() : (parent + "/" + name.trimmed());
-        ConfigManager::instance().addFolder(fullPath);
+    ConfigManager::instance().addFolder(fullPath);
+
+    // Find and select the newly added folder
+    std::function<QTreeWidgetItem*(QTreeWidgetItem*, const QString&)> findFolderItem =
+        [&](QTreeWidgetItem* parent, const QString& path) -> QTreeWidgetItem* {
+        int count = parent ? parent->childCount() : m_treeWidget->topLevelItemCount();
+        for (int i = 0; i < count; ++i) {
+            auto child = parent ? parent->child(i) : m_treeWidget->topLevelItem(i);
+            if (child->data(0, Qt::UserRole + 1).toInt() == ItemType_Folder &&
+                child->data(0, Qt::UserRole).toString() == path) {
+                return child;
+            }
+            auto found = findFolderItem(child, path);
+            if (found) return found;
+        }
+        return nullptr;
+    };
+
+    auto item = findFolderItem(nullptr, fullPath);
+    if (item) {
+        m_treeWidget->setCurrentItem(item);
+        m_treeWidget->scrollToItem(item);
     }
 }
 
