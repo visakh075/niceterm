@@ -19,7 +19,7 @@ LoggingConfigDialog::LoggingConfigDialog(QWidget* parent)
 {
     setWindowTitle("Logging & Application Configurations");
     setWindowIcon(IconHelper::settingsIcon());
-    resize(580, 520);
+    resize(620, 500);
 
     setupUi();
     loadValues();
@@ -33,8 +33,112 @@ void LoggingConfigDialog::setupUi() {
     const auto& c = Theme::colors();
     QString helpStyle = QString("color: %1; font-size: 11px;").arg(c.textMuted);
 
+    auto tabWidget = new QTabWidget(this);
+
+    // ================= TAB 1: Terminal Font =================
+    auto fontTab = new QWidget(tabWidget);
+    auto fontTabLayout = new QVBoxLayout(fontTab);
+    fontTabLayout->setContentsMargins(12, 12, 12, 12);
+    fontTabLayout->setSpacing(12);
+
+    auto fontGroup = new QGroupBox("Default Terminal Font & Appearance", fontTab);
+    auto fontForm = new QFormLayout(fontGroup);
+    fontForm->setLabelAlignment(Qt::AlignRight);
+    fontForm->setSpacing(10);
+
+    m_terminalFontCombo = new QFontComboBox(fontGroup);
+    m_terminalFontCombo->setFontFilters(QFontComboBox::MonospacedFonts);
+    connect(m_terminalFontCombo, &QFontComboBox::currentFontChanged, this, &LoggingConfigDialog::updateFontPreview);
+    fontForm->addRow("Font Family:", m_terminalFontCombo);
+
+    m_terminalFontSizeSpin = new QSpinBox(fontGroup);
+    m_terminalFontSizeSpin->setRange(6, 48);
+    m_terminalFontSizeSpin->setValue(11);
+    m_terminalFontSizeSpin->setSuffix(" pt");
+    connect(m_terminalFontSizeSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, &LoggingConfigDialog::updateFontPreview);
+    fontForm->addRow("Font Size:", m_terminalFontSizeSpin);
+
+    auto fontNote = new QLabel("Nerd Fonts or Powerline-patched monospace fonts are recommended for shells like fish, zsh, and starship to render icons and prompt arrows cleanly.", fontGroup);
+    fontNote->setStyleSheet(helpStyle);
+    fontNote->setWordWrap(true);
+    fontForm->addRow("", fontNote);
+
+    fontTabLayout->addWidget(fontGroup);
+
+    // Live Font Preview Box
+    auto previewGroup = new QGroupBox("Live Font Preview", fontTab);
+    auto previewLayout = new QVBoxLayout(previewGroup);
+    m_fontPreviewLabel = new QLabel(previewGroup);
+    m_fontPreviewLabel->setStyleSheet(QString(
+        "background-color: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 10px;"
+    ).arg(c.bgActive, c.textPrimary, c.borderSubtle));
+    m_fontPreviewLabel->setText(
+        "hermit@niceterm:~$ git status [main ✓]\n"
+        "0123456789 ABCDEF |!@#$%^&*()_+-=[]{}|;':\",.<>?/\n"
+        "Box: ┌─┬─┐ │ ├─┼─┤ │ └─┴─┘  Glyphs:    "
+    );
+    m_fontPreviewLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    previewLayout->addWidget(m_fontPreviewLabel);
+    fontTabLayout->addWidget(previewGroup);
+    fontTabLayout->addStretch();
+
+    tabWidget->addTab(fontTab, "Terminal Font");
+
+    // ================= TAB 2: SSH Client =================
+    auto sshTab = new QWidget(tabWidget);
+    auto sshTabLayout = new QVBoxLayout(sshTab);
+    sshTabLayout->setContentsMargins(12, 12, 12, 12);
+    sshTabLayout->setSpacing(12);
+
+    auto sshGroup = new QGroupBox("SSH Client Executable", sshTab);
+    auto sshLayout = new QVBoxLayout(sshGroup);
+    sshLayout->setSpacing(8);
+
+    auto sshModeLayout = new QHBoxLayout();
+    sshModeLayout->addWidget(new QLabel("SSH Binary Selection:", this));
+    m_sshModeCombo = new QComboBox(this);
+    m_sshModeCombo->addItem("System OpenSSH (Default - 1st Priority)", "System");
+    m_sshModeCombo->addItem("Bundled OpenSSH (if available)", "Bundled");
+    m_sshModeCombo->addItem("Custom SSH Binary...", "Custom");
+    sshModeLayout->addWidget(m_sshModeCombo, 1);
+    sshLayout->addLayout(sshModeLayout);
+
+    auto customSshLayout = new QHBoxLayout();
+    m_customSshEdit = new QLineEdit(this);
+    m_customSshEdit->setPlaceholderText("Path to custom ssh executable (e.g. /usr/bin/ssh or C:\\Windows\\System32\\OpenSSH\\ssh.exe)");
+    customSshLayout->addWidget(m_customSshEdit, 1);
+
+    m_browseSshBtn = new QToolButton(this);
+    m_browseSshBtn->setIcon(IconHelper::folderOpenIcon());
+    m_browseSshBtn->setToolTip("Browse SSH Binary...");
+    connect(m_browseSshBtn, &QToolButton::clicked, this, &LoggingConfigDialog::onBrowseSshBinary);
+    customSshLayout->addWidget(m_browseSshBtn);
+    sshLayout->addLayout(customSshLayout);
+
+    m_sshDetectedLabel = new QLabel(this);
+    m_sshDetectedLabel->setStyleSheet(helpStyle);
+    sshLayout->addWidget(m_sshDetectedLabel);
+
+    connect(m_sshModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &LoggingConfigDialog::onSshModeChanged);
+    connect(m_customSshEdit, &QLineEdit::textChanged, this, [this](const QString&) {
+        if (m_sshModeCombo->currentData().toString() == "Custom") {
+            onSshModeChanged(m_sshModeCombo->currentIndex());
+        }
+    });
+
+    sshTabLayout->addWidget(sshGroup);
+    sshTabLayout->addStretch();
+    tabWidget->addTab(sshTab, "SSH Client");
+
+    // ================= TAB 3: Logging & Automation =================
+    auto logTab = new QWidget(tabWidget);
+    auto logTabLayout = new QVBoxLayout(logTab);
+    logTabLayout->setContentsMargins(12, 12, 12, 12);
+    logTabLayout->setSpacing(12);
+
     // 1. Log Storage Group
-    auto storageGroup = new QGroupBox("Default Log Directory", this);
+    auto storageGroup = new QGroupBox("Default Log Directory", logTab);
     auto storageLayout = new QHBoxLayout(storageGroup);
 
     m_logDirEdit = new QLineEdit(this);
@@ -53,10 +157,10 @@ void LoggingConfigDialog::setupUi() {
     connect(m_openDirBtn, &QToolButton::clicked, this, &LoggingConfigDialog::onOpenDirectory);
     storageLayout->addWidget(m_openDirBtn);
 
-    mainLayout->addWidget(storageGroup);
+    logTabLayout->addWidget(storageGroup);
 
     // 2. Log Format & Rules Group
-    auto formatGroup = new QGroupBox("Log Mode & File Naming", this);
+    auto formatGroup = new QGroupBox("Log Mode & File Naming", logTab);
     auto formatLayout = new QFormLayout(formatGroup);
     formatLayout->setLabelAlignment(Qt::AlignRight);
     formatLayout->setSpacing(8);
@@ -84,10 +188,10 @@ void LoggingConfigDialog::setupUi() {
     patternHelp->setStyleSheet(helpStyle);
     formatLayout->addRow("", patternHelp);
 
-    mainLayout->addWidget(formatGroup);
+    logTabLayout->addWidget(formatGroup);
 
     // 3. Automation Policies
-    auto policyGroup = new QGroupBox("Automation & Session Priority", this);
+    auto policyGroup = new QGroupBox("Automation Policies", logTab);
     auto policyLayout = new QVBoxLayout(policyGroup);
     policyLayout->setSpacing(6);
 
@@ -101,10 +205,17 @@ void LoggingConfigDialog::setupUi() {
     priorityNote->setStyleSheet(helpStyle);
     policyLayout->addWidget(priorityNote);
 
-    mainLayout->addWidget(policyGroup);
+    logTabLayout->addWidget(policyGroup);
+    logTabLayout->addStretch();
+    tabWidget->addTab(logTab, "Logging");
 
-    // 4. Session Storage Location
-    auto sessionsGroup = new QGroupBox("Session Configuration File", this);
+    // ================= TAB 4: Session Storage =================
+    auto storageTab = new QWidget(tabWidget);
+    auto storageTabLayout = new QVBoxLayout(storageTab);
+    storageTabLayout->setContentsMargins(12, 12, 12, 12);
+    storageTabLayout->setSpacing(12);
+
+    auto sessionsGroup = new QGroupBox("Session Configuration File", storageTab);
     auto sessionsLayout = new QHBoxLayout(sessionsGroup);
 
     m_sessionsFileEdit = new QLineEdit(this);
@@ -117,51 +228,13 @@ void LoggingConfigDialog::setupUi() {
     connect(m_browseSessionsBtn, &QToolButton::clicked, this, &LoggingConfigDialog::onBrowseSessionsFile);
     sessionsLayout->addWidget(m_browseSessionsBtn);
 
-    mainLayout->addWidget(sessionsGroup);
+    storageTabLayout->addWidget(sessionsGroup);
+    storageTabLayout->addStretch();
+    tabWidget->addTab(storageTab, "Storage");
 
-    // 5. SSH Client Executable Configuration
-    auto sshGroup = new QGroupBox("SSH Client Executable", this);
-    auto sshLayout = new QVBoxLayout(sshGroup);
-    sshLayout->setSpacing(6);
+    mainLayout->addWidget(tabWidget, 1);
 
-    auto sshModeLayout = new QHBoxLayout();
-    sshModeLayout->addWidget(new QLabel("SSH Binary Selection:", this));
-    m_sshModeCombo = new QComboBox(this);
-    m_sshModeCombo->addItem("System OpenSSH (Default - 1st Priority)", "System");
-    m_sshModeCombo->addItem("Bundled OpenSSH (if available)", "Bundled");
-    m_sshModeCombo->addItem("Custom SSH Binary...", "Custom");
-    sshModeLayout->addWidget(m_sshModeCombo, 1);
-    sshLayout->addLayout(sshModeLayout);
-
-    auto customSshLayout = new QHBoxLayout();
-    m_customSshEdit = new QLineEdit(this);
-    m_customSshEdit->setPlaceholderText("Path to custom ssh executable (e.g. C:\\Windows\\System32\\OpenSSH\\ssh.exe or /usr/bin/ssh)");
-    customSshLayout->addWidget(m_customSshEdit, 1);
-
-    m_browseSshBtn = new QToolButton(this);
-    m_browseSshBtn->setIcon(IconHelper::folderOpenIcon());
-    m_browseSshBtn->setToolTip("Browse SSH Binary...");
-    connect(m_browseSshBtn, &QToolButton::clicked, this, &LoggingConfigDialog::onBrowseSshBinary);
-    customSshLayout->addWidget(m_browseSshBtn);
-    sshLayout->addLayout(customSshLayout);
-
-    m_sshDetectedLabel = new QLabel(this);
-    m_sshDetectedLabel->setStyleSheet(helpStyle);
-    sshLayout->addWidget(m_sshDetectedLabel);
-
-    connect(m_sshModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, &LoggingConfigDialog::onSshModeChanged);
-    connect(m_customSshEdit, &QLineEdit::textChanged, this, [this](const QString&) {
-        if (m_sshModeCombo->currentData().toString() == "Custom") {
-            onSshModeChanged(m_sshModeCombo->currentIndex());
-        }
-    });
-
-    mainLayout->addWidget(sshGroup);
-
-    mainLayout->addStretch();
-
-    // 5. Action Buttons
+    // Action Buttons
     auto btnLayout = new QHBoxLayout();
     m_resetBtn = new QPushButton("Reset to Defaults", this);
     connect(m_resetBtn, &QPushButton::clicked, this, &LoggingConfigDialog::onResetDefaultsClicked);
@@ -183,8 +256,24 @@ void LoggingConfigDialog::setupUi() {
     mainLayout->addLayout(btnLayout);
 }
 
+void LoggingConfigDialog::updateFontPreview() {
+    if (!m_fontPreviewLabel || !m_terminalFontCombo || !m_terminalFontSizeSpin) return;
+    QFont f = m_terminalFontCombo->currentFont();
+    f.setPointSize(m_terminalFontSizeSpin->value());
+    f.setStyleHint(QFont::Monospace);
+    m_fontPreviewLabel->setFont(f);
+}
+
 void LoggingConfigDialog::loadValues() {
     const auto& cfg = AppConfig::instance();
+
+    // Terminal Font
+    QString fontFam = cfg.font.terminalFontFamily.isEmpty() ? "Monospace" : cfg.font.terminalFontFamily;
+    m_terminalFontCombo->setCurrentFont(QFont(fontFam));
+    m_terminalFontSizeSpin->setValue(cfg.font.terminalFontSize > 0 ? cfg.font.terminalFontSize : 11);
+    updateFontPreview();
+
+    // Log Storage
     m_logDirEdit->setText(cfg.logging.defaultLogDirectory);
 
     int modeIdx = m_logModeCombo->findData(cfg.logging.defaultLogMode);
@@ -228,58 +317,77 @@ void LoggingConfigDialog::onOpenDirectory() {
 }
 
 void LoggingConfigDialog::onBrowseSessionsFile() {
-    QString file = QFileDialog::getSaveFileName(this, "Select Sessions JSON File", m_sessionsFileEdit->text(),
-                                              "JSON Files (*.json);;All Files (*)");
+    QString file = QFileDialog::getOpenFileName(this, "Select Session Configuration File",
+                                               m_sessionsFileEdit->text(), "JSON Files (*.json);;All Files (*)");
     if (!file.isEmpty()) {
         m_sessionsFileEdit->setText(file);
     }
 }
 
 void LoggingConfigDialog::onTimestampFormatChanged(const QString& format) {
-    QString fmt = format.trimmed();
-    if (fmt.isEmpty()) {
-        fmt = "[yyyy-MM-dd hh:mm:ss] ";
+    if (format.isEmpty()) {
+        m_timestampPreviewLabel->setText("Preview: (empty)");
+    } else {
+        QString preview = QDateTime::currentDateTime().toString(format);
+        m_timestampPreviewLabel->setText(QString("Preview: %1").arg(preview));
     }
-    QString preview = QDateTime::currentDateTime().toString(fmt);
-    m_timestampPreviewLabel->setText(QString("Preview: %1Line content").arg(preview));
 }
 
 void LoggingConfigDialog::onSshModeChanged(int index) {
     QString mode = m_sshModeCombo->itemData(index).toString();
-    bool isCustom = (mode == "Custom");
-    m_customSshEdit->setEnabled(isCustom);
-    m_browseSshBtn->setEnabled(isCustom);
-
     QString sys = AppConfig::detectSystemSsh();
     QString bnd = AppConfig::detectBundledSsh();
+
     if (mode == "System") {
-        m_sshDetectedLabel->setText(QString("ℹ Active: %1 (System OpenSSH - 1st Priority)").arg(sys));
-    } else if (mode == "Bundled") {
-        if (!bnd.isEmpty()) {
-            m_sshDetectedLabel->setText(QString("ℹ Active: %1 (Bundled OpenSSH)").arg(bnd));
+        m_customSshEdit->setEnabled(false);
+        m_browseSshBtn->setEnabled(false);
+        if (!sys.isEmpty()) {
+            m_sshDetectedLabel->setText(QString("Detected System OpenSSH: %1").arg(sys));
         } else {
-            m_sshDetectedLabel->setText(QString("⚠ Bundled OpenSSH not found on disk, will fall back to: %1").arg(sys));
+            m_sshDetectedLabel->setText("System OpenSSH not found in PATH.");
         }
-    } else {
-        QString custom = m_customSshEdit->text().trimmed();
-        m_sshDetectedLabel->setText(custom.isEmpty() ? "ℹ Please specify a custom SSH executable path." : QString("ℹ Custom binary: %1").arg(custom));
+    } else if (mode == "Bundled") {
+        m_customSshEdit->setEnabled(false);
+        m_browseSshBtn->setEnabled(false);
+        if (!bnd.isEmpty()) {
+            m_sshDetectedLabel->setText(QString("Detected Bundled OpenSSH: %1").arg(bnd));
+        } else {
+            m_sshDetectedLabel->setText("Bundled OpenSSH not available in application directory.");
+        }
+    } else { // Custom
+        m_customSshEdit->setEnabled(true);
+        m_browseSshBtn->setEnabled(true);
+        QString customPath = m_customSshEdit->text().trimmed();
+        if (customPath.isEmpty()) {
+            m_sshDetectedLabel->setText("Please specify custom ssh binary path.");
+        } else if (QFile::exists(customPath)) {
+            m_sshDetectedLabel->setText(QString("Valid custom SSH binary: %1").arg(customPath));
+        } else {
+            m_sshDetectedLabel->setText("Custom binary not found at specified path.");
+        }
     }
 }
 
 void LoggingConfigDialog::onBrowseSshBinary() {
-    QString filter = "Executables (*.exe);;All Files (*)";
-#ifndef Q_OS_WIN
-    filter = "All Files (*)";
+    QString file = QFileDialog::getOpenFileName(this, "Select Custom SSH Binary",
+                                               m_customSshEdit->text(),
+#ifdef Q_OS_WIN
+                                               "Executable Files (*.exe);;All Files (*)"
+#else
+                                               "All Files (*)"
 #endif
-    QString file = QFileDialog::getOpenFileName(this, "Select SSH Executable", m_customSshEdit->text(), filter);
+    );
     if (!file.isEmpty()) {
         m_customSshEdit->setText(file);
-        onSshModeChanged(m_sshModeCombo->currentIndex());
     }
 }
 
 void LoggingConfigDialog::onSaveClicked() {
     auto& cfg = AppConfig::instance();
+
+    // Terminal Font
+    cfg.font.terminalFontFamily = m_terminalFontCombo->currentFont().family();
+    cfg.font.terminalFontSize = m_terminalFontSizeSpin->value();
 
     QString logDir = m_logDirEdit->text().trimmed();
     if (logDir.isEmpty()) {
@@ -310,6 +418,10 @@ void LoggingConfigDialog::onSaveClicked() {
 }
 
 void LoggingConfigDialog::onResetDefaultsClicked() {
+    m_terminalFontCombo->setCurrentFont(QFont("Monospace"));
+    m_terminalFontSizeSpin->setValue(11);
+    updateFontPreview();
+
     m_logDirEdit->setText(AppConfig::defaultLogsDirectory());
     m_logModeCombo->setCurrentIndex(0);
     m_timestampEdit->setText("[yyyy-MM-dd hh:mm:ss] ");

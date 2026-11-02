@@ -1,5 +1,6 @@
 #include "TerminalWidget.h"
 #include "ui/Theme.h"
+#include "../core/AppConfig.h"
 #include <QPainter>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -86,16 +87,36 @@ void TerminalWidget::onRenderTimerTimeout() {
 }
 
 void TerminalWidget::applyConfig(const SessionConfig& config) {
-    if (!config.fontFamily.isEmpty()) {
-        m_font.setFamily(config.fontFamily);
-    } else if (!Theme::colors().terminalFontFamily.isEmpty()) {
-        m_font.setFamily(Theme::colors().terminalFontFamily);
+    m_config = config;
+
+    QString fontFam = config.fontFamily.trimmed();
+    int fontSize = config.fontSize;
+
+    // If config has no explicit custom font or uses generic default "monospace",
+    // resolve from AppConfig::instance().font.terminalFontFamily
+    if (fontFam.isEmpty() || fontFam.compare("monospace", Qt::CaseInsensitive) == 0) {
+        if (!AppConfig::instance().font.terminalFontFamily.isEmpty()) {
+            fontFam = AppConfig::instance().font.terminalFontFamily;
+        } else if (!Theme::colors().terminalFontFamily.isEmpty()) {
+            fontFam = Theme::colors().terminalFontFamily;
+        } else {
+            fontFam = "Monospace";
+        }
     }
-    if (config.fontSize > 0) {
-        m_font.setPointSize(config.fontSize);
-    } else if (Theme::colors().terminalFontSize > 0) {
-        m_font.setPointSize(Theme::colors().terminalFontSize);
+    if (fontSize <= 0) {
+        if (AppConfig::instance().font.terminalFontSize > 0) {
+            fontSize = AppConfig::instance().font.terminalFontSize;
+        } else if (Theme::colors().terminalFontSize > 0) {
+            fontSize = Theme::colors().terminalFontSize;
+        } else {
+            fontSize = 11;
+        }
     }
+
+    m_font.setFamily(fontFam);
+    m_font.setPointSize(fontSize);
+    m_font.setStyleHint(QFont::Monospace);
+
     m_cursorBlinkEnabled = config.cursorBlink;
     m_cursorShape = config.cursorShape;
 
@@ -105,6 +126,43 @@ void TerminalWidget::applyConfig(const SessionConfig& config) {
     updateFontMetrics();
     recalculateGrid();
     update();
+}
+
+void TerminalWidget::setTerminalFont(const QString& family, int size) {
+    if (!family.trimmed().isEmpty()) {
+        m_font.setFamily(family.trimmed());
+    }
+    if (size > 0) {
+        m_font.setPointSize(size);
+    }
+    m_font.setStyleHint(QFont::Monospace);
+    updateFontMetrics();
+    recalculateGrid();
+    update();
+}
+
+void TerminalWidget::zoomIn() {
+    int curSize = m_font.pointSize();
+    if (curSize < 48) {
+        setTerminalFont(QString(), curSize + 1);
+    }
+}
+
+void TerminalWidget::zoomOut() {
+    int curSize = m_font.pointSize();
+    if (curSize > 6) {
+        setTerminalFont(QString(), curSize - 1);
+    }
+}
+
+void TerminalWidget::resetZoom() {
+    int baseSize = m_config.fontSize > 0 ? m_config.fontSize : AppConfig::instance().font.terminalFontSize;
+    if (baseSize <= 0) baseSize = 11;
+    QString baseFamily = (!m_config.fontFamily.isEmpty() && m_config.fontFamily.compare("monospace", Qt::CaseInsensitive) != 0)
+        ? m_config.fontFamily
+        : AppConfig::instance().font.terminalFontFamily;
+    if (baseFamily.isEmpty()) baseFamily = "Monospace";
+    setTerminalFont(baseFamily, baseSize);
 }
 
 void TerminalWidget::applyThemeFont() {
@@ -808,6 +866,18 @@ QByteArray TerminalWidget::encodeMouseEvent(int button, bool isRelease, bool isM
 }
 
 void TerminalWidget::wheelEvent(QWheelEvent* event) {
+    // Ctrl + Mouse Wheel for font zoom
+    if (event->modifiers() & Qt::ControlModifier) {
+        int delta = event->angleDelta().y();
+        if (delta > 0) {
+            zoomIn();
+        } else if (delta < 0) {
+            zoomOut();
+        }
+        event->accept();
+        return;
+    }
+
     // Universal Shift-bypass: Shift+Wheel always scrolls local scrollback buffer
     if (event->modifiers() & Qt::ShiftModifier) {
         int numDegrees = event->angleDelta().y() / 8;

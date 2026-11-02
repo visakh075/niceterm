@@ -99,6 +99,22 @@ private slots:
         // Session-level override still beats custom app config
         QCOMPARE(cfg.resolveSshBinary("/session/specific/ssh"), QString("/session/specific/ssh"));
     }
+
+    void testTerminalFontConfig() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QString testConfigPath = tempDir.path() + "/app_config.json";
+
+        AppConfig cfg;
+        cfg.font.terminalFontFamily = "JetBrainsMono Nerd Font";
+        cfg.font.terminalFontSize = 13;
+        QVERIFY(cfg.save(testConfigPath));
+
+        AppConfig loaded;
+        QVERIFY(loaded.load(testConfigPath));
+        QCOMPARE(loaded.font.terminalFontFamily, QString("JetBrainsMono Nerd Font"));
+        QCOMPARE(loaded.font.terminalFontSize, 13);
+    }
 };
 
 QTEST_MAIN(TestAppConfig)

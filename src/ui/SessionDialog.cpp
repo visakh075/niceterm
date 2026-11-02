@@ -1,6 +1,7 @@
 #include "SessionDialog.h"
 #include "Theme.h"
 #include "IconHelper.h"
+#include "../core/AppConfig.h"
 #include "../backend/SshConfigParser.h"
 #include "../backend/SerialBackend.h"
 #include "../backend/SerialDeviceResolver.h"
@@ -361,13 +362,41 @@ void SessionDialog::setupUi() {
     auto termGroup = new QGroupBox("Terminal Emulation & Font", termTab);
     auto termForm = new QFormLayout(termGroup);
 
+    m_useDefaultFontCheck = new QCheckBox("Use Application Default Font", termGroup);
+    termForm->addRow("", m_useDefaultFontCheck);
+
     m_fontCombo = new QFontComboBox(termGroup);
     m_fontCombo->setFontFilters(QFontComboBox::MonospacedFonts);
-    m_fontCombo->setCurrentFont(QFont(m_config.fontFamily));
 
     m_fontSizeSpin = new QSpinBox(termGroup);
     m_fontSizeSpin->setRange(6, 48);
-    m_fontSizeSpin->setValue(m_config.fontSize);
+
+    bool isDefaultFont = m_config.fontFamily.isEmpty() ||
+                         m_config.fontFamily.compare("monospace", Qt::CaseInsensitive) == 0;
+    m_useDefaultFontCheck->setChecked(isDefaultFont);
+
+    if (isDefaultFont) {
+        QString defFont = AppConfig::instance().font.terminalFontFamily;
+        if (defFont.isEmpty()) defFont = "Monospace";
+        m_fontCombo->setCurrentFont(QFont(defFont));
+        m_fontSizeSpin->setValue(AppConfig::instance().font.terminalFontSize > 0 ? AppConfig::instance().font.terminalFontSize : 11);
+        m_fontCombo->setEnabled(false);
+        m_fontSizeSpin->setEnabled(false);
+    } else {
+        m_fontCombo->setCurrentFont(QFont(m_config.fontFamily));
+        m_fontSizeSpin->setValue(m_config.fontSize > 0 ? m_config.fontSize : 11);
+    }
+
+    connect(m_useDefaultFontCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        m_fontCombo->setEnabled(!checked);
+        m_fontSizeSpin->setEnabled(!checked);
+        if (checked) {
+            QString defFont = AppConfig::instance().font.terminalFontFamily;
+            if (defFont.isEmpty()) defFont = "Monospace";
+            m_fontCombo->setCurrentFont(QFont(defFont));
+            m_fontSizeSpin->setValue(AppConfig::instance().font.terminalFontSize > 0 ? AppConfig::instance().font.terminalFontSize : 11);
+        }
+    });
 
     m_schemeCombo = new QComboBox(termGroup);
     m_schemeCombo->addItems({"NiceTerm Dark", "TeraTerm Green", "Solarized Dark", "Classic Light"});
@@ -539,8 +568,13 @@ SessionConfig SessionDialog::sessionConfig() const {
         }
     }
 
-    cfg.fontFamily = m_fontCombo->currentFont().family();
-    cfg.fontSize = m_fontSizeSpin->value();
+    if (m_useDefaultFontCheck && m_useDefaultFontCheck->isChecked()) {
+        cfg.fontFamily = "";
+        cfg.fontSize = 0;
+    } else {
+        cfg.fontFamily = m_fontCombo->currentFont().family();
+        cfg.fontSize = m_fontSizeSpin->value();
+    }
     cfg.colorScheme = m_schemeCombo->currentText();
     cfg.cursorShape = m_cursorShapeCombo->currentText();
     cfg.cursorBlink = m_cursorBlinkCheck->isChecked();
@@ -729,6 +763,14 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
     }
     if (m_localWorkDirEdit) {
         m_localWorkDirEdit->setText(cfg.workingDirectory.isEmpty() ? QDir::homePath() : cfg.workingDirectory);
+    }
+
+    if (!cfg.fontFamily.isEmpty() && cfg.fontFamily.compare("monospace", Qt::CaseInsensitive) != 0) {
+        if (m_useDefaultFontCheck) m_useDefaultFontCheck->setChecked(false);
+        if (m_fontCombo) m_fontCombo->setCurrentFont(QFont(cfg.fontFamily));
+        if (m_fontSizeSpin && cfg.fontSize > 0) m_fontSizeSpin->setValue(cfg.fontSize);
+    } else {
+        if (m_useDefaultFontCheck) m_useDefaultFontCheck->setChecked(true);
     }
 
     onProtocolChanged(cfg.protocol.isEmpty() ? m_protocolCombo->currentText() : cfg.protocol);

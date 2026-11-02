@@ -55,6 +55,12 @@ TerminalPane::TerminalPane(const SessionConfig& config, QWidget* parent)
     connect(m_terminalWidget, &TerminalWidget::terminalResized, this, &TerminalPane::onTerminalResized);
     connect(m_terminalWidget, &TerminalWidget::titleChanged, this, &TerminalPane::titleChanged);
 
+    connect(&AppConfig::instance(), &AppConfig::configChanged, this, [this]() {
+        if (m_terminalWidget) {
+            m_terminalWidget->applyConfig(m_config);
+        }
+    });
+
     setMinimumSize(120, 80);
     setupUi();
     setActivePane(false);
@@ -231,7 +237,7 @@ void TerminalPane::applyTheme() {
         m_logBadge->setStyleSheet(Theme::paneLogBadgeStyle());
     }
     if (m_terminalWidget) {
-        m_terminalWidget->applyThemeFont();
+        m_terminalWidget->applyConfig(m_config);
     }
 }
 

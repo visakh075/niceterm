@@ -2,6 +2,8 @@
 #include "NiceTabBar.h"
 #include "IconHelper.h"
 #include "Theme.h"
+#include "../core/AppConfig.h"
+#include "../backend/LocalBackend.h"
 #include <QToolButton>
 #include <QMenu>
 #include <QStyle>
@@ -58,8 +60,13 @@ void TabManager::setupUi() {
         menu.addSeparator();
         menu.addAction(IconHelper::newTabIcon(), "New Tab", this, [this]() {
             SessionConfig cfg;
-            cfg.name = "Terminal";
-            cfg.protocol = "Mock";
+            cfg.name = "Local Terminal";
+            cfg.protocol = "Local";
+            cfg.localShell = LocalBackend::defaultShell();
+            cfg.workingDirectory = QDir::homePath();
+            cfg.fontFamily = AppConfig::instance().font.terminalFontFamily;
+            cfg.fontSize = AppConfig::instance().font.terminalFontSize;
+            cfg.colorScheme = AppConfig::instance().theme;
             createTabWithSession(cfg);
         });
         menu.exec(tabBar()->mapToGlobal(pos));
@@ -78,8 +85,13 @@ void TabManager::setupUi() {
     m_newTabBtn->installEventFilter(this);
     connect(m_newTabBtn, &QToolButton::clicked, this, [this]() {
         SessionConfig cfg;
-        cfg.name = "Terminal";
-        cfg.protocol = "Mock";
+        cfg.name = "Local Terminal";
+        cfg.protocol = "Local";
+        cfg.localShell = LocalBackend::defaultShell();
+        cfg.workingDirectory = QDir::homePath();
+        cfg.fontFamily = AppConfig::instance().font.terminalFontFamily;
+        cfg.fontSize = AppConfig::instance().font.terminalFontSize;
+        cfg.colorScheme = AppConfig::instance().theme;
         createTabWithSession(cfg);
     });
     setCornerWidget(m_newTabBtn, Qt::TopRightCorner);

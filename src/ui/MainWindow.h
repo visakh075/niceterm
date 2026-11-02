@@ -75,6 +75,10 @@ private:
     QAction* m_saveSessionFileAsAct = nullptr;
     QAction* m_sessionSecurityAct = nullptr;
     QAction* m_navAct = nullptr;
+    QAction* m_zoomInAct = nullptr;
+    QAction* m_zoomOutAct = nullptr;
+    QAction* m_zoomResetAct = nullptr;
+    QAction* m_terminalFontAct = nullptr;
 
     QLabel* m_statusDot = nullptr;
     QLabel* m_statusSessionLabel = nullptr;

@@ -111,6 +111,7 @@ private:
     QLabel* m_totpPreviewLabel = nullptr;
 
     // Terminal
+    QCheckBox* m_useDefaultFontCheck = nullptr;
     QFontComboBox* m_fontCombo = nullptr;
     QSpinBox* m_fontSizeSpin = nullptr;
     QComboBox* m_schemeCombo = nullptr;

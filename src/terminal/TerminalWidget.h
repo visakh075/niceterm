@@ -16,6 +16,13 @@ public:
 
     void applyConfig(const SessionConfig& config);
     void applyThemeFont();
+    void setTerminalFont(const QString& family, int size);
+    void zoomIn();
+    void zoomOut();
+    void resetZoom();
+    int currentFontSize() const { return m_font.pointSize(); }
+    QString currentFontFamily() const { return m_font.family(); }
+    SessionConfig config() const { return m_config; }
     VtParser* parser() { return &m_parser; }
 
     void appendData(const QByteArray& data);
@@ -65,6 +72,7 @@ private:
     QByteArray encodeMouseEvent(int button, bool isRelease, bool isMotion, const QPoint& cell, Qt::KeyboardModifiers modifiers);
     int mouseButtonCode(Qt::MouseButton btn) const;
 
+    SessionConfig m_config;
     VtParser m_parser;
     QScrollBar* m_scrollBar = nullptr;
     QTimer* m_blinkTimer = nullptr;

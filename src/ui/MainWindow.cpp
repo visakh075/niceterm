@@ -47,6 +47,9 @@ MainWindow::MainWindow(QWidget* parent)
         defaultCfg.protocol = "Local";
         defaultCfg.localShell = LocalBackend::defaultShell();
         defaultCfg.workingDirectory = QDir::homePath();
+        defaultCfg.fontFamily = AppConfig::instance().font.terminalFontFamily;
+        defaultCfg.fontSize = AppConfig::instance().font.terminalFontSize;
+        defaultCfg.colorScheme = AppConfig::instance().theme;
         m_tabManager->createTabWithSession(defaultCfg);
     }
 }
@@ -170,6 +173,43 @@ void MainWindow::setupMenuBar() {
             }
         }
     });
+
+    viewMenu->addSeparator();
+
+    m_zoomInAct = new QAction("Zoom &In", this);
+    m_zoomInAct->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)});
+    connect(m_zoomInAct, &QAction::triggered, this, [this]() {
+        auto pane = m_tabManager ? m_tabManager->activePane() : nullptr;
+        if (pane && pane->terminalWidget()) {
+            pane->terminalWidget()->zoomIn();
+        }
+    });
+    viewMenu->addAction(m_zoomInAct);
+
+    m_zoomOutAct = new QAction("Zoom &Out", this);
+    m_zoomOutAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Minus));
+    connect(m_zoomOutAct, &QAction::triggered, this, [this]() {
+        auto pane = m_tabManager ? m_tabManager->activePane() : nullptr;
+        if (pane && pane->terminalWidget()) {
+            pane->terminalWidget()->zoomOut();
+        }
+    });
+    viewMenu->addAction(m_zoomOutAct);
+
+    m_zoomResetAct = new QAction("&Reset Zoom", this);
+    m_zoomResetAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
+    connect(m_zoomResetAct, &QAction::triggered, this, [this]() {
+        auto pane = m_tabManager ? m_tabManager->activePane() : nullptr;
+        if (pane && pane->terminalWidget()) {
+            pane->terminalWidget()->resetZoom();
+        }
+    });
+    viewMenu->addAction(m_zoomResetAct);
+
+    viewMenu->addSeparator();
+    m_terminalFontAct = new QAction("&Terminal Font...", this);
+    connect(m_terminalFontAct, &QAction::triggered, this, &MainWindow::onLoggingConfigTriggered);
+    viewMenu->addAction(m_terminalFontAct);
 
     // Tiling Menu
     auto tilingMenu = menuBar->addMenu("&Tiling");
@@ -298,6 +338,9 @@ void MainWindow::onNewTabTriggered() {
     cfg.protocol = "Local";
     cfg.localShell = LocalBackend::defaultShell();
     cfg.workingDirectory = QDir::homePath();
+    cfg.fontFamily = AppConfig::instance().font.terminalFontFamily;
+    cfg.fontSize = AppConfig::instance().font.terminalFontSize;
+    cfg.colorScheme = AppConfig::instance().theme;
     m_tabManager->createTabWithSession(cfg);
 }
 
@@ -307,6 +350,9 @@ void MainWindow::onNewLocalTerminalTriggered() {
     cfg.protocol = "Local";
     cfg.localShell = LocalBackend::defaultShell();
     cfg.workingDirectory = QDir::homePath();
+    cfg.fontFamily = AppConfig::instance().font.terminalFontFamily;
+    cfg.fontSize = AppConfig::instance().font.terminalFontSize;
+    cfg.colorScheme = AppConfig::instance().theme;
     m_tabManager->createTabWithSession(cfg);
 }
 

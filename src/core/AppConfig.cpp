@@ -193,6 +193,8 @@ bool AppConfig::save(const QString& filePath) {
 
     file.write(doc.toJson(QJsonDocument::Indented));
     file.close();
+
+    emit configChanged();
     return true;
 }
 

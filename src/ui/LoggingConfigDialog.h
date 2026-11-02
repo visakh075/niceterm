@@ -8,6 +8,9 @@
 #include <QLabel>
 #include <QToolButton>
 #include <QPushButton>
+#include <QFontComboBox>
+#include <QSpinBox>
+#include <QTabWidget>
 
 namespace NiceTerm {
 
@@ -23,6 +26,7 @@ private slots:
     void onTimestampFormatChanged(const QString& format);
     void onSshModeChanged(int index);
     void onBrowseSshBinary();
+    void updateFontPreview();
     void onSaveClicked();
     void onResetDefaultsClicked();
 
@@ -50,6 +54,11 @@ private:
     QLineEdit* m_customSshEdit = nullptr;
     QToolButton* m_browseSshBtn = nullptr;
     QLabel* m_sshDetectedLabel = nullptr;
+
+    // Terminal Font & Appearance
+    QFontComboBox* m_terminalFontCombo = nullptr;
+    QSpinBox* m_terminalFontSizeSpin = nullptr;
+    QLabel* m_fontPreviewLabel = nullptr;
 
     QPushButton* m_saveBtn = nullptr;
     QPushButton* m_cancelBtn = nullptr;
