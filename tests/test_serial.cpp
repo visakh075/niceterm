@@ -4,6 +4,7 @@
 #include "../src/backend/LocalBackend.h"
 #include "../src/core/SessionConfig.h"
 #include "../src/core/ConfigManager.h"
+#include "../src/ui/SessionDialog.h"
 #include "Version.h"
 
 using namespace NiceTerm;
@@ -31,6 +32,7 @@ private slots:
     void testSessionConfigLocalSerialization();
     void testLocalBackendShellDiscovery();
     void testLocalBackendInitialState();
+    void testSessionDialogPreservesDisconnectedSerialInfo();
 };
 
 void TestSerial::testVersionMacros() {
@@ -392,6 +394,45 @@ void TestSerial::testLocalBackendInitialState() {
     LocalBackend backend;
     QVERIFY(!backend.isConnected());
     QCOMPARE(backend.statusString(), QString("Disconnected"));
+}
+
+void TestSerial::testSessionDialogPreservesDisconnectedSerialInfo() {
+    SessionConfig cfg;
+    cfg.id = "nodemcu-uuid-999";
+    cfg.name = "nodemcu";
+    cfg.folder = "homenode";
+    cfg.protocol = "Serial";
+    cfg.portName = "ttyUSB99"; // Non-existent/disconnected port
+    cfg.serialDeviceMatchMode = "UsbPath";
+    cfg.serialRequireExactMatch = true;
+    cfg.serialUsbPath = "pci-0000:00:14.0-usb-0:4:1.0-port0";
+    cfg.serialSerialNumber = "0001";
+    cfg.serialVendorId = 0x10C4;
+    cfg.serialProductId = 0xEA60;
+    cfg.serialDescription = "NodeMCU CP2102 UART";
+    cfg.serialManufacturer = "Silicon Labs";
+    cfg.baudRate = 115200;
+
+    // Instantiate SessionDialog with this disconnected serial config
+    SessionDialog dlg(cfg);
+
+    // Reading sessionConfig() immediately (simulating pressing OK without changing anything)
+    SessionConfig saved = dlg.sessionConfig();
+
+    // Verify all hardware identification and port settings are preserved!
+    QCOMPARE(saved.name, QString("nodemcu"));
+    QCOMPARE(saved.folder, QString("homenode"));
+    QCOMPARE(saved.protocol, QString("Serial"));
+    QCOMPARE(saved.portName, QString("ttyUSB99"));
+    QCOMPARE(saved.serialDeviceMatchMode, QString("UsbPath"));
+    QCOMPARE(saved.serialRequireExactMatch, true);
+    QCOMPARE(saved.serialUsbPath, QString("pci-0000:00:14.0-usb-0:4:1.0-port0"));
+    QCOMPARE(saved.serialSerialNumber, QString("0001"));
+    QCOMPARE(saved.serialVendorId, 0x10C4);
+    QCOMPARE(saved.serialProductId, 0xEA60);
+    QCOMPARE(saved.serialDescription, QString("NodeMCU CP2102 UART"));
+    QCOMPARE(saved.serialManufacturer, QString("Silicon Labs"));
+    QCOMPARE(saved.baudRate, 115200);
 }
 
 QTEST_MAIN(TestSerial)

@@ -28,6 +28,7 @@ SessionDialog::SessionDialog(const SessionConfig& config, QWidget* parent)
     setWindowTitle(config.name.isEmpty() ? "Session Configuration" : QString("Edit Session: %1").arg(config.name));
     resize(560, 520);
     setupUi();
+    populateFromConfig(m_config);
 }
 
 void SessionDialog::setupUi() {
@@ -163,7 +164,13 @@ void SessionDialog::setupUi() {
     m_serialFixedPortRadio = new QRadioButton("Lock to fixed port name (e.g. /dev/ttyUSB0 or COM3)", m_serialGroup);
     m_serialFixedPortRadio->setToolTip("Always connects to the exact port name specified above, ignoring hardware descriptors.");
 
-    m_serialUsbPathRadio->setChecked(true);
+    if (m_config.serialDeviceMatchMode == "UsbPath") {
+        m_serialUsbPathRadio->setChecked(true);
+    } else if (m_config.serialDeviceMatchMode == "FixedPort") {
+        m_serialFixedPortRadio->setChecked(true);
+    } else {
+        m_serialTrackDeviceRadio->setChecked(true);
+    }
     bindModeLayout->addWidget(m_serialUsbPathRadio);
     bindModeLayout->addWidget(m_serialTrackDeviceRadio);
     bindModeLayout->addWidget(m_serialFixedPortRadio);
@@ -256,8 +263,6 @@ void SessionDialog::setupUi() {
     localForm->addRow("Working Directory:", workDirLayout);
 
     connLayout->addWidget(m_localGroup);
-
-    refreshSerialPorts();
 
     connLayout->addStretch();
     m_tabWidget->addTab(connTab, "Connection");
@@ -603,23 +608,35 @@ SessionConfig SessionDialog::sessionConfig() const {
             port = m_serialPortCombo->currentText().trimmed();
         }
         cfg.portName = port;
+
+        if (m_serialUsbPathRadio && m_serialUsbPathRadio->isChecked()) {
+            cfg.serialDeviceMatchMode = "UsbPath";
+        } else if (m_serialTrackDeviceRadio && m_serialTrackDeviceRadio->isChecked()) {
+            cfg.serialDeviceMatchMode = "HardwareId";
+        } else {
+            cfg.serialDeviceMatchMode = "FixedPort";
+        }
+        if (m_serialStrictMatchCheck) {
+            cfg.serialRequireExactMatch = m_serialStrictMatchCheck->isChecked();
+        }
+
+        if (m_serialPortCombo->findText(port) < 0 && !port.isEmpty() && port != m_config.portName) {
+            cfg.serialUsbPath.clear();
+            cfg.serialSerialNumber.clear();
+            cfg.serialVendorId = 0;
+            cfg.serialProductId = 0;
+            cfg.serialDescription.clear();
+            cfg.serialManufacturer.clear();
+            cfg.serialDeviceMatchMode = "FixedPort";
+        } else {
+            cfg.serialUsbPath = m_detectedUsbPath;
+            cfg.serialSerialNumber = m_detectedSerialNumber;
+            cfg.serialVendorId = m_detectedVendorId;
+            cfg.serialProductId = m_detectedProductId;
+            cfg.serialDescription = m_detectedDescription;
+            cfg.serialManufacturer = m_detectedManufacturer;
+        }
     }
-    if (m_serialUsbPathRadio && m_serialUsbPathRadio->isChecked()) {
-        cfg.serialDeviceMatchMode = "UsbPath";
-    } else if (m_serialTrackDeviceRadio && m_serialTrackDeviceRadio->isChecked()) {
-        cfg.serialDeviceMatchMode = "HardwareId";
-    } else {
-        cfg.serialDeviceMatchMode = "FixedPort";
-    }
-    if (m_serialStrictMatchCheck) {
-        cfg.serialRequireExactMatch = m_serialStrictMatchCheck->isChecked();
-    }
-    cfg.serialUsbPath = m_detectedUsbPath;
-    cfg.serialSerialNumber = m_detectedSerialNumber;
-    cfg.serialVendorId = m_detectedVendorId;
-    cfg.serialProductId = m_detectedProductId;
-    cfg.serialDescription = m_detectedDescription;
-    cfg.serialManufacturer = m_detectedManufacturer;
     if (m_serialBaudCombo) {
         cfg.baudRate = m_serialBaudCombo->currentText().toInt();
     }
@@ -663,28 +680,33 @@ SessionConfig SessionDialog::sessionConfig() const {
 }
 
 void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
-    if (!cfg.name.isEmpty()) {
+    m_config = cfg; // Keep internal config updated
+
+    if (!cfg.name.isEmpty() && m_nameEdit) {
         m_nameEdit->setText(cfg.name);
+    }
+    if (m_folderEdit) {
+        m_folderEdit->setText(cfg.folder);
     }
     if (!cfg.protocol.isEmpty() && m_protocolCombo) {
         m_protocolCombo->setCurrentText(cfg.protocol);
     }
-    if (!cfg.host.isEmpty()) {
+    if (!cfg.host.isEmpty() && m_hostEdit) {
         m_hostEdit->setText(cfg.host);
     }
-    if (cfg.port > 0) {
+    if (cfg.port > 0 && m_portSpin) {
         m_portSpin->setValue(cfg.port);
     }
-    if (!cfg.username.isEmpty()) {
+    if (!cfg.username.isEmpty() && m_userEdit) {
         m_userEdit->setText(cfg.username);
     }
-    if (!cfg.authType.isEmpty()) {
+    if (!cfg.authType.isEmpty() && m_authCombo) {
         m_authCombo->setCurrentText(cfg.authType);
     }
-    if (!cfg.keyPath.isEmpty()) {
+    if (!cfg.keyPath.isEmpty() && m_keyPathEdit) {
         m_keyPathEdit->setText(cfg.keyPath);
     }
-    if (!cfg.password.isEmpty()) {
+    if (!cfg.password.isEmpty() && m_passwordEdit) {
         m_passwordEdit->setText(cfg.password);
     }
     if (m_initialCommandEdit) {
@@ -692,33 +714,45 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
     }
 
     // Proxy & Bastion
-    int proxyIdx = m_proxyTypeCombo->findData(cfg.proxyType);
-    if (proxyIdx >= 0) {
-        m_proxyTypeCombo->setCurrentIndex(proxyIdx);
-    } else {
-        m_proxyTypeCombo->setCurrentIndex(0);
+    if (m_proxyTypeCombo) {
+        int proxyIdx = m_proxyTypeCombo->findData(cfg.proxyType);
+        if (proxyIdx >= 0) {
+            m_proxyTypeCombo->setCurrentIndex(proxyIdx);
+        } else {
+            m_proxyTypeCombo->setCurrentIndex(0);
+        }
+        if (m_proxyJumpEdit) m_proxyJumpEdit->setText(cfg.proxyJump);
+        if (m_proxyCommandEdit) m_proxyCommandEdit->setText(cfg.proxyCommand);
+        onProxyTypeChanged(m_proxyTypeCombo->currentIndex());
     }
-    m_proxyJumpEdit->setText(cfg.proxyJump);
-    m_proxyCommandEdit->setText(cfg.proxyCommand);
-    onProxyTypeChanged(m_proxyTypeCombo->currentIndex());
 
     // Advanced SSH & Config File
-    if (!cfg.customConfigFile.isEmpty()) {
+    if (m_customConfigFileEdit && !cfg.customConfigFile.isEmpty()) {
         m_customConfigFileEdit->setText(cfg.customConfigFile);
     }
-    if (!cfg.sshBinary.isEmpty()) {
+    if (m_sshBinaryEdit && !cfg.sshBinary.isEmpty()) {
         m_sshBinaryEdit->setText(cfg.sshBinary);
     }
-    m_forwardAgentCheck->setChecked(cfg.forwardAgent);
-    m_compressionCheck->setChecked(cfg.compression);
+    if (m_forwardAgentCheck) m_forwardAgentCheck->setChecked(cfg.forwardAgent);
+    if (m_compressionCheck) m_compressionCheck->setChecked(cfg.compression);
 
-    m_localForwardEdit->setText(!cfg.localForwards.isEmpty() ? cfg.localForwards.join(", ") : cfg.localForward);
-    m_remoteForwardEdit->setText(!cfg.remoteForwards.isEmpty() ? cfg.remoteForwards.join(", ") : cfg.remoteForward);
-    m_dynamicForwardEdit->setText(cfg.dynamicForward);
+    if (m_localForwardEdit) {
+        m_localForwardEdit->setText(!cfg.localForwards.isEmpty() ? cfg.localForwards.join(", ") : cfg.localForward);
+    }
+    if (m_remoteForwardEdit) {
+        m_remoteForwardEdit->setText(!cfg.remoteForwards.isEmpty() ? cfg.remoteForwards.join(", ") : cfg.remoteForward);
+    }
+    if (m_dynamicForwardEdit) {
+        m_dynamicForwardEdit->setText(cfg.dynamicForward);
+    }
 
-    if (!cfg.extraOptions.isEmpty()) {
+    if (m_extraOptionsEdit && !cfg.extraOptions.isEmpty()) {
         m_extraOptionsEdit->setPlainText(cfg.extraOptions.join('\n'));
     }
+
+    if (m_showGui2FaCheck) m_showGui2FaCheck->setChecked(cfg.showGui2FaPrompt);
+    if (m_totpSecretEdit) m_totpSecretEdit->setText(cfg.totpSecret);
+    if (m_autoSubmit2FaCheck) m_autoSubmit2FaCheck->setChecked(cfg.autoSubmit2Fa);
 
     // Serial
     m_detectedSerialNumber = cfg.serialSerialNumber;
@@ -739,19 +773,6 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
         m_serialStrictMatchCheck->setChecked(cfg.serialRequireExactMatch);
     }
 
-    if (m_serialPortCombo) {
-        // Try to match currently plugged device by hardware identity if possible
-        SerialResolutionResult res = SerialDeviceResolver::resolvePort(cfg);
-        QString targetPort = res.success ? res.resolvedPortName : cfg.portName;
-
-        int idx = m_serialPortCombo->findData(targetPort);
-        if (idx >= 0) {
-            m_serialPortCombo->setCurrentIndex(idx);
-        } else if (!targetPort.isEmpty()) {
-            m_serialPortCombo->setEditText(targetPort);
-        }
-        onSerialPortSelected(m_serialPortCombo->currentIndex());
-    }
     if (m_serialBaudCombo && cfg.baudRate > 0) {
         m_serialBaudCombo->setCurrentText(QString::number(cfg.baudRate));
     }
@@ -780,6 +801,8 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
         m_serialRtsCheck->setChecked(cfg.rtsOnOpen);
     }
 
+    refreshSerialPorts();
+
     // Local Shell
     if (m_localShellCombo) {
         m_localShellCombo->setCurrentText(cfg.localShell.isEmpty() ? LocalBackend::defaultShell() : cfg.localShell);
@@ -791,6 +814,7 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
         m_localWorkDirEdit->setText(cfg.workingDirectory.isEmpty() ? QDir::homePath() : cfg.workingDirectory);
     }
 
+    // Appearance
     if (!cfg.fontFamily.isEmpty() && cfg.fontFamily.compare("monospace", Qt::CaseInsensitive) != 0) {
         if (m_useDefaultFontCheck) m_useDefaultFontCheck->setChecked(false);
         if (m_fontCombo) m_fontCombo->setCurrentFont(QFont(cfg.fontFamily));
@@ -798,6 +822,24 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
     } else {
         if (m_useDefaultFontCheck) m_useDefaultFontCheck->setChecked(true);
     }
+    if (m_schemeCombo && !cfg.colorScheme.isEmpty()) {
+        m_schemeCombo->setCurrentText(cfg.colorScheme);
+    }
+    if (m_cursorShapeCombo && !cfg.cursorShape.isEmpty()) {
+        m_cursorShapeCombo->setCurrentText(cfg.cursorShape);
+    }
+    if (m_cursorBlinkCheck) {
+        m_cursorBlinkCheck->setChecked(cfg.cursorBlink);
+    }
+    if (m_scrollbackSpin && cfg.scrollbackLines > 0) {
+        m_scrollbackSpin->setValue(cfg.scrollbackLines);
+    }
+
+    // Logging
+    if (m_autoLogCheck) m_autoLogCheck->setChecked(cfg.autoLog);
+    if (m_logDirEdit) m_logDirEdit->setText(cfg.logDirectory);
+    if (m_logPatternEdit) m_logPatternEdit->setText(cfg.logFileNamePattern);
+    if (m_logModeCombo && !cfg.logMode.isEmpty()) m_logModeCombo->setCurrentText(cfg.logMode);
 
     onProtocolChanged(cfg.protocol.isEmpty() ? m_protocolCombo->currentText() : cfg.protocol);
 }
@@ -822,15 +864,60 @@ void SessionDialog::onProtocolChanged(const QString& protocol) {
 
 void SessionDialog::refreshSerialPorts() {
     if (!m_serialPortCombo) return;
-    QString current = m_serialPortCombo->currentData().toString();
-    if (current.isEmpty()) current = m_serialPortCombo->currentText();
+    QString currentData = m_serialPortCombo->currentData().toString();
+    QString currentText = m_serialPortCombo->currentText();
 
     m_serialPortCombo->blockSignals(true);
     m_serialPortCombo->clear();
 
     const auto ports = SerialBackend::availablePorts();
+
+    // Check if we have a saved serial session configuration
+    bool hasSavedSerial = (m_config.protocol == "Serial" || !m_config.portName.isEmpty() ||
+                           m_config.serialVendorId > 0 || !m_config.serialDescription.isEmpty());
+
+    int selectIndex = -1;
+    bool savedDeviceConnected = false;
+    QString resolvedPortName;
+
+    if (hasSavedSerial) {
+        SerialResolutionResult res = SerialDeviceResolver::resolvePort(m_config, ports);
+        if (res.success) {
+            savedDeviceConnected = true;
+            resolvedPortName = res.resolvedPortName;
+        }
+    }
+
+    // 1. If saved device is currently NOT connected, add it as a preserved entry at index 0
+    if (hasSavedSerial && !savedDeviceConnected) {
+        QString savedPort = m_config.portName.isEmpty() ? "Saved Device" : m_config.portName;
+        QString summary = SerialDeviceResolver::formatHardwareSummary(m_config);
+        QString label;
+        if (!summary.isEmpty()) {
+            label = QString("%1 — %2 (Disconnected)").arg(savedPort, summary);
+        } else {
+            label = QString("%1 (Disconnected)").arg(savedPort);
+        }
+
+        m_serialPortCombo->addItem(label, m_config.portName);
+        int idx = m_serialPortCombo->count() - 1;
+        m_serialPortCombo->setItemData(idx, m_config.serialSerialNumber.trimmed(), Qt::UserRole + 1);
+        m_serialPortCombo->setItemData(idx, m_config.serialVendorId, Qt::UserRole + 2);
+        m_serialPortCombo->setItemData(idx, m_config.serialProductId, Qt::UserRole + 3);
+        m_serialPortCombo->setItemData(idx, m_config.serialDescription.trimmed(), Qt::UserRole + 4);
+        m_serialPortCombo->setItemData(idx, m_config.serialManufacturer.trimmed(), Qt::UserRole + 5);
+        m_serialPortCombo->setItemData(idx, m_config.serialUsbPath.trimmed(), Qt::UserRole + 6);
+        m_serialPortCombo->setItemData(idx, true, Qt::UserRole + 7); // isDisconnectedSavedDevice flag
+
+        selectIndex = idx;
+    }
+
+    // 2. Add all currently connected ports
     for (const auto& info : ports) {
         QString label = SerialDeviceResolver::formatPortDisplay(info);
+        if (savedDeviceConnected && (info.portName() == resolvedPortName || info.systemLocation() == resolvedPortName)) {
+            label += " [Saved Device]";
+        }
         m_serialPortCombo->addItem(label, info.portName());
         int idx = m_serialPortCombo->count() - 1;
         m_serialPortCombo->setItemData(idx, info.serialNumber().trimmed(), Qt::UserRole + 1);
@@ -839,14 +926,22 @@ void SessionDialog::refreshSerialPorts() {
         m_serialPortCombo->setItemData(idx, info.description().trimmed(), Qt::UserRole + 4);
         m_serialPortCombo->setItemData(idx, info.manufacturer().trimmed(), Qt::UserRole + 5);
         m_serialPortCombo->setItemData(idx, SerialDeviceResolver::getUsbPathForPort(info.portName()), Qt::UserRole + 6);
+        m_serialPortCombo->setItemData(idx, false, Qt::UserRole + 7); // connected
+
+        if (savedDeviceConnected && (info.portName() == resolvedPortName || info.systemLocation() == resolvedPortName)) {
+            selectIndex = idx;
+        }
     }
+
     m_serialPortCombo->blockSignals(false);
 
-    int idx = m_serialPortCombo->findData(current);
-    if (idx >= 0) {
-        m_serialPortCombo->setCurrentIndex(idx);
-    } else if (!current.isEmpty()) {
-        m_serialPortCombo->setEditText(current);
+    // 3. Selection resolution:
+    if (!currentData.isEmpty() && m_serialPortCombo->findData(currentData) >= 0) {
+        m_serialPortCombo->setCurrentIndex(m_serialPortCombo->findData(currentData));
+    } else if (selectIndex >= 0) {
+        m_serialPortCombo->setCurrentIndex(selectIndex);
+    } else if (m_serialPortCombo->count() > 0) {
+        m_serialPortCombo->setCurrentIndex(0);
     }
 
     onSerialPortSelected(m_serialPortCombo->currentIndex());
@@ -859,6 +954,8 @@ void SessionDialog::onSerialPortSelected(int index) {
         }
         return;
     }
+
+    bool isDisconnectedSaved = m_serialPortCombo->itemData(index, Qt::UserRole + 7).toBool();
 
     m_detectedSerialNumber = m_serialPortCombo->itemData(index, Qt::UserRole + 1).toString();
     m_detectedVendorId = m_serialPortCombo->itemData(index, Qt::UserRole + 2).toInt();
@@ -884,6 +981,13 @@ void SessionDialog::onSerialPortSelected(int index) {
 
     if (m_serialDeviceInfoLabel) {
         QStringList lines;
+
+        if (isDisconnectedSaved) {
+            lines << "<b>Status:</b> <span style='color:#f59e0b;'>● Saved Device (Currently Disconnected)</span>";
+        } else {
+            lines << "<b>Status:</b> <span style='color:#22c55e;'>● Connected</span>";
+        }
+
         QString name = !m_detectedDescription.isEmpty() ? m_detectedDescription : "USB Serial Device";
         if (!m_detectedManufacturer.isEmpty()) {
             name = QString("%1 (%2)").arg(name, m_detectedManufacturer);
@@ -912,17 +1016,21 @@ void SessionDialog::onSerialPortSelected(int index) {
             lines << idParts.join(" &nbsp;|&nbsp; ");
         }
 
-        if (hasDuplicateSn || isGenericSn) {
+        if (isDisconnectedSaved) {
+            lines << "<span style='color:#38bdf8;'>ℹ Saved device configuration is preserved. Saving will keep all existing hardware bindings.</span>";
+        } else if (hasDuplicateSn || isGenericSn) {
             lines << "<span style='color:#38bdf8;'>ℹ Non-unique or generic S/N detected. 'Track by Physical USB Port' is recommended.</span>";
         }
 
         m_serialDeviceInfoLabel->setText(lines.join("<br>"));
     }
 
-    // Auto-select mode recommendation based on hardware
-    if (hasDuplicateSn || isGenericSn) {
-        if (m_serialUsbPathRadio && !m_serialFixedPortRadio->isChecked() && m_config.serialDeviceMatchMode.isEmpty()) {
-            m_serialUsbPathRadio->setChecked(true);
+    // Auto-select mode recommendation ONLY for a new unsaved session where mode wasn't set yet
+    if (m_config.serialDeviceMatchMode.isEmpty()) {
+        if (hasDuplicateSn || isGenericSn) {
+            if (m_serialUsbPathRadio && !m_serialFixedPortRadio->isChecked()) {
+                m_serialUsbPathRadio->setChecked(true);
+            }
         }
     }
 }
