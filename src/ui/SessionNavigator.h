@@ -28,9 +28,13 @@ signals:
     void folderDropped(const QString& folderPath, const QString& targetFolder);
 
 protected:
+    void startDrag(Qt::DropActions supportedActions) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dragMoveEvent(QDragMoveEvent* event) override;
     void dropEvent(QDropEvent* event) override;
+
+private:
+    QTreeWidgetItem* m_draggedItem = nullptr;
 };
 
 class SessionNavigator : public QWidget {

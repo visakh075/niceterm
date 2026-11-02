@@ -42,7 +42,8 @@ void SessionUnlockDialog::setupUi() {
     titleLabel->setFont(titleFont);
 
     QFileInfo fi(m_filePath);
-    auto descLabel = new QLabel(QString("Enter the passphrase to unlock and load sessions from:\n<b>%1</b>").arg(fi.fileName()), this);
+    auto descLabel = new QLabel(QString("Enter the passphrase to unlock and load sessions from:<br><b>%1</b>").arg(fi.fileName()), this);
+    descLabel->setTextFormat(Qt::RichText);
     descLabel->setWordWrap(true);
     descLabel->setStyleSheet(Theme::statusBarMutedStyle());
 

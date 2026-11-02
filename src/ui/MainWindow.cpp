@@ -608,6 +608,9 @@ bool MainWindow::initSessionConfig() {
     }
 
     updateWindowTitle();
+    if (m_navigator) {
+        m_navigator->refreshTree();
+    }
     return true;
 }
 
@@ -739,6 +742,7 @@ void MainWindow::onSessionSecurityTriggered() {
 
     auto statusLabel = new QLabel(QString("Current Status: <b>%1</b>")
         .arg(isLocked ? "Password Protected (Locked)" : "Plain JSON (Unlocked)"), &secDlg);
+    statusLabel->setTextFormat(Qt::RichText);
     layout->addWidget(statusLabel);
 
     auto form = new QFormLayout();

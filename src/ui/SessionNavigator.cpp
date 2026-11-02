@@ -19,6 +19,8 @@
 #include <QDropEvent>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
+#include <QDrag>
+#include <QTimer>
 #include <QSet>
 
 namespace NiceTerm {
@@ -38,9 +40,27 @@ SessionTreeWidget::SessionTreeWidget(QWidget* parent)
     setDragEnabled(true);
     setAcceptDrops(true);
     setDropIndicatorShown(true);
-    setDragDropMode(QAbstractItemView::InternalMove);
-    setDefaultDropAction(Qt::MoveAction);
+    setDragDropMode(QAbstractItemView::DragDrop);
+    setDefaultDropAction(Qt::CopyAction);
     setEditTriggers(QAbstractItemView::EditKeyPressed);
+}
+
+void SessionTreeWidget::startDrag(Qt::DropActions supportedActions) {
+    Q_UNUSED(supportedActions);
+    auto items = selectedItems();
+    if (items.isEmpty()) {
+        auto item = currentItem();
+        if (item) items.append(item);
+    }
+    if (items.isEmpty()) return;
+
+    m_draggedItem = items.first();
+    auto drag = new QDrag(this);
+    drag->setMimeData(model()->mimeData(selectedIndexes()));
+    drag->setPixmap(m_draggedItem->icon(0).pixmap(16, 16));
+
+    drag->exec(Qt::CopyAction);
+    m_draggedItem = nullptr;
 }
 
 void SessionTreeWidget::dragEnterEvent(QDragEnterEvent* event) {
@@ -57,7 +77,7 @@ void SessionTreeWidget::dragMoveEvent(QDragMoveEvent* event) {
         return;
     }
 
-    auto draggedItem = currentItem();
+    auto draggedItem = m_draggedItem ? m_draggedItem : currentItem();
     if (!draggedItem) {
         event->ignore();
         return;
@@ -94,7 +114,7 @@ void SessionTreeWidget::dropEvent(QDropEvent* event) {
         return;
     }
 
-    auto draggedItem = currentItem();
+    auto draggedItem = m_draggedItem ? m_draggedItem : currentItem();
     if (!draggedItem) {
         event->ignore();
         return;
@@ -125,11 +145,15 @@ void SessionTreeWidget::dropEvent(QDropEvent* event) {
 
     event->accept();
 
-    if (draggedType == ItemType_Session) {
-        emit sessionDropped(draggedIdOrPath, targetFolder);
-    } else if (draggedType == ItemType_Folder) {
-        emit folderDropped(draggedIdOrPath, targetFolder);
-    }
+    // Defer signal emission so Qt completely finishes the drag event loop
+    // before ConfigManager updates and rebuilds the tree
+    QTimer::singleShot(0, this, [this, draggedType, draggedIdOrPath, targetFolder]() {
+        if (draggedType == ItemType_Session) {
+            emit sessionDropped(draggedIdOrPath, targetFolder);
+        } else if (draggedType == ItemType_Folder) {
+            emit folderDropped(draggedIdOrPath, targetFolder);
+        }
+    });
 }
 
 // ============================================================================
@@ -274,15 +298,12 @@ void SessionNavigator::refreshTree() {
             if (!folderItems.contains(currentPath)) {
                 auto folderItem = new QTreeWidgetItem(parentItem ? parentItem : m_treeWidget->invisibleRootItem());
                 folderItem->setText(0, part);
-                folderItem->setIcon(0, IconHelper::folderIcon());
                 folderItem->setData(0, Qt::UserRole, currentPath);
                 folderItem->setData(0, Qt::UserRole + 1, ItemType_Folder);
                 folderItem->setFlags(folderItem->flags() | Qt::ItemIsEditable | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled);
-                if (!hasPreviousItems || expandedFolders.contains(currentPath)) {
-                    folderItem->setExpanded(true);
-                } else {
-                    folderItem->setExpanded(false);
-                }
+                bool isExp = (!hasPreviousItems || expandedFolders.contains(currentPath));
+                folderItem->setExpanded(isExp);
+                folderItem->setIcon(0, isExp ? IconHelper::folderOpenIcon() : IconHelper::folderIcon());
                 folderItems[currentPath] = folderItem;
             }
             parentItem = folderItems[currentPath];
@@ -400,7 +421,7 @@ void SessionNavigator::onFilterTextChanged(const QString& filter) {
 
         bool visible = match || hasVisibleChild;
         item->setHidden(!visible);
-        if (visible && hasVisibleChild) {
+        if (!q.isEmpty() && visible && hasVisibleChild) {
             item->setExpanded(true);
         }
         return visible;
@@ -520,7 +541,9 @@ void SessionNavigator::onAddSessionTriggered(const QString& targetFolder) {
 
     SessionDialog dlg(cfg, this);
     if (dlg.exec() == QDialog::Accepted) {
-        ConfigManager::instance().addSession(dlg.sessionConfig());
+        auto newCfg = dlg.sessionConfig();
+        ConfigManager::instance().addSession(newCfg);
+        selectSession(newCfg.id);
     }
 }
 
@@ -658,60 +681,59 @@ void SessionNavigator::onItemChanged(QTreeWidgetItem* item, int column) {
 
     int type = item->data(0, Qt::UserRole + 1).toInt();
     QString newText = item->text(0).trimmed();
-    auto& cm = ConfigManager::instance();
+    QString idOrPath = item->data(0, Qt::UserRole).toString();
 
-    if (type == ItemType_Session) {
-        QString id = item->data(0, Qt::UserRole).toString();
-        SessionConfig cfg = cm.getSession(id);
-        if (cfg.id.isEmpty()) return;
+    // Defer the model update to the next event loop iteration so Qt's inline editor
+    // completes its commitData and closeEditor cleanly before the tree is refreshed.
+    QTimer::singleShot(0, this, [this, type, newText, idOrPath]() {
+        auto& cm = ConfigManager::instance();
 
-        if (newText.isEmpty()) {
-            m_isRefreshing = true;
-            item->setText(0, cfg.name);
-            m_isRefreshing = false;
-            return;
-        }
+        if (type == ItemType_Session) {
+            SessionConfig cfg = cm.getSession(idOrPath);
+            if (cfg.id.isEmpty()) return;
 
-        if (newText != cfg.name) {
-            cm.renameSession(id, newText);
-        }
-    } else if (type == ItemType_Folder) {
-        QString oldPath = item->data(0, Qt::UserRole).toString();
-        QString lastPart = oldPath.split('/', Qt::SkipEmptyParts).last();
-
-        if (newText.isEmpty() || newText.contains('/') || newText.contains('\\')) {
-            m_isRefreshing = true;
-            item->setText(0, lastPart);
-            m_isRefreshing = false;
-            if (newText.contains('/') || newText.contains('\\')) {
-                QMessageBox::warning(this, "Invalid Folder Name", "Folder name cannot contain '/' or '\\'.");
+            if (newText.isEmpty()) {
+                refreshTree();
+                return;
             }
-            return;
-        }
 
-        if (newText == lastPart) {
-            return;
-        }
+            if (newText != cfg.name) {
+                cm.renameSession(idOrPath, newText);
+                selectSession(idOrPath);
+            }
+        } else if (type == ItemType_Folder) {
+            QString lastPart = idOrPath.split('/', Qt::SkipEmptyParts).last();
 
-        QString parentPath;
-        int lastSlash = oldPath.lastIndexOf('/');
-        if (lastSlash != -1) {
-            parentPath = oldPath.left(lastSlash);
-        }
-        QString newPath = parentPath.isEmpty() ? newText : (parentPath + "/" + newText);
+            if (newText.isEmpty() || newText.contains('/') || newText.contains('\\')) {
+                if (newText.contains('/') || newText.contains('\\')) {
+                    QMessageBox::warning(this, "Invalid Folder Name", "Folder name cannot contain '/' or '\\'.");
+                }
+                refreshTree();
+                return;
+            }
 
-        if (cm.folders().contains(newPath)) {
-            QMessageBox::warning(this, "Folder Exists", QString("A folder named '%1' already exists here.").arg(newText));
-            m_isRefreshing = true;
-            item->setText(0, lastPart);
-            m_isRefreshing = false;
-            return;
-        }
+            if (newText == lastPart) {
+                return;
+            }
 
-        if (cm.renameFolder(oldPath, newPath)) {
-            selectFolder(newPath);
+            QString parentPath;
+            int lastSlash = idOrPath.lastIndexOf('/');
+            if (lastSlash != -1) {
+                parentPath = idOrPath.left(lastSlash);
+            }
+            QString newPath = parentPath.isEmpty() ? newText : (parentPath + "/" + newText);
+
+            if (cm.folders().contains(newPath)) {
+                QMessageBox::warning(this, "Folder Exists", QString("A folder named '%1' already exists here.").arg(newText));
+                refreshTree();
+                return;
+            }
+
+            if (cm.renameFolder(idOrPath, newPath)) {
+                selectFolder(newPath);
+            }
         }
-    }
+    });
 }
 
 void SessionNavigator::onMoveSelected() {
@@ -883,6 +905,7 @@ void SessionNavigator::selectFolder(const QString& folderPath) {
             p->setExpanded(true);
             p = p->parent();
         }
+        item->setExpanded(true);
         m_treeWidget->setCurrentItem(item);
         m_treeWidget->scrollToItem(item);
     }
