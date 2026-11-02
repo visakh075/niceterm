@@ -49,7 +49,8 @@ struct SessionConfig {
 
     // Serial settings
     QString portName = "";
-    QString serialDeviceMatchMode = "HardwareId"; // "HardwareId" (Smart auto-resolve) or "FixedPort"
+    QString serialDeviceMatchMode = "HardwareId"; // "HardwareId", "UsbPath", "FixedPort"
+    QString serialUsbPath = "";                   // Physical USB topology / by-path (e.g. "pci-0000:00:14.0-usb-0:11.1.1:1.0-port0" or "11.1.1")
     QString serialSerialNumber = "";              // e.g. "A50285BI" or unique chip ID
     int serialVendorId = 0;                       // e.g. 0x0403 (FTDI)
     int serialProductId = 0;                      // e.g. 0x6001 (FT232R)
@@ -203,6 +204,7 @@ struct SessionConfig {
         // Serial
         obj["portName"] = portName;
         obj["serialDeviceMatchMode"] = serialDeviceMatchMode;
+        obj["serialUsbPath"] = serialUsbPath;
         obj["serialSerialNumber"] = serialSerialNumber;
         obj["serialVendorId"] = serialVendorId;
         obj["serialProductId"] = serialProductId;
@@ -328,6 +330,7 @@ struct SessionConfig {
 
         if (dataObj.contains("portName")) cfg.portName = dataObj["portName"].toString();
         if (dataObj.contains("serialDeviceMatchMode")) cfg.serialDeviceMatchMode = dataObj["serialDeviceMatchMode"].toString("HardwareId");
+        if (dataObj.contains("serialUsbPath")) cfg.serialUsbPath = dataObj["serialUsbPath"].toString();
         if (dataObj.contains("serialSerialNumber")) cfg.serialSerialNumber = dataObj["serialSerialNumber"].toString();
         if (dataObj.contains("serialVendorId")) cfg.serialVendorId = dataObj["serialVendorId"].toInt(0);
         if (dataObj.contains("serialProductId")) cfg.serialProductId = dataObj["serialProductId"].toInt(0);

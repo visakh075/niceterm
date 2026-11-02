@@ -75,7 +75,10 @@ void SerialBackend::connectSession(const SessionConfig& config) {
     else if (m_config.parity.startsWith("S", Qt::CaseInsensitive)) parityChar = "S";
 
     QString resolvedNote;
-    if (res.reason == SerialMatchReason::ExactSerialNumber && !m_config.serialSerialNumber.isEmpty()) {
+    if (res.reason == SerialMatchReason::UsbPhysicalPath) {
+        QString loc = SerialDeviceResolver::cleanUsbLocation(m_config.serialUsbPath);
+        resolvedNote = QString(" (matched USB Port %1)").arg(loc.isEmpty() ? m_config.serialUsbPath : loc);
+    } else if (res.reason == SerialMatchReason::ExactSerialNumber && !m_config.serialSerialNumber.isEmpty()) {
         resolvedNote = QString(" (matched device S/N: %1)").arg(m_config.serialSerialNumber);
     } else if ((res.reason == SerialMatchReason::VidPidAndDescription || res.reason == SerialMatchReason::VidPidOnly) && !res.deviceTitle.isEmpty()) {
         resolvedNote = QString(" (matched device: %1)").arg(res.deviceTitle);

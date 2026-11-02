@@ -18,6 +18,8 @@ private slots:
     void testSerialDeviceResolverFixedPort();
     void testSerialDeviceResolverMissingDeviceDiagnostic();
     void testSerialDeviceResolverFormatters();
+    void testSerialUsbPathResolution();
+    void testGenericSerialNumberDetection();
     void testSerialBackendParsers();
     void testAvailablePorts();
     void testSerialBackendErrorOnInvalidPort();
@@ -93,7 +95,8 @@ void TestSerial::testSessionConfigDeviceIdentificationSerialization() {
     cfg.name = "FTDI UART Adapter";
     cfg.protocol = "Serial";
     cfg.portName = "ttyUSB0";
-    cfg.serialDeviceMatchMode = "HardwareId";
+    cfg.serialDeviceMatchMode = "UsbPath";
+    cfg.serialUsbPath = "pci-0000:00:14.0-usb-0:11.1.1:1.0-port0";
     cfg.serialSerialNumber = "A50285BI";
     cfg.serialVendorId = 0x0403;
     cfg.serialProductId = 0x6001;
@@ -103,7 +106,8 @@ void TestSerial::testSessionConfigDeviceIdentificationSerialization() {
     QJsonObject json = cfg.toJson(false);
     SessionConfig parsed = SessionConfig::fromJson(json);
 
-    QCOMPARE(parsed.serialDeviceMatchMode, QString("HardwareId"));
+    QCOMPARE(parsed.serialDeviceMatchMode, QString("UsbPath"));
+    QCOMPARE(parsed.serialUsbPath, QString("pci-0000:00:14.0-usb-0:11.1.1:1.0-port0"));
     QCOMPARE(parsed.serialSerialNumber, QString("A50285BI"));
     QCOMPARE(parsed.serialVendorId, 0x0403);
     QCOMPARE(parsed.serialProductId, 0x6001);
@@ -153,6 +157,27 @@ void TestSerial::testSerialDeviceResolverFormatters() {
     QString summary = SerialDeviceResolver::formatHardwareSummary(cfg);
     QVERIFY(summary.contains("CP2102 USB Bridge"));
     QVERIFY(summary.contains("S/N: 0001"));
+}
+
+void TestSerial::testSerialUsbPathResolution() {
+    QString loc1 = SerialDeviceResolver::cleanUsbLocation("pci-0000:00:14.0-usb-0:11.1.1:1.0-port0");
+    QCOMPARE(loc1, QString("11.1.1"));
+
+    QString loc2 = SerialDeviceResolver::cleanUsbLocation("pci-0000:00:14.0-usbv2-0:11.2:1.0-port0");
+    QCOMPARE(loc2, QString("11.2"));
+
+    QString loc3 = SerialDeviceResolver::cleanUsbLocation("1-11.1.1:1.0");
+    QCOMPARE(loc3, QString("1-11.1.1"));
+}
+
+void TestSerial::testGenericSerialNumberDetection() {
+    QVERIFY(SerialDeviceResolver::isGenericSerialNumber("0001"));
+    QVERIFY(SerialDeviceResolver::isGenericSerialNumber("123456"));
+    QVERIFY(SerialDeviceResolver::isGenericSerialNumber("0"));
+    QVERIFY(SerialDeviceResolver::isGenericSerialNumber(""));
+
+    QVERIFY(!SerialDeviceResolver::isGenericSerialNumber("A50285BI"));
+    QVERIFY(!SerialDeviceResolver::isGenericSerialNumber("E6614103E7233E35"));
 }
 
 void TestSerial::testSerialBackendParsers() {

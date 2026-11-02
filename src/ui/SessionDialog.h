@@ -71,8 +71,10 @@ private:
     QGroupBox* m_serialGroup = nullptr;
     QComboBox* m_serialPortCombo = nullptr;
     QLabel* m_serialDeviceInfoLabel = nullptr;
+    QRadioButton* m_serialUsbPathRadio = nullptr;
     QRadioButton* m_serialTrackDeviceRadio = nullptr;
     QRadioButton* m_serialFixedPortRadio = nullptr;
+    QString m_detectedUsbPath;
     QString m_detectedSerialNumber;
     int m_detectedVendorId = 0;
     int m_detectedProductId = 0;

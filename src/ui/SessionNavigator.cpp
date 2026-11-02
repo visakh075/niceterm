@@ -5,6 +5,7 @@
 #include "Theme.h"
 #include "../core/ConfigManager.h"
 #include "../backend/SshConfigParser.h"
+#include "../backend/SerialDeviceResolver.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QToolButton>
@@ -322,6 +323,10 @@ void SessionNavigator::refreshTree() {
         item->setFlags(item->flags() | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
         if (s.protocol == "Serial") {
             QString devInfo = s.serialDescription;
+            QString cleanLoc = SerialDeviceResolver::cleanUsbLocation(s.serialUsbPath);
+            if (!cleanLoc.isEmpty()) {
+                devInfo += QString(" [USB Port: %1]").arg(cleanLoc);
+            }
             if (!s.serialSerialNumber.isEmpty()) {
                 devInfo += QString(" (S/N: %1)").arg(s.serialSerialNumber);
             }
