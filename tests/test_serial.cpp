@@ -1,5 +1,6 @@
 #include <QtTest>
 #include "../src/backend/SerialBackend.h"
+#include "../src/backend/SerialDeviceResolver.h"
 #include "../src/backend/LocalBackend.h"
 #include "../src/core/SessionConfig.h"
 #include "Version.h"
@@ -13,6 +14,10 @@ private slots:
     void testVersionMacros();
     void testSessionConfigSerialSerialization();
     void testSessionConfigSerialDefaults();
+    void testSessionConfigDeviceIdentificationSerialization();
+    void testSerialDeviceResolverFixedPort();
+    void testSerialDeviceResolverMissingDeviceDiagnostic();
+    void testSerialDeviceResolverFormatters();
     void testSerialBackendParsers();
     void testAvailablePorts();
     void testSerialBackendErrorOnInvalidPort();
@@ -77,6 +82,77 @@ void TestSerial::testSessionConfigSerialDefaults() {
     QCOMPARE(cfg.newlineRx, QString("LF"));
     QCOMPARE(cfg.dtrOnOpen, true);
     QCOMPARE(cfg.rtsOnOpen, true);
+    QCOMPARE(cfg.serialDeviceMatchMode, QString("HardwareId"));
+    QCOMPARE(cfg.serialSerialNumber, QString(""));
+    QCOMPARE(cfg.serialVendorId, 0);
+    QCOMPARE(cfg.serialProductId, 0);
+}
+
+void TestSerial::testSessionConfigDeviceIdentificationSerialization() {
+    SessionConfig cfg;
+    cfg.name = "FTDI UART Adapter";
+    cfg.protocol = "Serial";
+    cfg.portName = "ttyUSB0";
+    cfg.serialDeviceMatchMode = "HardwareId";
+    cfg.serialSerialNumber = "A50285BI";
+    cfg.serialVendorId = 0x0403;
+    cfg.serialProductId = 0x6001;
+    cfg.serialDescription = "FT232R USB UART";
+    cfg.serialManufacturer = "FTDI";
+
+    QJsonObject json = cfg.toJson(false);
+    SessionConfig parsed = SessionConfig::fromJson(json);
+
+    QCOMPARE(parsed.serialDeviceMatchMode, QString("HardwareId"));
+    QCOMPARE(parsed.serialSerialNumber, QString("A50285BI"));
+    QCOMPARE(parsed.serialVendorId, 0x0403);
+    QCOMPARE(parsed.serialProductId, 0x6001);
+    QCOMPARE(parsed.serialDescription, QString("FT232R USB UART"));
+    QCOMPARE(parsed.serialManufacturer, QString("FTDI"));
+}
+
+void TestSerial::testSerialDeviceResolverFixedPort() {
+    SessionConfig cfg;
+    cfg.serialDeviceMatchMode = "FixedPort";
+    cfg.portName = "COM99";
+
+    // Pass empty port list
+    QList<QSerialPortInfo> ports;
+    SerialResolutionResult res = SerialDeviceResolver::resolvePort(cfg, ports);
+
+    QCOMPARE(res.resolvedPortName, QString("COM99"));
+    QCOMPARE(res.reason, SerialMatchReason::FixedPort);
+    QVERIFY(!res.success); // COM99 was not in the ports list
+}
+
+void TestSerial::testSerialDeviceResolverMissingDeviceDiagnostic() {
+    SessionConfig cfg;
+    cfg.serialDeviceMatchMode = "HardwareId";
+    cfg.serialSerialNumber = "NON_EXISTENT_SN_12345";
+    cfg.serialVendorId = 0x1234;
+    cfg.serialProductId = 0x5678;
+    cfg.serialDescription = "Widget Pro";
+    cfg.portName = "COM3";
+
+    QList<QSerialPortInfo> ports;
+    SerialResolutionResult res = SerialDeviceResolver::resolvePort(cfg, ports);
+
+    QVERIFY(!res.success);
+    QCOMPARE(res.reason, SerialMatchReason::NotFound);
+    QVERIFY(res.diagnosticMessage.contains("Widget Pro"));
+    QVERIFY(res.diagnosticMessage.contains("NON_EXISTENT_SN_12345"));
+}
+
+void TestSerial::testSerialDeviceResolverFormatters() {
+    SessionConfig cfg;
+    cfg.serialDescription = "CP2102 USB Bridge";
+    cfg.serialSerialNumber = "0001";
+    cfg.serialVendorId = 0x10C4;
+    cfg.serialProductId = 0xEA60;
+
+    QString summary = SerialDeviceResolver::formatHardwareSummary(cfg);
+    QVERIFY(summary.contains("CP2102 USB Bridge"));
+    QVERIFY(summary.contains("S/N: 0001"));
 }
 
 void TestSerial::testSerialBackendParsers() {

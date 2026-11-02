@@ -1,4 +1,5 @@
 #include "SerialBackend.h"
+#include "SerialDeviceResolver.h"
 #include <QDebug>
 
 namespace NiceTerm {
@@ -18,9 +19,20 @@ void SerialBackend::connectSession(const SessionConfig& config) {
         m_serialPort = nullptr;
     }
 
+    // Resolve port using SerialDeviceResolver
+    SerialResolutionResult res = SerialDeviceResolver::resolvePort(m_config);
+    if (!res.success) {
+        QString err = res.diagnosticMessage.isEmpty()
+            ? QString("Target serial device was not found.")
+            : res.diagnosticMessage;
+        emit errorOccurred(err);
+        emit disconnected(err);
+        return;
+    }
+
     m_serialPort = new QSerialPort(this);
 
-    QString port = m_config.portName.trimmed();
+    QString port = res.resolvedPortName.trimmed();
     if (port.isEmpty()) {
 #ifdef Q_OS_WIN
         port = "COM1";
@@ -28,6 +40,7 @@ void SerialBackend::connectSession(const SessionConfig& config) {
         port = "/dev/ttyUSB0";
 #endif
     }
+    m_config.portName = port; // Update active port
     m_serialPort->setPortName(port);
 
     // Apply baud rate (handles both standard enum and custom integer baud rates)
@@ -61,8 +74,15 @@ void SerialBackend::connectSession(const SessionConfig& config) {
     else if (m_config.parity.startsWith("M", Qt::CaseInsensitive)) parityChar = "M";
     else if (m_config.parity.startsWith("S", Qt::CaseInsensitive)) parityChar = "S";
 
-    QString connMsg = QString("\r\n[Connected to %1 (%2 baud, %3%4%5)]\r\n\r\n")
-        .arg(port)
+    QString resolvedNote;
+    if (res.reason == SerialMatchReason::ExactSerialNumber && !m_config.serialSerialNumber.isEmpty()) {
+        resolvedNote = QString(" (matched device S/N: %1)").arg(m_config.serialSerialNumber);
+    } else if ((res.reason == SerialMatchReason::VidPidAndDescription || res.reason == SerialMatchReason::VidPidOnly) && !res.deviceTitle.isEmpty()) {
+        resolvedNote = QString(" (matched device: %1)").arg(res.deviceTitle);
+    }
+
+    QString connMsg = QString("\r\n[Connected to %1%2 — %3 baud, %4%5%6]\r\n\r\n")
+        .arg(port, resolvedNote)
         .arg(m_config.baudRate > 0 ? m_config.baudRate : 115200)
         .arg(m_config.dataBits)
         .arg(parityChar)
@@ -127,7 +147,10 @@ QString SerialBackend::statusString() const {
     if (!isConnected()) {
         return "Disconnected";
     }
-    return QString("Serial: %1 (%2)").arg(m_config.portName).arg(m_config.baudRate);
+    QString title = !m_config.serialDescription.isEmpty()
+        ? m_config.serialDescription
+        : m_config.portName;
+    return QString("%1 (%2) — %3 baud").arg(title, m_config.portName).arg(m_config.baudRate);
 }
 
 void SerialBackend::sendBreak(int durationMs) {

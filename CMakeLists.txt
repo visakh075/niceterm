@@ -65,6 +65,8 @@ set(NICETERM_SOURCES
     src/backend/SshConfigParser.cpp
     src/backend/SerialBackend.h
     src/backend/SerialBackend.cpp
+    src/backend/SerialDeviceResolver.h
+    src/backend/SerialDeviceResolver.cpp
     src/backend/LocalBackend.h
     src/backend/LocalBackend.cpp
     src/logging/SessionLogger.h

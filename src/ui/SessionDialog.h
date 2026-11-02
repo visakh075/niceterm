@@ -7,6 +7,7 @@
 #include <QSpinBox>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QRadioButton>
 #include <QFontComboBox>
 #include <QPlainTextEdit>
 #include <QGroupBox>
@@ -31,6 +32,7 @@ private slots:
     void onTestTotpClicked();
     void onProtocolChanged(const QString& protocol);
     void refreshSerialPorts();
+    void onSerialPortSelected(int index);
     void browseWorkingDirectory();
 
 private:
@@ -68,6 +70,14 @@ private:
     // Serial Connection
     QGroupBox* m_serialGroup = nullptr;
     QComboBox* m_serialPortCombo = nullptr;
+    QLabel* m_serialDeviceInfoLabel = nullptr;
+    QRadioButton* m_serialTrackDeviceRadio = nullptr;
+    QRadioButton* m_serialFixedPortRadio = nullptr;
+    QString m_detectedSerialNumber;
+    int m_detectedVendorId = 0;
+    int m_detectedProductId = 0;
+    QString m_detectedDescription;
+    QString m_detectedManufacturer;
     QComboBox* m_serialBaudCombo = nullptr;
     QComboBox* m_serialDataBitsCombo = nullptr;
     QComboBox* m_serialParityCombo = nullptr;

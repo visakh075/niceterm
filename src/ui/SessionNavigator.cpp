@@ -321,8 +321,16 @@ void SessionNavigator::refreshTree() {
         item->setText(0, s.name);
         item->setFlags(item->flags() | Qt::ItemIsEditable | Qt::ItemIsDragEnabled);
         if (s.protocol == "Serial") {
-            item->setToolTip(0, QString("%1\nPort: %2 (%3 baud)\nProtocol: %4")
-                .arg(s.name, s.portName.isEmpty() ? "Default" : s.portName)
+            QString devInfo = s.serialDescription;
+            if (!s.serialSerialNumber.isEmpty()) {
+                devInfo += QString(" (S/N: %1)").arg(s.serialSerialNumber);
+            }
+            if (!devInfo.isEmpty()) {
+                devInfo = "\nDevice: " + devInfo;
+            }
+            item->setToolTip(0, QString("%1%2\nPort: %3 (%4 baud)\nProtocol: %5")
+                .arg(s.name, devInfo)
+                .arg(s.portName.isEmpty() ? "Auto-Detect" : s.portName)
                 .arg(s.baudRate)
                 .arg(s.protocol));
         } else if (s.protocol == "Local") {

@@ -49,6 +49,12 @@ struct SessionConfig {
 
     // Serial settings
     QString portName = "";
+    QString serialDeviceMatchMode = "HardwareId"; // "HardwareId" (Smart auto-resolve) or "FixedPort"
+    QString serialSerialNumber = "";              // e.g. "A50285BI" or unique chip ID
+    int serialVendorId = 0;                       // e.g. 0x0403 (FTDI)
+    int serialProductId = 0;                      // e.g. 0x6001 (FT232R)
+    QString serialDescription = "";               // e.g. "FT232R USB UART"
+    QString serialManufacturer = "";              // e.g. "FTDI"
     int baudRate = 115200;
     int dataBits = 8;
     QString parity = "None"; // "None", "Even", "Odd", "Mark", "Space"
@@ -196,6 +202,12 @@ struct SessionConfig {
 
         // Serial
         obj["portName"] = portName;
+        obj["serialDeviceMatchMode"] = serialDeviceMatchMode;
+        obj["serialSerialNumber"] = serialSerialNumber;
+        obj["serialVendorId"] = serialVendorId;
+        obj["serialProductId"] = serialProductId;
+        obj["serialDescription"] = serialDescription;
+        obj["serialManufacturer"] = serialManufacturer;
         obj["baudRate"] = baudRate;
         obj["dataBits"] = dataBits;
         obj["parity"] = parity;
@@ -315,6 +327,12 @@ struct SessionConfig {
         if (dataObj.contains("showGui2FaPrompt")) cfg.showGui2FaPrompt = dataObj["showGui2FaPrompt"].toBool(true);
 
         if (dataObj.contains("portName")) cfg.portName = dataObj["portName"].toString();
+        if (dataObj.contains("serialDeviceMatchMode")) cfg.serialDeviceMatchMode = dataObj["serialDeviceMatchMode"].toString("HardwareId");
+        if (dataObj.contains("serialSerialNumber")) cfg.serialSerialNumber = dataObj["serialSerialNumber"].toString();
+        if (dataObj.contains("serialVendorId")) cfg.serialVendorId = dataObj["serialVendorId"].toInt(0);
+        if (dataObj.contains("serialProductId")) cfg.serialProductId = dataObj["serialProductId"].toInt(0);
+        if (dataObj.contains("serialDescription")) cfg.serialDescription = dataObj["serialDescription"].toString();
+        if (dataObj.contains("serialManufacturer")) cfg.serialManufacturer = dataObj["serialManufacturer"].toString();
         if (dataObj.contains("baudRate")) cfg.baudRate = dataObj["baudRate"].toInt(115200);
         if (dataObj.contains("dataBits")) cfg.dataBits = dataObj["dataBits"].toInt(8);
         if (dataObj.contains("parity")) cfg.parity = dataObj["parity"].toString();

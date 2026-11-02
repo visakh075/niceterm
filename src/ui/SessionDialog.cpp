@@ -3,6 +3,7 @@
 #include "IconHelper.h"
 #include "../backend/SshConfigParser.h"
 #include "../backend/SerialBackend.h"
+#include "../backend/SerialDeviceResolver.h"
 #include "../backend/LocalBackend.h"
 #include "../core/TotpGenerator.h"
 #include <QTabWidget>
@@ -11,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QDialogButtonBox>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QFileInfo>
@@ -139,8 +141,25 @@ void SessionDialog::setupUi() {
     m_serialPortCombo->setEditable(true);
     auto refreshPortsBtn = new QPushButton("Refresh", m_serialGroup);
     connect(refreshPortsBtn, &QPushButton::clicked, this, &SessionDialog::refreshSerialPorts);
+    connect(m_serialPortCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SessionDialog::onSerialPortSelected);
     portLayout->addWidget(m_serialPortCombo, 1);
     portLayout->addWidget(refreshPortsBtn);
+
+    m_serialDeviceInfoLabel = new QLabel(m_serialGroup);
+    m_serialDeviceInfoLabel->setStyleSheet(QString("font-size: 11px; color: %1; padding: 4px 6px; background: %2; border-radius: 4px;")
+        .arg(Theme::colors().textMuted, Theme::colors().bgSurface));
+    m_serialDeviceInfoLabel->setWordWrap(true);
+    m_serialDeviceInfoLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+    auto bindModeLayout = new QHBoxLayout();
+    m_serialTrackDeviceRadio = new QRadioButton("Track by Hardware ID & S/N (Auto-detect if port moves)", m_serialGroup);
+    m_serialFixedPortRadio = new QRadioButton("Lock to fixed port name", m_serialGroup);
+    m_serialTrackDeviceRadio->setToolTip("Automatically searches for and connects to this physical device even if the USB port changes (e.g. ttyUSB0 -> ttyUSB1 or COM3 -> COM5).");
+    m_serialFixedPortRadio->setToolTip("Always connects to the exact port name specified above, ignoring hardware descriptors.");
+    m_serialTrackDeviceRadio->setChecked(true);
+    bindModeLayout->addWidget(m_serialTrackDeviceRadio);
+    bindModeLayout->addWidget(m_serialFixedPortRadio);
+    bindModeLayout->addStretch();
 
     m_serialBaudCombo = new QComboBox(m_serialGroup);
     m_serialBaudCombo->setEditable(true);
@@ -179,6 +198,8 @@ void SessionDialog::setupUi() {
     lineSignalsLayout->addWidget(m_serialRtsCheck);
 
     serialForm->addRow("Serial Port:", portLayout);
+    serialForm->addRow("Device Info:", m_serialDeviceInfoLabel);
+    serialForm->addRow("Binding Mode:", bindModeLayout);
     serialForm->addRow("Baud Rate:", m_serialBaudCombo);
     serialForm->addRow("Data Bits:", m_serialDataBitsCombo);
     serialForm->addRow("Parity:", m_serialParityCombo);
@@ -538,6 +559,13 @@ SessionConfig SessionDialog::sessionConfig() const {
         }
         cfg.portName = port;
     }
+    cfg.serialDeviceMatchMode = (m_serialFixedPortRadio && m_serialFixedPortRadio->isChecked())
+        ? "FixedPort" : "HardwareId";
+    cfg.serialSerialNumber = m_detectedSerialNumber;
+    cfg.serialVendorId = m_detectedVendorId;
+    cfg.serialProductId = m_detectedProductId;
+    cfg.serialDescription = m_detectedDescription;
+    cfg.serialManufacturer = m_detectedManufacturer;
     if (m_serialBaudCombo) {
         cfg.baudRate = m_serialBaudCombo->currentText().toInt();
     }
@@ -639,13 +667,30 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
     }
 
     // Serial
+    m_detectedSerialNumber = cfg.serialSerialNumber;
+    m_detectedVendorId = cfg.serialVendorId;
+    m_detectedProductId = cfg.serialProductId;
+    m_detectedDescription = cfg.serialDescription;
+    m_detectedManufacturer = cfg.serialManufacturer;
+
+    if (m_serialTrackDeviceRadio && m_serialFixedPortRadio) {
+        bool isFixed = (cfg.serialDeviceMatchMode == "FixedPort");
+        m_serialFixedPortRadio->setChecked(isFixed);
+        m_serialTrackDeviceRadio->setChecked(!isFixed);
+    }
+
     if (m_serialPortCombo) {
-        int idx = m_serialPortCombo->findData(cfg.portName);
+        // Try to match currently plugged device by hardware identity if possible
+        SerialResolutionResult res = SerialDeviceResolver::resolvePort(cfg);
+        QString targetPort = res.success ? res.resolvedPortName : cfg.portName;
+
+        int idx = m_serialPortCombo->findData(targetPort);
         if (idx >= 0) {
             m_serialPortCombo->setCurrentIndex(idx);
-        } else if (!cfg.portName.isEmpty()) {
-            m_serialPortCombo->setEditText(cfg.portName);
+        } else if (!targetPort.isEmpty()) {
+            m_serialPortCombo->setEditText(targetPort);
         }
+        onSerialPortSelected(m_serialPortCombo->currentIndex());
     }
     if (m_serialBaudCombo && cfg.baudRate > 0) {
         m_serialBaudCombo->setCurrentText(QString::number(cfg.baudRate));
@@ -709,21 +754,71 @@ void SessionDialog::onProtocolChanged(const QString& protocol) {
 
 void SessionDialog::refreshSerialPorts() {
     if (!m_serialPortCombo) return;
-    QString current = m_serialPortCombo->currentText();
+    QString current = m_serialPortCombo->currentData().toString();
+    if (current.isEmpty()) current = m_serialPortCombo->currentText();
+
+    m_serialPortCombo->blockSignals(true);
     m_serialPortCombo->clear();
+
     const auto ports = SerialBackend::availablePorts();
     for (const auto& info : ports) {
-        QString label = info.portName();
-        if (!info.description().isEmpty()) {
-            label += QString(" (%1)").arg(info.description());
-        }
+        QString label = SerialDeviceResolver::formatPortDisplay(info);
         m_serialPortCombo->addItem(label, info.portName());
+        int idx = m_serialPortCombo->count() - 1;
+        m_serialPortCombo->setItemData(idx, info.serialNumber().trimmed(), Qt::UserRole + 1);
+        m_serialPortCombo->setItemData(idx, info.hasVendorIdentifier() ? info.vendorIdentifier() : 0, Qt::UserRole + 2);
+        m_serialPortCombo->setItemData(idx, info.hasProductIdentifier() ? info.productIdentifier() : 0, Qt::UserRole + 3);
+        m_serialPortCombo->setItemData(idx, info.description().trimmed(), Qt::UserRole + 4);
+        m_serialPortCombo->setItemData(idx, info.manufacturer().trimmed(), Qt::UserRole + 5);
     }
+    m_serialPortCombo->blockSignals(false);
+
     int idx = m_serialPortCombo->findData(current);
     if (idx >= 0) {
         m_serialPortCombo->setCurrentIndex(idx);
     } else if (!current.isEmpty()) {
         m_serialPortCombo->setEditText(current);
+    }
+
+    onSerialPortSelected(m_serialPortCombo->currentIndex());
+}
+
+void SessionDialog::onSerialPortSelected(int index) {
+    if (!m_serialPortCombo || index < 0 || index >= m_serialPortCombo->count()) {
+        if (m_serialDeviceInfoLabel) {
+            m_serialDeviceInfoLabel->setText("No serial device selected or custom port entered.");
+        }
+        return;
+    }
+
+    m_detectedSerialNumber = m_serialPortCombo->itemData(index, Qt::UserRole + 1).toString();
+    m_detectedVendorId = m_serialPortCombo->itemData(index, Qt::UserRole + 2).toInt();
+    m_detectedProductId = m_serialPortCombo->itemData(index, Qt::UserRole + 3).toInt();
+    m_detectedDescription = m_serialPortCombo->itemData(index, Qt::UserRole + 4).toString();
+    m_detectedManufacturer = m_serialPortCombo->itemData(index, Qt::UserRole + 5).toString();
+
+    if (m_serialDeviceInfoLabel) {
+        QStringList lines;
+        QString name = !m_detectedDescription.isEmpty() ? m_detectedDescription : "USB Serial Device";
+        if (!m_detectedManufacturer.isEmpty()) {
+            name = QString("%1 (%2)").arg(name, m_detectedManufacturer);
+        }
+        lines << QString("<b>Device:</b> %1").arg(name);
+
+        QStringList idParts;
+        if (m_detectedVendorId > 0 && m_detectedProductId > 0) {
+            idParts << QString("<b>VID:PID:</b> %1:%2")
+                .arg(m_detectedVendorId, 4, 16, QChar('0')).toUpper()
+                .arg(m_detectedProductId, 4, 16, QChar('0')).toUpper();
+        }
+        if (!m_detectedSerialNumber.isEmpty()) {
+            idParts << QString("<b>S/N:</b> %1").arg(m_detectedSerialNumber);
+        }
+        if (!idParts.isEmpty()) {
+            lines << idParts.join(" &nbsp;|&nbsp; ");
+        }
+
+        m_serialDeviceInfoLabel->setText(lines.join("<br>"));
     }
 }
 
