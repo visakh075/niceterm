@@ -1,5 +1,6 @@
 #include "SerialBackend.h"
 #include "SerialDeviceResolver.h"
+#include "../core/ConfigManager.h"
 #include <QDebug>
 
 namespace NiceTerm {
@@ -44,6 +45,11 @@ void SerialBackend::connectSession(const SessionConfig& config) {
     }
     m_config.portName = port; // Update active port
     m_serialPort->setPortName(port);
+
+    // Persist updated port to session config across reboots if changed
+    if (!m_config.id.isEmpty()) {
+        ConfigManager::instance().updateSessionPort(m_config.id, port);
+    }
 
     // Apply baud rate (handles both standard enum and custom integer baud rates)
     m_serialPort->setBaudRate(m_config.baudRate > 0 ? m_config.baudRate : 115200);

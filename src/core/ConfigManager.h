@@ -35,6 +35,7 @@ public:
     void addSession(const SessionConfig& session);
     void updateSession(const SessionConfig& session);
     void addOrUpdateSession(const SessionConfig& session);
+    bool updateSessionPort(const QString& sessionId, const QString& newPortName);
     void removeSession(const QString& sessionId);
     bool renameSession(const QString& sessionId, const QString& newName);
     bool moveSession(const QString& sessionId, const QString& targetFolder);

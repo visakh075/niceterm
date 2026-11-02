@@ -3,6 +3,7 @@
 #include "../src/backend/SerialDeviceResolver.h"
 #include "../src/backend/LocalBackend.h"
 #include "../src/core/SessionConfig.h"
+#include "../src/core/ConfigManager.h"
 #include "Version.h"
 
 using namespace NiceTerm;
@@ -20,6 +21,8 @@ private slots:
     void testSerialDeviceResolverFormatters();
     void testSerialDeviceResolverStrictMatching();
     void testSerialUsbPathResolution();
+    void testUsbLocationRegexBoundaries();
+    void testConfigManagerUpdateSessionPort();
     void testGenericSerialNumberDetection();
     void testSerialBackendParsers();
     void testAvailablePorts();
@@ -222,6 +225,59 @@ void TestSerial::testSerialUsbPathResolution() {
 
     QString loc3 = SerialDeviceResolver::cleanUsbLocation("1-11.1.1:1.0");
     QCOMPARE(loc3, QString("1-11.1.1"));
+
+    QString loc4 = SerialDeviceResolver::cleanUsbLocation("pci-0000:00:14.0-usb-0:4:1.0-port0");
+    QCOMPARE(loc4, QString("4"));
+}
+
+void TestSerial::testUsbLocationRegexBoundaries() {
+    // Port 4 must match USB path containing /1-4: or /1-4/ but NOT Intel controller 0000:00:14.0 or /1-14:
+    QString cleanLoc = "4";
+    QRegularExpression sysRegex(QString("/[0-9]+-%1[:/]").arg(QRegularExpression::escape(cleanLoc)));
+
+    QString intelPciUsb13 = "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-13/1-13.1/1-13.1.1/1-13.1.1:1.0/ttyUSB0";
+    QVERIFY(!sysRegex.match(intelPciUsb13).hasMatch());
+
+    QString intelPciUsb14 = "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-14/1-14:1.0/ttyUSB0";
+    QVERIFY(!sysRegex.match(intelPciUsb14).hasMatch());
+
+    QString intelPciUsb4 = "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-4/1-4:1.0/ttyUSB1";
+    QVERIFY(sysRegex.match(intelPciUsb4).hasMatch());
+
+    // Sysfs with hub hierarchy e.g. 1-11.1.1
+    QString hubLoc = "11.1.1";
+    QRegularExpression hubRegex(QString("/[0-9]+-%1[:/]").arg(QRegularExpression::escape(hubLoc)));
+    QString intelHubPath = "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-11/1-11.1/1-11.1.1/1-11.1.1:1.0/ttyUSB2";
+    QVERIFY(hubRegex.match(intelHubPath).hasMatch());
+
+    QString intelHubPathMismatch = "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-11/1-11.1/1-11.1.10/1-11.1.10:1.0/ttyUSB3";
+    QVERIFY(!hubRegex.match(intelHubPathMismatch).hasMatch());
+}
+
+void TestSerial::testConfigManagerUpdateSessionPort() {
+    SessionConfig cfg;
+    cfg.id = "test-serial-update-port-id";
+    cfg.name = "My Serial Session";
+    cfg.protocol = "Serial";
+    cfg.portName = "ttyUSB0";
+    cfg.serialDeviceMatchMode = "UsbPath";
+    cfg.serialUsbPath = "pci-0000:00:14.0-usb-0:4:1.0-port0";
+
+    ConfigManager::instance().addOrUpdateSession(cfg);
+
+    // Update port to ttyUSB1 dynamically (as on reboot)
+    bool ok = ConfigManager::instance().updateSessionPort(cfg.id, "ttyUSB1");
+    QVERIFY(ok);
+
+    SessionConfig loaded = ConfigManager::instance().getSession(cfg.id);
+    QCOMPARE(loaded.portName, QString("ttyUSB1"));
+
+    // Updating to same port should return false (no-op)
+    bool noOp = ConfigManager::instance().updateSessionPort(cfg.id, "ttyUSB1");
+    QVERIFY(!noOp);
+
+    // Clean up
+    ConfigManager::instance().removeSession(cfg.id);
 }
 
 void TestSerial::testGenericSerialNumberDetection() {

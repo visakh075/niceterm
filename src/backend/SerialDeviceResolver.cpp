@@ -59,25 +59,44 @@ QString SerialDeviceResolver::getPortForUsbPath(const QString& usbPath) {
         return QFileInfo(fi.symLinkTarget()).fileName();
     }
 
-    // Check partial substring match in /dev/serial/by-path/
+    QString cleanLoc = cleanUsbLocation(usbPath);
+
+    // 2. Check /dev/serial/by-path entries by comparing clean USB location
     QDir byPathDir("/dev/serial/by-path");
     if (byPathDir.exists()) {
         const QFileInfoList entries = byPathDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
         for (const QFileInfo& f : entries) {
-            if (f.fileName() == usbPath || f.fileName().contains(usbPath) || usbPath.contains(f.fileName())) {
+            if (f.fileName() == usbPath) {
                 return QFileInfo(f.symLinkTarget()).fileName();
+            }
+            if (!cleanLoc.isEmpty()) {
+                QString entryLoc = cleanUsbLocation(f.fileName());
+                if (!entryLoc.isEmpty() && entryLoc == cleanLoc) {
+                    return QFileInfo(f.symLinkTarget()).fileName();
+                }
             }
         }
     }
 
-    // 2. Check /sys/class/tty devices
-    QDir ttyDir("/sys/class/tty");
-    const QStringList ttyList = ttyDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-    for (const QString& entry : ttyList) {
-        if (!entry.startsWith("ttyUSB") && !entry.startsWith("ttyACM")) continue;
-        QString canon = QFileInfo(QString("/sys/class/tty/%1/device").arg(entry)).canonicalFilePath();
-        if (canon.contains(usbPath) || (!cleanUsbLocation(usbPath).isEmpty() && canon.contains(cleanUsbLocation(usbPath)))) {
-            return entry;
+    // 3. Check /sys/class/tty devices using boundary regex matching
+    if (!cleanLoc.isEmpty()) {
+        QRegularExpression sysRegex;
+        if (cleanLoc.contains('-')) {
+            // cleanLoc is e.g. "1-4" or "1-11.1.1"
+            sysRegex.setPattern(QString("/%1[:/]").arg(QRegularExpression::escape(cleanLoc)));
+        } else {
+            // cleanLoc is e.g. "4" or "11.1.1"
+            sysRegex.setPattern(QString("/[0-9]+-%1[:/]").arg(QRegularExpression::escape(cleanLoc)));
+        }
+
+        QDir ttyDir("/sys/class/tty");
+        const QStringList ttyList = ttyDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString& entry : ttyList) {
+            if (!entry.startsWith("ttyUSB") && !entry.startsWith("ttyACM")) continue;
+            QString canon = QFileInfo(QString("/sys/class/tty/%1/device").arg(entry)).canonicalFilePath();
+            if (sysRegex.match(canon).hasMatch()) {
+                return entry;
+            }
         }
     }
 #endif
@@ -94,7 +113,7 @@ QString SerialDeviceResolver::cleanUsbLocation(const QString& usbPath) {
         QString val = match.captured(1); // e.g. "0:11.1.1:1.0"
         QStringList parts = val.split(':');
         if (parts.size() >= 2) {
-            return parts[1]; // e.g. "11.1.1" or "11.2"
+            return parts[1]; // e.g. "11.1.1" or "4"
         }
         return val;
     }
@@ -122,6 +141,16 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
     int targetPid = config.serialProductId;
     QString targetDesc = config.serialDescription.trimmed().toLower();
 
+    auto matchesVidPid = [&](const QSerialPortInfo& info) -> bool {
+        if (targetVid > 0 && targetPid > 0) {
+            if (!info.hasVendorIdentifier() || !info.hasProductIdentifier()) {
+                return false;
+            }
+            return (info.vendorIdentifier() == targetVid && info.productIdentifier() == targetPid);
+        }
+        return true;
+    };
+
     // =========================================================================
     // 1. STRICT / RESTRICTED MATCHING MODE
     // If serialRequireExactMatch is true, strictly verify the target device
@@ -148,7 +177,7 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
 
             // Verify hardware descriptors if recorded
             if (targetVid > 0 && targetPid > 0 && matchedInfo->hasVendorIdentifier() && matchedInfo->hasProductIdentifier()) {
-                if (matchedInfo->vendorIdentifier() != targetVid || matchedInfo->productIdentifier() != targetPid) {
+                if (!matchesVidPid(*matchedInfo)) {
                     result.success = false;
                     result.reason = SerialMatchReason::MismatchRestricted;
                     result.resolvedPortName = expectedPort;
@@ -216,7 +245,7 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
 
             // Verify hardware descriptors of the device occupying this USB socket
             if (targetVid > 0 && targetPid > 0 && matchedInfo->hasVendorIdentifier() && matchedInfo->hasProductIdentifier()) {
-                if (matchedInfo->vendorIdentifier() != targetVid || matchedInfo->productIdentifier() != targetPid) {
+                if (!matchesVidPid(*matchedInfo)) {
                     result.success = false;
                     result.reason = SerialMatchReason::MismatchRestricted;
                     result.resolvedPortName = matchedInfo->portName();
@@ -255,27 +284,97 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
 
         // --- Branch C: HardwareId (Track by Chip Serial Number) ---
         if (config.serialDeviceMatchMode == "HardwareId") {
-            if (targetSerial.isEmpty()) {
-                // If serial number is empty (e.g. device without EEPROM serial), but UsbPath is available, use UsbPath
+            if (targetSerial.isEmpty() || isGenericSerialNumber(targetSerial)) {
+                // 1. If targetUsbPath is available, resolve via physical USB port
                 if (!targetUsbPath.isEmpty()) {
                     QString resolved = getPortForUsbPath(targetUsbPath);
                     for (const auto& info : availablePorts) {
                         if (info.portName() == resolved || info.systemLocation() == resolved) {
-                            result.success = true;
-                            result.resolvedPortName = info.portName();
-                            result.reason = SerialMatchReason::UsbPhysicalPath;
-                            result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
-                            return result;
+                            if (matchesVidPid(info)) {
+                                result.success = true;
+                                result.resolvedPortName = info.portName();
+                                result.reason = SerialMatchReason::UsbPhysicalPath;
+                                result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
+                                return result;
+                            }
                         }
                     }
-                } else if (!expectedPort.isEmpty()) {
+                }
+
+                // 2. If targetVid > 0 && targetPid > 0, match by unique VID/PID
+                if (targetVid > 0 && targetPid > 0) {
+                    QList<QSerialPortInfo> vidMatches;
+                    for (const auto& info : availablePorts) {
+                        if (matchesVidPid(info)) {
+                            vidMatches.append(info);
+                        }
+                    }
+                    if (vidMatches.size() == 1) {
+                        const auto& match = vidMatches.first();
+                        result.success = true;
+                        result.resolvedPortName = match.portName();
+                        result.reason = SerialMatchReason::VidPidAndDescription;
+                        result.deviceTitle = !match.description().isEmpty() ? match.description() : match.portName();
+                        return result;
+                    } else if (vidMatches.size() > 1) {
+                        // Disambiguate identical twins by targetUsbPath
+                        if (!targetUsbPath.isEmpty()) {
+                            for (const auto& info : vidMatches) {
+                                QString portPath = getUsbPathForPort(info.portName());
+                                if (portPath == targetUsbPath || cleanUsbLocation(portPath) == cleanUsbLocation(targetUsbPath)) {
+                                    result.success = true;
+                                    result.resolvedPortName = info.portName();
+                                    result.reason = SerialMatchReason::UsbPhysicalPath;
+                                    result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
+                                    return result;
+                                }
+                            }
+                        }
+                        // Disambiguate by expectedPort
+                        for (const auto& info : vidMatches) {
+                            if (info.portName() == expectedPort || info.systemLocation() == expectedPort) {
+                                result.success = true;
+                                result.resolvedPortName = info.portName();
+                                result.reason = SerialMatchReason::LastKnownPortFallback;
+                                result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
+                                return result;
+                            }
+                        }
+                        result.success = false;
+                        result.reason = SerialMatchReason::MismatchRestricted;
+                        result.resolvedPortName = expectedPort;
+                        result.diagnosticMessage = QString("Connection restricted: Ambiguous device match. %1 connected devices match VID:PID %2:%3. Please use 'Track by Physical USB Port' to bind to a specific socket.")
+                            .arg(vidMatches.size())
+                            .arg(targetVid, 4, 16, QChar('0')).toUpper()
+                            .arg(targetPid, 4, 16, QChar('0')).toUpper();
+                        return result;
+                    }
+                }
+
+                // 3. Fallback to expectedPort ONLY IF matchesVidPid
+                if (!expectedPort.isEmpty()) {
                     for (const auto& info : availablePorts) {
                         if (info.portName() == expectedPort || info.systemLocation() == expectedPort) {
-                            result.success = true;
-                            result.resolvedPortName = info.portName();
-                            result.reason = SerialMatchReason::LastKnownPortFallback;
-                            result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
-                            return result;
+                            if (matchesVidPid(info)) {
+                                result.success = true;
+                                result.resolvedPortName = info.portName();
+                                result.reason = SerialMatchReason::LastKnownPortFallback;
+                                result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
+                                return result;
+                            } else {
+                                result.success = false;
+                                result.reason = SerialMatchReason::MismatchRestricted;
+                                result.resolvedPortName = expectedPort;
+                                result.diagnosticMessage = QString("Connection restricted: Port '%1' is occupied by a different device (VID:PID %2:%3 %4), expected (VID:PID %5:%6 %7).")
+                                    .arg(expectedPort)
+                                    .arg(info.vendorIdentifier(), 4, 16, QChar('0')).toUpper()
+                                    .arg(info.productIdentifier(), 4, 16, QChar('0')).toUpper()
+                                    .arg(info.description())
+                                    .arg(targetVid, 4, 16, QChar('0')).toUpper()
+                                    .arg(targetPid, 4, 16, QChar('0')).toUpper()
+                                    .arg(config.serialDescription);
+                                return result;
+                            }
                         }
                     }
                     result.success = false;
@@ -284,6 +383,7 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
                     result.diagnosticMessage = QString("Connection restricted: Serial port '%1' was not found.").arg(expectedPort);
                     return result;
                 }
+
                 result.success = false;
                 result.reason = SerialMatchReason::MismatchRestricted;
                 result.resolvedPortName = expectedPort;
@@ -291,6 +391,7 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
                 return result;
             }
 
+            // Case C.2: Unique serial number is specified
             QList<QSerialPortInfo> serialMatches;
             for (const auto& info : availablePorts) {
                 if (!info.serialNumber().trimmed().isEmpty() &&
@@ -315,20 +416,17 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
 
             if (serialMatches.size() == 1) {
                 const auto& match = serialMatches.first();
-                // Verify VID/PID if recorded
-                if (targetVid > 0 && targetPid > 0 && match.hasVendorIdentifier() && match.hasProductIdentifier()) {
-                    if (match.vendorIdentifier() != targetVid || match.productIdentifier() != targetPid) {
-                        result.success = false;
-                        result.reason = SerialMatchReason::MismatchRestricted;
-                        result.resolvedPortName = match.portName();
-                        result.diagnosticMessage = QString("Connection restricted: Device with S/N '%1' has VID:PID %2:%3, expected %4:%5.")
-                            .arg(targetSerial)
-                            .arg(match.vendorIdentifier(), 4, 16, QChar('0')).toUpper()
-                            .arg(match.productIdentifier(), 4, 16, QChar('0')).toUpper()
-                            .arg(targetVid, 4, 16, QChar('0')).toUpper()
-                            .arg(targetPid, 4, 16, QChar('0')).toUpper();
-                        return result;
-                    }
+                if (!matchesVidPid(match)) {
+                    result.success = false;
+                    result.reason = SerialMatchReason::MismatchRestricted;
+                    result.resolvedPortName = match.portName();
+                    result.diagnosticMessage = QString("Connection restricted: Device with S/N '%1' has VID:PID %2:%3, expected %4:%5.")
+                        .arg(targetSerial)
+                        .arg(match.vendorIdentifier(), 4, 16, QChar('0')).toUpper()
+                        .arg(match.productIdentifier(), 4, 16, QChar('0')).toUpper()
+                        .arg(targetVid, 4, 16, QChar('0')).toUpper()
+                        .arg(targetPid, 4, 16, QChar('0')).toUpper();
+                    return result;
                 }
 
                 result.success = true;
@@ -338,17 +436,19 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
                 return result;
             }
 
-            // Multiple matches (e.g. duplicate generic S/N 0001)
+            // Multiple matches sharing same serial number
             // Disambiguate using targetUsbPath
             if (!targetUsbPath.isEmpty()) {
                 for (const auto& info : serialMatches) {
                     QString portPath = getUsbPathForPort(info.portName());
-                    if (portPath == targetUsbPath || portPath.contains(targetUsbPath) || targetUsbPath.contains(portPath)) {
-                        result.success = true;
-                        result.resolvedPortName = info.portName();
-                        result.reason = SerialMatchReason::UsbPhysicalPath;
-                        result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
-                        return result;
+                    if (portPath == targetUsbPath || cleanUsbLocation(portPath) == cleanUsbLocation(targetUsbPath)) {
+                        if (matchesVidPid(info)) {
+                            result.success = true;
+                            result.resolvedPortName = info.portName();
+                            result.reason = SerialMatchReason::UsbPhysicalPath;
+                            result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
+                            return result;
+                        }
                     }
                 }
             }
@@ -356,15 +456,17 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
             // Disambiguate using last known portName
             for (const auto& info : serialMatches) {
                 if (info.portName() == expectedPort || info.systemLocation() == expectedPort) {
-                    result.success = true;
-                    result.resolvedPortName = info.portName();
-                    result.reason = SerialMatchReason::ExactSerialNumber;
-                    result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
-                    return result;
+                    if (matchesVidPid(info)) {
+                        result.success = true;
+                        result.resolvedPortName = info.portName();
+                        result.reason = SerialMatchReason::ExactSerialNumber;
+                        result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
+                        return result;
+                    }
                 }
             }
 
-            // Could not disambiguate strictly: REFUSE!
+            // Ambiguous
             result.success = false;
             result.reason = SerialMatchReason::MismatchRestricted;
             result.resolvedPortName = expectedPort;
@@ -378,7 +480,7 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
     // 2. RELAXED FALLBACK MATCHING (When serialRequireExactMatch is false)
     // =========================================================================
 
-    // If mode is explicitly set to "FixedPort", use portName directly without searching
+    // 1. If mode is explicitly set to "FixedPort"
     if (config.serialDeviceMatchMode == "FixedPort") {
         result.resolvedPortName = expectedPort;
         result.reason = SerialMatchReason::FixedPort;
@@ -387,31 +489,34 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
         bool exists = false;
         for (const auto& info : availablePorts) {
             if (info.portName() == expectedPort || info.systemLocation() == expectedPort) {
-                exists = true;
-                break;
+                if (matchesVidPid(info)) {
+                    exists = true;
+                    result.deviceTitle = !info.description().isEmpty() ? info.description() : expectedPort;
+                    break;
+                }
             }
         }
         result.success = exists || expectedPort.isEmpty();
         if (!result.success) {
-            result.diagnosticMessage = QString("Serial port '%1' was not found.").arg(expectedPort);
+            result.diagnosticMessage = QString("Serial port '%1' was not found or is occupied by a different device.").arg(expectedPort);
         }
         return result;
     }
 
-    // 2. If mode is "UsbPath" (Physical USB Port) OR if the serial number is generic (e.g. "0001") or empty:
-    // Resolve via Physical USB Port Topology
+    // 2. If mode is "UsbPath" (Physical USB Port) OR if serial number is generic/empty:
     if (config.serialDeviceMatchMode == "UsbPath" || isGenericSerialNumber(targetSerial)) {
         if (!targetUsbPath.isEmpty()) {
             QString resolved = getPortForUsbPath(targetUsbPath);
             if (!resolved.isEmpty()) {
-                // Verify this resolved port is currently present in availablePorts
                 for (const auto& info : availablePorts) {
                     if (info.portName() == resolved || info.systemLocation() == resolved) {
-                        result.success = true;
-                        result.resolvedPortName = info.portName();
-                        result.reason = SerialMatchReason::UsbPhysicalPath;
-                        result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
-                        return result;
+                        if (matchesVidPid(info)) {
+                            result.success = true;
+                            result.resolvedPortName = info.portName();
+                            result.reason = SerialMatchReason::UsbPhysicalPath;
+                            result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
+                            return result;
+                        }
                     }
                 }
             }
@@ -423,13 +528,13 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
         QList<QSerialPortInfo> serialMatches;
         for (const auto& info : availablePorts) {
             if (!info.serialNumber().trimmed().isEmpty() &&
-                info.serialNumber().trimmed() == targetSerial) {
+                info.serialNumber().trimmed() == targetSerial &&
+                matchesVidPid(info)) {
                 serialMatches.append(info);
             }
         }
 
         if (serialMatches.size() == 1) {
-            // Unambiguous 100% unique match
             const auto& match = serialMatches.first();
             result.success = true;
             result.resolvedPortName = match.portName();
@@ -437,12 +542,10 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
             result.deviceTitle = !match.description().isEmpty() ? match.description() : match.portName();
             return result;
         } else if (serialMatches.size() > 1) {
-            // Multiple devices with the same serial number (e.g. multiple CP2102s with "0001")!
-            // Disambiguate using targetUsbPath first
             if (!targetUsbPath.isEmpty()) {
                 for (const auto& info : serialMatches) {
                     QString portPath = getUsbPathForPort(info.portName());
-                    if (portPath == targetUsbPath || portPath.contains(targetUsbPath) || targetUsbPath.contains(portPath)) {
+                    if (portPath == targetUsbPath || cleanUsbLocation(portPath) == cleanUsbLocation(targetUsbPath)) {
                         result.success = true;
                         result.resolvedPortName = info.portName();
                         result.reason = SerialMatchReason::UsbPhysicalPath;
@@ -451,7 +554,6 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
                     }
                 }
             }
-            // Disambiguate using last known portName
             for (const auto& info : serialMatches) {
                 if (info.portName() == expectedPort || info.systemLocation() == expectedPort) {
                     result.success = true;
@@ -461,7 +563,6 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
                     return result;
                 }
             }
-            // Fallback to first
             const auto& first = serialMatches.first();
             result.success = true;
             result.resolvedPortName = first.portName();
@@ -477,11 +578,13 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
         if (!resolved.isEmpty()) {
             for (const auto& info : availablePorts) {
                 if (info.portName() == resolved || info.systemLocation() == resolved) {
-                    result.success = true;
-                    result.resolvedPortName = info.portName();
-                    result.reason = SerialMatchReason::UsbPhysicalPath;
-                    result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
-                    return result;
+                    if (matchesVidPid(info)) {
+                        result.success = true;
+                        result.resolvedPortName = info.portName();
+                        result.reason = SerialMatchReason::UsbPhysicalPath;
+                        result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
+                        return result;
+                    }
                 }
             }
         }
@@ -491,9 +594,7 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
     if (targetVid > 0 && targetPid > 0) {
         QList<QSerialPortInfo> vidPidMatches;
         for (const auto& info : availablePorts) {
-            if (info.hasVendorIdentifier() && info.hasProductIdentifier() &&
-                info.vendorIdentifier() == targetVid &&
-                info.productIdentifier() == targetPid) {
+            if (matchesVidPid(info)) {
                 vidPidMatches.append(info);
             }
         }
@@ -506,11 +607,10 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
             result.deviceTitle = !match.description().isEmpty() ? match.description() : match.portName();
             return result;
         } else if (vidPidMatches.size() > 1) {
-            // Disambiguate with USB Path
             if (!targetUsbPath.isEmpty()) {
                 for (const auto& info : vidPidMatches) {
                     QString portPath = getUsbPathForPort(info.portName());
-                    if (portPath == targetUsbPath || portPath.contains(targetUsbPath) || targetUsbPath.contains(portPath)) {
+                    if (portPath == targetUsbPath || cleanUsbLocation(portPath) == cleanUsbLocation(targetUsbPath)) {
                         result.success = true;
                         result.resolvedPortName = info.portName();
                         result.reason = SerialMatchReason::UsbPhysicalPath;
@@ -519,7 +619,6 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
                     }
                 }
             }
-            // Disambiguate with last known portName
             for (const auto& info : vidPidMatches) {
                 if (info.portName() == expectedPort || info.systemLocation() == expectedPort) {
                     result.success = true;
@@ -529,7 +628,6 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
                     return result;
                 }
             }
-            // Disambiguate with description
             for (const auto& info : vidPidMatches) {
                 if (!targetDesc.isEmpty() && info.description().trimmed().toLower() == targetDesc) {
                     result.success = true;
@@ -561,15 +659,17 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
     }
 #endif
 
-    // 7. Fallback to last known portName if present
+    // 7. Fallback to last known portName ONLY IF it matches target VID/PID
     if (!expectedPort.isEmpty()) {
         for (const auto& info : availablePorts) {
             if (info.portName() == expectedPort || info.systemLocation() == expectedPort) {
-                result.success = true;
-                result.resolvedPortName = info.portName();
-                result.reason = SerialMatchReason::LastKnownPortFallback;
-                result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
-                return result;
+                if (matchesVidPid(info)) {
+                    result.success = true;
+                    result.resolvedPortName = info.portName();
+                    result.reason = SerialMatchReason::LastKnownPortFallback;
+                    result.deviceTitle = !info.description().isEmpty() ? info.description() : info.portName();
+                    return result;
+                }
             }
         }
     }

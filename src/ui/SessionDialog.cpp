@@ -726,11 +726,17 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
     m_detectedProductId = cfg.serialProductId;
     m_detectedDescription = cfg.serialDescription;
     m_detectedManufacturer = cfg.serialManufacturer;
+    m_detectedUsbPath = cfg.serialUsbPath;
 
-    if (m_serialTrackDeviceRadio && m_serialFixedPortRadio) {
-        bool isFixed = (cfg.serialDeviceMatchMode == "FixedPort");
-        m_serialFixedPortRadio->setChecked(isFixed);
-        m_serialTrackDeviceRadio->setChecked(!isFixed);
+    if (cfg.serialDeviceMatchMode == "UsbPath") {
+        if (m_serialUsbPathRadio) m_serialUsbPathRadio->setChecked(true);
+    } else if (cfg.serialDeviceMatchMode == "FixedPort") {
+        if (m_serialFixedPortRadio) m_serialFixedPortRadio->setChecked(true);
+    } else {
+        if (m_serialTrackDeviceRadio) m_serialTrackDeviceRadio->setChecked(true);
+    }
+    if (m_serialStrictMatchCheck) {
+        m_serialStrictMatchCheck->setChecked(cfg.serialRequireExactMatch);
     }
 
     if (m_serialPortCombo) {
@@ -773,18 +779,6 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
     if (m_serialRtsCheck) {
         m_serialRtsCheck->setChecked(cfg.rtsOnOpen);
     }
-
-    if (cfg.serialDeviceMatchMode == "UsbPath") {
-        if (m_serialUsbPathRadio) m_serialUsbPathRadio->setChecked(true);
-    } else if (cfg.serialDeviceMatchMode == "FixedPort") {
-        if (m_serialFixedPortRadio) m_serialFixedPortRadio->setChecked(true);
-    } else {
-        if (m_serialTrackDeviceRadio) m_serialTrackDeviceRadio->setChecked(true);
-    }
-    if (m_serialStrictMatchCheck) {
-        m_serialStrictMatchCheck->setChecked(cfg.serialRequireExactMatch);
-    }
-    m_detectedUsbPath = cfg.serialUsbPath;
 
     // Local Shell
     if (m_localShellCombo) {

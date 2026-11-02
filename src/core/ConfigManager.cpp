@@ -306,6 +306,22 @@ void ConfigManager::addOrUpdateSession(const SessionConfig& session) {
     addSession(session);
 }
 
+bool ConfigManager::updateSessionPort(const QString& sessionId, const QString& newPortName) {
+    if (sessionId.isEmpty() || newPortName.isEmpty()) return false;
+    for (int i = 0; i < m_sessions.size(); ++i) {
+        if (m_sessions[i].id == sessionId) {
+            if (m_sessions[i].portName != newPortName) {
+                m_sessions[i].portName = newPortName;
+                save();
+                emit sessionUpdated(m_sessions[i]);
+                return true;
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
 void ConfigManager::removeSession(const QString& sessionId) {
     for (int i = 0; i < m_sessions.size(); ++i) {
         if (m_sessions[i].id == sessionId) {
