@@ -25,6 +25,8 @@ void SerialBackend::connectSession(const SessionConfig& config) {
         QString err = res.diagnosticMessage.isEmpty()
             ? QString("Target serial device was not found.")
             : res.diagnosticMessage;
+        QString banner = QString("\r\n\033[1;31m[%1]\033[0m\r\n\r\n").arg(err);
+        emit dataReceived(banner.toUtf8());
         emit errorOccurred(err);
         emit disconnected(err);
         return;

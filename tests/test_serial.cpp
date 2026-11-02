@@ -18,6 +18,7 @@ private slots:
     void testSerialDeviceResolverFixedPort();
     void testSerialDeviceResolverMissingDeviceDiagnostic();
     void testSerialDeviceResolverFormatters();
+    void testSerialDeviceResolverStrictMatching();
     void testSerialUsbPathResolution();
     void testGenericSerialNumberDetection();
     void testSerialBackendParsers();
@@ -85,6 +86,7 @@ void TestSerial::testSessionConfigSerialDefaults() {
     QCOMPARE(cfg.dtrOnOpen, true);
     QCOMPARE(cfg.rtsOnOpen, true);
     QCOMPARE(cfg.serialDeviceMatchMode, QString("HardwareId"));
+    QCOMPARE(cfg.serialRequireExactMatch, true);
     QCOMPARE(cfg.serialSerialNumber, QString(""));
     QCOMPARE(cfg.serialVendorId, 0);
     QCOMPARE(cfg.serialProductId, 0);
@@ -96,6 +98,7 @@ void TestSerial::testSessionConfigDeviceIdentificationSerialization() {
     cfg.protocol = "Serial";
     cfg.portName = "ttyUSB0";
     cfg.serialDeviceMatchMode = "UsbPath";
+    cfg.serialRequireExactMatch = true;
     cfg.serialUsbPath = "pci-0000:00:14.0-usb-0:11.1.1:1.0-port0";
     cfg.serialSerialNumber = "A50285BI";
     cfg.serialVendorId = 0x0403;
@@ -107,6 +110,7 @@ void TestSerial::testSessionConfigDeviceIdentificationSerialization() {
     SessionConfig parsed = SessionConfig::fromJson(json);
 
     QCOMPARE(parsed.serialDeviceMatchMode, QString("UsbPath"));
+    QCOMPARE(parsed.serialRequireExactMatch, true);
     QCOMPARE(parsed.serialUsbPath, QString("pci-0000:00:14.0-usb-0:11.1.1:1.0-port0"));
     QCOMPARE(parsed.serialSerialNumber, QString("A50285BI"));
     QCOMPARE(parsed.serialVendorId, 0x0403);
@@ -157,6 +161,56 @@ void TestSerial::testSerialDeviceResolverFormatters() {
     QString summary = SerialDeviceResolver::formatHardwareSummary(cfg);
     QVERIFY(summary.contains("CP2102 USB Bridge"));
     QVERIFY(summary.contains("S/N: 0001"));
+}
+
+void TestSerial::testSerialDeviceResolverStrictMatching() {
+    QList<QSerialPortInfo> ports; // Empty ports list simulates all devices unplugged
+
+    // Test 1: FixedPort with serialRequireExactMatch = true
+    {
+        SessionConfig cfg;
+        cfg.serialDeviceMatchMode = "FixedPort";
+        cfg.serialRequireExactMatch = true;
+        cfg.portName = "ttyUSB99";
+        cfg.serialVendorId = 0x10C4;
+        cfg.serialProductId = 0xEA60;
+
+        SerialResolutionResult res = SerialDeviceResolver::resolvePort(cfg, ports);
+        QVERIFY(!res.success);
+        QCOMPARE(res.reason, SerialMatchReason::FixedPort);
+        QVERIFY(res.diagnosticMessage.contains("Connection restricted"));
+    }
+
+    // Test 2: UsbPath with serialRequireExactMatch = true
+    {
+        SessionConfig cfg;
+        cfg.serialDeviceMatchMode = "UsbPath";
+        cfg.serialRequireExactMatch = true;
+        cfg.serialUsbPath = "pci-0000:00:14.0-usb-0:99.99:1.0-port0";
+        cfg.portName = "ttyUSB0";
+
+        SerialResolutionResult res = SerialDeviceResolver::resolvePort(cfg, ports);
+        QVERIFY(!res.success);
+        QCOMPARE(res.reason, SerialMatchReason::MismatchRestricted);
+        QVERIFY(res.diagnosticMessage.contains("Connection restricted"));
+    }
+
+    // Test 3: HardwareId with serialRequireExactMatch = true
+    {
+        SessionConfig cfg;
+        cfg.serialDeviceMatchMode = "HardwareId";
+        cfg.serialRequireExactMatch = true;
+        cfg.serialSerialNumber = "UNIQUE_SN_ABC123";
+        cfg.serialVendorId = 0x0403;
+        cfg.serialProductId = 0x6001;
+        cfg.portName = "ttyUSB0";
+
+        SerialResolutionResult res = SerialDeviceResolver::resolvePort(cfg, ports);
+        QVERIFY(!res.success);
+        QCOMPARE(res.reason, SerialMatchReason::NotFound);
+        QVERIFY(res.diagnosticMessage.contains("Connection restricted"));
+        QVERIFY(res.diagnosticMessage.contains("UNIQUE_SN_ABC123"));
+    }
 }
 
 void TestSerial::testSerialUsbPathResolution() {

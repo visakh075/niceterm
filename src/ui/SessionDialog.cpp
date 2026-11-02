@@ -168,6 +168,11 @@ void SessionDialog::setupUi() {
     bindModeLayout->addWidget(m_serialTrackDeviceRadio);
     bindModeLayout->addWidget(m_serialFixedPortRadio);
 
+    m_serialStrictMatchCheck = new QCheckBox("Restrict connection if exact match is not found (never connect to wrong device)", m_serialGroup);
+    m_serialStrictMatchCheck->setToolTip("When enabled, NiceTerm will refuse to connect if the target physical USB port, serial number, or device hardware IDs do not match, preventing accidental connections to unintended hardware.");
+    m_serialStrictMatchCheck->setChecked(m_config.serialRequireExactMatch);
+    bindModeLayout->addWidget(m_serialStrictMatchCheck);
+
     m_serialBaudCombo = new QComboBox(m_serialGroup);
     m_serialBaudCombo->setEditable(true);
     m_serialBaudCombo->addItems({"300", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600"});
@@ -606,6 +611,9 @@ SessionConfig SessionDialog::sessionConfig() const {
     } else {
         cfg.serialDeviceMatchMode = "FixedPort";
     }
+    if (m_serialStrictMatchCheck) {
+        cfg.serialRequireExactMatch = m_serialStrictMatchCheck->isChecked();
+    }
     cfg.serialUsbPath = m_detectedUsbPath;
     cfg.serialSerialNumber = m_detectedSerialNumber;
     cfg.serialVendorId = m_detectedVendorId;
@@ -772,6 +780,9 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
         if (m_serialFixedPortRadio) m_serialFixedPortRadio->setChecked(true);
     } else {
         if (m_serialTrackDeviceRadio) m_serialTrackDeviceRadio->setChecked(true);
+    }
+    if (m_serialStrictMatchCheck) {
+        m_serialStrictMatchCheck->setChecked(cfg.serialRequireExactMatch);
     }
     m_detectedUsbPath = cfg.serialUsbPath;
 

@@ -333,8 +333,9 @@ void SessionNavigator::refreshTree() {
             if (!devInfo.isEmpty()) {
                 devInfo = "\nDevice: " + devInfo;
             }
-            item->setToolTip(0, QString("%1%2\nPort: %3 (%4 baud)\nProtocol: %5")
-                .arg(s.name, devInfo)
+            QString matchModeInfo = s.serialRequireExactMatch ? "\nMatch: Exact Required" : "";
+            item->setToolTip(0, QString("%1%2%3\nPort: %4 (%5 baud)\nProtocol: %6")
+                .arg(s.name, devInfo, matchModeInfo)
                 .arg(s.portName.isEmpty() ? "Auto-Detect" : s.portName)
                 .arg(s.baudRate)
                 .arg(s.protocol));

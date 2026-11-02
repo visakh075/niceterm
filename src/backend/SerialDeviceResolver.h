@@ -17,7 +17,8 @@ enum class SerialMatchReason {
     VidPidOnly,
     LinuxByPathOrId,
     LastKnownPortFallback,
-    NotFound
+    NotFound,
+    MismatchRestricted
 };
 
 struct SerialResolutionResult {

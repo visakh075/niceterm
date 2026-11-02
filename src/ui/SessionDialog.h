@@ -74,6 +74,7 @@ private:
     QRadioButton* m_serialUsbPathRadio = nullptr;
     QRadioButton* m_serialTrackDeviceRadio = nullptr;
     QRadioButton* m_serialFixedPortRadio = nullptr;
+    QCheckBox* m_serialStrictMatchCheck = nullptr;
     QString m_detectedUsbPath;
     QString m_detectedSerialNumber;
     int m_detectedVendorId = 0;
