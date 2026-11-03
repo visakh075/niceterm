@@ -3,3 +3,5 @@ build
 build-win
 dist
 *.exe
+release-*/
+releases/
