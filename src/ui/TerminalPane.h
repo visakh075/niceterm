@@ -21,10 +21,12 @@ public:
     ITerminalBackend* backend() const { return m_backend; }
     SessionLogger* logger() const { return m_logger; }
     SessionConfig config() const { return m_config; }
+    QToolButton* reconnectButton() const { return m_reconnectBtn; }
     QToolButton* closeButton() const { return m_closeBtn; }
 
     void connectSession();
     void disconnectSession();
+    void reconnect();
 
     bool isActivePane() const { return m_isActive; }
     void setActivePane(bool active);
@@ -84,6 +86,7 @@ private:
     QLabel* m_statusDot = nullptr;
     QLabel* m_logBadge = nullptr;
 
+    QToolButton* m_reconnectBtn = nullptr;
     QToolButton* m_duplicateBtn = nullptr;
     QToolButton* m_splitVBtn = nullptr;
     QToolButton* m_splitHBtn = nullptr;

@@ -61,6 +61,15 @@ TerminalPane::TerminalPane(const SessionConfig& config, QWidget* parent)
         }
     });
 
+    connect(&ConfigManager::instance(), &ConfigManager::sessionUpdated, this, [this](const SessionConfig& updated) {
+        if (!m_config.id.isEmpty() && m_config.id == updated.id) {
+            m_config = updated;
+            if (m_titleLabel) {
+                m_titleLabel->setText(m_config.name);
+            }
+        }
+    });
+
     setMinimumSize(120, 80);
     setupUi();
     setActivePane(false);
@@ -146,6 +155,14 @@ void TerminalPane::setupUi() {
         return btn;
     };
 
+    // Reconnect Button (visible when disconnected or in error state)
+    m_reconnectBtn = makeIconButton(IconHelper::refreshIcon(Theme::defaultIconColorAccent()), "Reconnect Session");
+    m_reconnectBtn->setObjectName("paneReconnectButton");
+    m_reconnectBtn->setCursor(Qt::PointingHandCursor);
+    m_reconnectBtn->setStyleSheet(Theme::paneReconnectButtonStyle());
+    m_reconnectBtn->setVisible(false);
+    connect(m_reconnectBtn, &QToolButton::clicked, this, &TerminalPane::reconnect);
+
     // Duplicate Pane Icon Button
     m_duplicateBtn = makeIconButton(IconHelper::duplicateIcon(), "Duplicate Pane (Ctrl+Shift+D)");
     connect(m_duplicateBtn, &QToolButton::clicked, this, [this]() {
@@ -205,6 +222,10 @@ void TerminalPane::applyTheme() {
     setStyleSheet(Theme::paneBorderStyle(m_isActive));
     if (m_titleLabel) {
         m_titleLabel->setStyleSheet(Theme::paneTitleStyle(m_isActive));
+    }
+    if (m_reconnectBtn) {
+        m_reconnectBtn->setIcon(IconHelper::refreshIcon(Theme::defaultIconColorAccent()));
+        m_reconnectBtn->setStyleSheet(Theme::paneReconnectButtonStyle());
     }
     if (m_duplicateBtn) {
         m_duplicateBtn->setIcon(IconHelper::duplicateIcon());
@@ -316,6 +337,10 @@ void TerminalPane::mousePressEvent(QMouseEvent* event) {
 
 void TerminalPane::contextMenuEvent(QContextMenuEvent* event) {
     QMenu menu(this);
+    if (m_backend && !m_backend->isConnected()) {
+        menu.addAction(IconHelper::refreshIcon(Theme::defaultIconColorAccent()), "Reconnect Session", this, &TerminalPane::reconnect);
+        menu.addSeparator();
+    }
     menu.addAction(IconHelper::duplicateIcon(), "Duplicate Pane", this, [this]() {
         emit duplicateRequested(this);
     });
@@ -342,6 +367,9 @@ void TerminalPane::contextMenuEvent(QContextMenuEvent* event) {
 void TerminalPane::connectSession() {
     m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Connecting));
     m_statusDot->setToolTip("Connecting...");
+    if (m_reconnectBtn) {
+        m_reconnectBtn->setVisible(false);
+    }
     if (m_terminalWidget && m_backend) {
         int r = m_terminalWidget->terminalRows();
         int c = m_terminalWidget->terminalCols();
@@ -353,7 +381,16 @@ void TerminalPane::connectSession() {
 }
 
 void TerminalPane::disconnectSession() {
-    m_backend->disconnectSession();
+    if (m_backend) {
+        m_backend->disconnectSession();
+    }
+    if (m_reconnectBtn) {
+        m_reconnectBtn->setVisible(true);
+    }
+}
+
+void TerminalPane::reconnect() {
+    connectSession();
 }
 
 void TerminalPane::onBackendDataReceived(const QByteArray& data) {
@@ -374,6 +411,9 @@ void TerminalPane::onTerminalResized(int rows, int cols) {
 void TerminalPane::onBackendConnected() {
     m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Connected));
     m_statusDot->setToolTip("Connected");
+    if (m_reconnectBtn) {
+        m_reconnectBtn->setVisible(false);
+    }
 
     bool autoLog = AppConfig::instance().resolveAutoLog(m_config.autoLog);
     if (autoLog && !m_logger->isLogging("individual")) {
@@ -395,11 +435,17 @@ void TerminalPane::onBackendConnected() {
 void TerminalPane::onBackendDisconnected(const QString& reason) {
     m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Disconnected));
     m_statusDot->setToolTip(QString("Disconnected: %1").arg(reason));
+    if (m_reconnectBtn) {
+        m_reconnectBtn->setVisible(true);
+    }
 }
 
 void TerminalPane::onBackendError(const QString& error) {
     m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Disconnected));
     m_statusDot->setToolTip(QString("Error: %1").arg(error));
+    if (m_reconnectBtn) {
+        m_reconnectBtn->setVisible(true);
+    }
 }
 
 void TerminalPane::toggleLogging() {

@@ -990,6 +990,18 @@ QString Theme::getDarkStyleSheet() {
         QLabel#paneTitle[active="true"] {
             color: %textPrimary%;
         }
+        QToolButton#paneReconnectButton {
+            border: none;
+            background: transparent;
+            border-radius: %borderRadius%;
+            padding: 2px;
+        }
+        QToolButton#paneReconnectButton:hover {
+            background-color: %bgElevated%;
+        }
+        QToolButton#paneReconnectButton:pressed {
+            background-color: %borderSubtle%;
+        }
         QToolButton#paneCloseButton {
             border: none;
             background: transparent;
@@ -1195,6 +1207,14 @@ QString Theme::headerIconButtonStyle() {
         "QToolButton { border: none; background: transparent; border-radius: %1; padding: 2px; }"
         "QToolButton:hover { background-color: %2; }"
         "QToolButton:pressed { background-color: %3; }"
+    ).arg(s_colors.borderRadius, s_colors.bgElevated, s_colors.borderSubtle);
+}
+
+QString Theme::paneReconnectButtonStyle() {
+    return QString(
+        "QToolButton#paneReconnectButton { border: none; background: transparent; border-radius: %1; padding: 2px; }"
+        "QToolButton#paneReconnectButton:hover { background-color: %2; }"
+        "QToolButton#paneReconnectButton:pressed { background-color: %3; }"
     ).arg(s_colors.borderRadius, s_colors.bgElevated, s_colors.borderSubtle);
 }
 

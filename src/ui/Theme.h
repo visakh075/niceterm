@@ -133,6 +133,7 @@ public:
     static QString paneTitleStyle(bool active = true);
     static QString paneLogBadgeStyle();
     static QString headerIconButtonStyle();
+    static QString paneReconnectButtonStyle();
     static QString paneCloseButtonStyle();
     static QString tabCloseButtonStyle();
     static QString newTabButtonStyle();

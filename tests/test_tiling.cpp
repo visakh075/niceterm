@@ -868,6 +868,35 @@ private slots:
         navAct->trigger();
         QCOMPARE(dock->isVisible(), initialVisible);
     }
+
+    void testPaneReconnectButtonWhenDisconnected() {
+        SessionConfig cfg;
+        cfg.name = "Reconnect Test";
+        cfg.protocol = "Mock";
+
+        TerminalPane pane(cfg);
+        pane.resize(600, 400);
+        pane.show();
+
+        auto reconnectBtn = pane.reconnectButton();
+        QVERIFY(reconnectBtn != nullptr);
+        // Initially hidden before connection drops
+        QVERIFY(!reconnectBtn->isVisible());
+
+        // Connect session (MockBackend connects after 50ms)
+        pane.connectSession();
+        QTRY_VERIFY_WITH_TIMEOUT(pane.backend() && pane.backend()->isConnected(), 1000);
+        QVERIFY(!reconnectBtn->isVisible());
+
+        // Disconnect session -> Reconnect button must become visible!
+        pane.disconnectSession();
+        QTRY_VERIFY_WITH_TIMEOUT(reconnectBtn->isVisible(), 1000);
+
+        // Click reconnect button -> must initiate reconnection and hide button once connected!
+        reconnectBtn->click();
+        QTRY_VERIFY_WITH_TIMEOUT(pane.backend() && pane.backend()->isConnected(), 1000);
+        QVERIFY(!reconnectBtn->isVisible());
+    }
 };
 
 QTEST_MAIN(TestTiling)
