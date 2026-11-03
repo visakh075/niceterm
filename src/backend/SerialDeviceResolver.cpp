@@ -171,7 +171,12 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
                 result.success = false;
                 result.reason = SerialMatchReason::FixedPort;
                 result.resolvedPortName = expectedPort;
-                result.diagnosticMessage = QString("Connection restricted: Serial port '%1' was not found.").arg(expectedPort);
+                QString devSummary = formatHardwareSummary(config);
+                if (!devSummary.isEmpty()) {
+                    result.diagnosticMessage = QString("Connection restricted: Serial port '%1' (%2) was not found.").arg(expectedPort, devSummary);
+                } else {
+                    result.diagnosticMessage = QString("Connection restricted: Serial port '%1' was not found.").arg(expectedPort);
+                }
                 return result;
             }
 
@@ -238,8 +243,14 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
                 result.reason = SerialMatchReason::MismatchRestricted;
                 result.resolvedPortName = expectedPort;
                 QString loc = cleanUsbLocation(targetUsbPath);
-                result.diagnosticMessage = QString("Connection restricted: No serial device is connected to physical USB port '%1' (%2).")
-                    .arg(loc.isEmpty() ? targetUsbPath : loc, targetUsbPath);
+                QString devSummary = formatHardwareSummary(config);
+                if (!devSummary.isEmpty()) {
+                    result.diagnosticMessage = QString("Connection restricted: Device '%1' at physical USB port '%2' (%3) was not found.")
+                        .arg(devSummary, loc.isEmpty() ? targetUsbPath : loc, targetUsbPath);
+                } else {
+                    result.diagnosticMessage = QString("Connection restricted: No serial device is connected to physical USB port '%1' (%2).")
+                        .arg(loc.isEmpty() ? targetUsbPath : loc, targetUsbPath);
+                }
                 return result;
             }
 
@@ -380,7 +391,16 @@ SerialResolutionResult SerialDeviceResolver::resolvePort(const SessionConfig& co
                     result.success = false;
                     result.reason = SerialMatchReason::NotFound;
                     result.resolvedPortName = expectedPort;
-                    result.diagnosticMessage = QString("Connection restricted: Serial port '%1' was not found.").arg(expectedPort);
+                    QString devName = formatHardwareSummary(config);
+                    QString vidPidStr = (targetVid > 0 && targetPid > 0)
+                        ? QString(" (VID:PID %1:%2)").arg(targetVid, 4, 16, QChar('0')).toUpper().arg(targetPid, 4, 16, QChar('0')).toUpper()
+                        : "";
+                    if (!devName.isEmpty()) {
+                        result.diagnosticMessage = QString("Connection restricted: Serial device '%1'%2 (last known port: '%3') was not found.")
+                            .arg(devName, vidPidStr, expectedPort);
+                    } else {
+                        result.diagnosticMessage = QString("Connection restricted: Serial port '%1' was not found.").arg(expectedPort);
+                    }
                     return result;
                 }
 
