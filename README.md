@@ -38,14 +38,16 @@ It focuses on SSH and Serial connectivity with an advanced **Tabs & Tiling Panes
    - Eliminates platform-specific font tearing, cursor drifting, or resize thrashing.
    - Full 256-color and 24-bit TrueColor SGR support.
    - Alternate screen buffer (for `htop`, `vi`, `nano`, `top`).
-   - Monospace font selection, customizable color schemes (*NiceTerm Dark*, *TeraTerm Green*, *Solarized Dark*, *Classic Light*).
+   - Monospace font family and size selection with live preview and interactive zoom (`Ctrl++`, `Ctrl+-`, `Ctrl+0`).
+   - Customizable color schemes (*NiceTerm Dark*, *TeraTerm Green*, *Solarized Dark*, *Classic Light*).
    - Selection, copy (`Ctrl+Shift+C`), paste (`Ctrl+Shift+V`), auto-copy on select.
 
 5. **Extensible Connection Transport Layer**:
-   - `ITerminalBackend`: Abstract transport interface.
+   - `ITerminalBackend`: Unified abstract transport interface.
    - `SshBackend`: Non-blocking OpenSSH bridge (standard on Windows 10/11 and Linux).
+   - `SerialBackend`: High-performance serial port transport with baud rate, parity, flow control, and persistent hardware identification (Chip Serial Number, Physical USB topology path, or fixed port).
+   - `LocalBackend`: Embedded local terminal bridge with shell auto-detection (Bash, Zsh, PowerShell, CMD).
    - `MockBackend`: Loopback interactive diagnostic shell with color test commands.
-   - `SerialBackend`: Extensible architecture prepared for COM / ttyUSB serial devices.
 
 ---
 
@@ -54,11 +56,16 @@ It focuses on SSH and Serial connectivity with an advanced **Tabs & Tiling Panes
 | Shortcut | Action |
 | :--- | :--- |
 | `Ctrl+T` | Open New Tab |
+| `Ctrl+Alt+T` | **Open New Local Terminal** |
 | `Ctrl+W` | Close Current Pane / Tab |
 | `Ctrl+Shift+D` | **Duplicate Current Pane** |
 | `Ctrl+Shift+E` | **Split Pane Vertically** (Side-by-Side) |
 | `Ctrl+Shift+O` | **Split Pane Horizontally** (Top / Bottom) |
 | `Ctrl+B` | Toggle Session Navigator Sidebar |
+| `F2` | Rename Selected Session or Folder |
+| `Ctrl++` / `Ctrl+=` | Zoom In Font Size |
+| `Ctrl+-` | Zoom Out Font Size |
+| `Ctrl+0` | Reset Font Size to Default |
 | `Ctrl+Shift+C` | Copy Selected Text |
 | `Ctrl+Shift+V` | Paste Text |
 
