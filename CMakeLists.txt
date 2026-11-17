@@ -77,6 +77,8 @@ set(NICETERM_SOURCES
     src/ui/SessionNavigator.cpp
     src/ui/Theme.h
     src/ui/Theme.cpp
+    src/ui/PreferencesDialog.h
+    src/ui/PreferencesDialog.cpp
     src/ui/ThemeSettingsDialog.h
     src/ui/ThemeSettingsDialog.cpp
     src/ui/WelcomeWidget.h

@@ -142,7 +142,10 @@ void MainWindow::setupMenuBar() {
     m_sessionSecurityAct = fileMenu->addAction(IconHelper::sshIcon(), "Session File &Security / Password...", this, &MainWindow::onSessionSecurityTriggered);
     fileMenu->addSeparator();
 
-    m_appConfigAct = fileMenu->addAction(IconHelper::settingsIcon(), "&Application Configurations...", this, &MainWindow::onLoggingConfigTriggered);
+    m_preferencesAct = fileMenu->addAction(IconHelper::settingsIcon(), "&Preferences...", this, [this]() {
+        onPreferencesTriggered(PreferencesTab::General);
+    }, QKeySequence::Preferences);
+    m_appConfigAct = m_preferencesAct;
     fileMenu->addAction(IconHelper::sshIcon(), "&Import OpenSSH Config...", this, [this]() {
         if (m_navigator) {
             m_navigator->onImportSshConfigTriggered();
@@ -169,6 +172,10 @@ void MainWindow::setupMenuBar() {
         auto pane = m_tabManager->activePane();
         if (pane) pane->terminalWidget()->clearScreen();
     });
+    editMenu->addSeparator();
+    editMenu->addAction(IconHelper::settingsIcon(), "&Preferences...", this, [this]() {
+        onPreferencesTriggered(PreferencesTab::General);
+    }, QKeySequence::Preferences);
 
     // View Menu
     auto viewMenu = menuBar->addMenu("&View");
@@ -196,11 +203,7 @@ void MainWindow::setupMenuBar() {
     addThemeAction("Dracula", ThemePreset::Dracula);
     themeMenu->addSeparator();
     auto customizeThemeAct = themeMenu->addAction("Customize Theme & Fonts...", this, [this]() {
-        ThemeSettingsDialog dlg(this);
-        connect(&dlg, &ThemeSettingsDialog::themeApplied, this, &MainWindow::applyCurrentTheme);
-        if (dlg.exec() == QDialog::Accepted) {
-            applyCurrentTheme();
-        }
+        onPreferencesTriggered(PreferencesTab::Appearance);
     });
     customizeThemeAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
     themeMenu->addSeparator();
@@ -247,7 +250,9 @@ void MainWindow::setupMenuBar() {
 
     viewMenu->addSeparator();
     m_terminalFontAct = new QAction("&Terminal Font...", this);
-    connect(m_terminalFontAct, &QAction::triggered, this, &MainWindow::onLoggingConfigTriggered);
+    connect(m_terminalFontAct, &QAction::triggered, this, [this]() {
+        onPreferencesTriggered(PreferencesTab::Terminal);
+    });
     viewMenu->addAction(m_terminalFontAct);
 
     // Tiling Menu
@@ -327,13 +332,9 @@ void MainWindow::setupMenuBar() {
     }, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S));
 
     toolsMenu->addSeparator();
-    toolsMenu->addAction(IconHelper::settingsIcon(), "Theme && Font &Customizer...", this, [this]() {
-        ThemeSettingsDialog dlg(this);
-        connect(&dlg, &ThemeSettingsDialog::themeApplied, this, &MainWindow::applyCurrentTheme);
-        if (dlg.exec() == QDialog::Accepted) {
-            applyCurrentTheme();
-        }
-    }, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
+    toolsMenu->addAction(IconHelper::settingsIcon(), "&Preferences...", this, [this]() {
+        onPreferencesTriggered(PreferencesTab::General);
+    });
 
     // Help Menu
     auto helpMenu = menuBar->addMenu("&Help");
@@ -409,6 +410,11 @@ void MainWindow::setupToolBar() {
             }
             QMessageBox::information(this, "SFTP File Browser", "No active or saved SSH sessions available.");
         }
+    });
+
+    // Preferences Toolbar Action
+    toolBar->addAction(IconHelper::settingsIcon(), "Preferences (Ctrl+,)", this, [this]() {
+        onPreferencesTriggered(PreferencesTab::General);
     });
 }
 
@@ -627,6 +633,7 @@ void MainWindow::applyCurrentTheme() {
     if (m_grid2x2Act) m_grid2x2Act->setIcon(IconHelper::grid2x2Icon());
     if (m_onePlusTwoAct) m_onePlusTwoAct->setIcon(IconHelper::onePlusTwoIcon());
     if (m_freeTilingAct) m_freeTilingAct->setIcon(IconHelper::layoutIcon());
+    if (m_preferencesAct) m_preferencesAct->setIcon(IconHelper::settingsIcon());
     if (m_appConfigAct) m_appConfigAct->setIcon(IconHelper::settingsIcon());
     if (m_newSessionFileAct) m_newSessionFileAct->setIcon(IconHelper::plusIcon());
     if (m_openSessionFileAct) m_openSessionFileAct->setIcon(IconHelper::folderIcon());
@@ -700,9 +707,16 @@ void MainWindow::updateLoggingUiState() {
     }
 }
 
+void MainWindow::onPreferencesTriggered(PreferencesTab tab) {
+    PreferencesDialog dlg(this, tab);
+    connect(&dlg, &PreferencesDialog::preferencesApplied, this, &MainWindow::applyCurrentTheme);
+    if (dlg.exec() == QDialog::Accepted) {
+        applyCurrentTheme();
+    }
+}
+
 void MainWindow::onLoggingConfigTriggered() {
-    LoggingConfigDialog dlg(this);
-    dlg.exec();
+    onPreferencesTriggered(PreferencesTab::Logging);
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {

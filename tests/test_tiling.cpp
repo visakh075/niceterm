@@ -753,7 +753,7 @@ private slots:
         auto menuBar = window.menuBar();
         QVERIFY(menuBar != nullptr);
 
-        // Verify File menu contains Application Configurations
+        // Verify File menu contains Preferences / Application Configurations
         QMenu* fileMenu = nullptr;
         QMenu* sessionMenu = nullptr;
         for (auto action : menuBar->actions()) {
@@ -765,7 +765,7 @@ private slots:
 
         bool foundAppConfigInFile = false;
         for (auto act : fileMenu->actions()) {
-            if (act->text().contains("Application Configurations")) {
+            if (act->text().contains("Preferences") || act->text().contains("Application Configurations")) {
                 foundAppConfigInFile = true;
                 break;
             }

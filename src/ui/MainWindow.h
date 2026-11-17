@@ -8,6 +8,7 @@
 #include "TabManager.h"
 #include "SessionNavigator.h"
 #include "Theme.h"
+#include "PreferencesDialog.h"
 
 namespace NiceTerm {
 
@@ -23,6 +24,7 @@ public slots:
     SftpDockWidget* openSftpSession(const SessionConfig& config, bool asDock = true);
     void onLogActionTriggered();
     void onLoggingConfigTriggered();
+    void onPreferencesTriggered(PreferencesTab tab = PreferencesTab::General);
     void updateLoggingUiState();
 
 private slots:
@@ -72,6 +74,7 @@ private:
     QAction* m_onePlusTwoAct = nullptr;
     QAction* m_freeTilingAct = nullptr;
     QAction* m_logAct = nullptr;
+    QAction* m_preferencesAct = nullptr;
     QAction* m_appConfigAct = nullptr;
     QAction* m_newSessionFileAct = nullptr;
     QAction* m_openSessionFileAct = nullptr;
