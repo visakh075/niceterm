@@ -103,21 +103,27 @@ void TerminalWidget::applyConfig(const SessionConfig& config) {
     int fontSize = config.fontSize;
 
     // If config has no explicit custom font or uses generic default "monospace",
-    // resolve from AppConfig::instance().font.terminalFontFamily
+    // resolve from Theme or AppConfig
     if (fontFam.isEmpty() || fontFam.compare("monospace", Qt::CaseInsensitive) == 0) {
-        if (!AppConfig::instance().font.terminalFontFamily.isEmpty()) {
+        if (!Theme::colors().terminalFontFamily.isEmpty() &&
+            Theme::colors().terminalFontFamily.compare("monospace", Qt::CaseInsensitive) != 0) {
+            fontFam = Theme::colors().terminalFontFamily;
+        } else if (!AppConfig::instance().font.terminalFontFamily.isEmpty() &&
+                   AppConfig::instance().font.terminalFontFamily.compare("monospace", Qt::CaseInsensitive) != 0) {
             fontFam = AppConfig::instance().font.terminalFontFamily;
         } else if (!Theme::colors().terminalFontFamily.isEmpty()) {
             fontFam = Theme::colors().terminalFontFamily;
+        } else if (!AppConfig::instance().font.terminalFontFamily.isEmpty()) {
+            fontFam = AppConfig::instance().font.terminalFontFamily;
         } else {
             fontFam = "Monospace";
         }
     }
     if (fontSize <= 0) {
-        if (AppConfig::instance().font.terminalFontSize > 0) {
-            fontSize = AppConfig::instance().font.terminalFontSize;
-        } else if (Theme::colors().terminalFontSize > 0) {
+        if (Theme::colors().terminalFontSize > 0) {
             fontSize = Theme::colors().terminalFontSize;
+        } else if (AppConfig::instance().font.terminalFontSize > 0) {
+            fontSize = AppConfig::instance().font.terminalFontSize;
         } else {
             fontSize = 11;
         }

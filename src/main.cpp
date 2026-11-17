@@ -47,6 +47,7 @@ int main(int argc, char* argv[]) {
         if (!NiceTerm::Theme::colors().fontFamily.isEmpty()) {
             NiceTerm::AppConfig::instance().font.guiFontFamily = NiceTerm::Theme::colors().fontFamily;
         }
+        NiceTerm::AppConfig::instance().save();
     }
 
     // Set consistent application GUI font across all windows and controls

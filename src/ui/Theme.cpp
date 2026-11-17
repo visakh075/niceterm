@@ -646,6 +646,11 @@ bool Theme::loadTheme(const QString& filePath) {
         // Search default locations in priority order
         const QString candidates[] = {
             defaultThemePath(),
+            QDir::homePath() + "/.config/NiceTerm/NiceTerm/theme.json",
+            QDir::homePath() + "/.config/NiceTerm/theme.json",
+            QDir::homePath() + "/.config/niceterm/theme.json",
+            QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) + "/theme.json",
+            QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + "/niceterm/theme.json",
             QCoreApplication::applicationDirPath() + "/theme.json",
             QDir::currentPath() + "/theme.json",
             QCoreApplication::applicationDirPath() + "/themes/niceterm-dark.json",
@@ -705,7 +710,11 @@ bool Theme::loadTheme(const QString& filePath) {
         return false;
     }
 
-    return loadFromJson(doc.object());
+    bool ok = loadFromJson(doc.object());
+    if (ok && targetPath != defaultThemePath() && !QFileInfo::exists(defaultThemePath())) {
+        saveTheme(defaultThemePath());
+    }
+    return ok;
 }
 
 bool Theme::loadFromJson(const QJsonObject& json) {
