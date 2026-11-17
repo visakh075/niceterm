@@ -1,5 +1,6 @@
 #include <QApplication>
 #include <QStyleFactory>
+#include <QToolTip>
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
 #include "ui/IconHelper.h"
@@ -52,6 +53,9 @@ int main(int argc, char* argv[]) {
 
     // Set consistent application GUI font across all windows and controls
     app.setFont(NiceTerm::Theme::defaultGuiFont());
+    QFont tipFont = NiceTerm::Theme::defaultGuiFont();
+    tipFont.setPointSize(qMax(8, tipFont.pointSize() > 0 ? tipFont.pointSize() - 1 : 9));
+    QToolTip::setFont(tipFont);
 
     // Use cross-platform Fusion style to prevent native GTK/X11 rendering glitches (e.g. black tab backgrounds)
     app.setStyle(QStyleFactory::create("Fusion"));

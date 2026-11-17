@@ -942,6 +942,16 @@ QString Theme::getDarkStyleSheet() {
             background-color: transparent;
             color: %textSecondary%;
         }
+        QToolTip {
+            background-color: %bgElevated%;
+            color: %textPrimary%;
+            border: 1px solid %borderSubtle%;
+            border-radius: %borderRadius%;
+            padding: 3px 6px;
+            font-family: %fontFamily%;
+            font-size: 11px;
+            font-weight: normal;
+        }
 
         /* PushButtons & Dialog Buttons */
         QPushButton {

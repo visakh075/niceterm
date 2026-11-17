@@ -23,6 +23,7 @@
 #include <QKeySequence>
 #include <QFileInfo>
 #include <QMenu>
+#include <QToolTip>
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -598,6 +599,9 @@ void MainWindow::applyThemePreset(ThemePreset preset) {
 void MainWindow::applyCurrentTheme() {
     if (qApp) {
         qApp->setFont(Theme::defaultGuiFont());
+        QFont tipFont = Theme::defaultGuiFont();
+        tipFont.setPointSize(qMax(8, tipFont.pointSize() > 0 ? tipFont.pointSize() - 1 : 9));
+        QToolTip::setFont(tipFont);
     }
     QString qss = Theme::getDarkStyleSheet();
     setStyleSheet(qss);
