@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=@QTAPP_NAME@
+Comment=@QTAPP_DESCRIPTION@
+Exec=@QTAPP_MAIN_EXE@ %U
+Icon=@QTAPP_ID@
+Terminal=false
+Type=Application
+Categories=@QTAPP_DESKTOP_CATEGORIES@
+Keywords=@QTAPP_DESKTOP_KEYWORDS@
+StartupWMClass=@QTAPP_ID@

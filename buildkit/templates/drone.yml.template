@@ -1,0 +1,59 @@
+# ==============================================================================
+# .drone.yml template for Qt 6 Applications
+# Part of qt-buildkit
+#
+# Runs parallel Linux and Windows cross-builds in containerized environments,
+# executes test suites, packages artifacts, and creates releases on tag push.
+# ==============================================================================
+
+kind: pipeline
+type: docker
+name: qt6-build-and-release
+
+steps:
+  # 1. Initialize submodules if not cloned automatically by runner
+  - name: submodules
+    image: alpine/git:latest
+    commands:
+      - git submodule update --init --recursive
+
+  # 2. Linux build, test, and tarball packaging
+  - name: linux-build-test-package
+    image: visakh/qt6-linux-builder:latest
+    pull: if-not-exists
+    commands:
+      - python3 buildkit/scripts/qtbuild.py build --preset linux-release
+      - python3 buildkit/scripts/qtbuild.py test --preset linux-release
+      - python3 buildkit/scripts/qtbuild.py package --target linux
+
+  # 3. Windows cross-compilation, dependency isolation, and NSIS installer
+  - name: windows-cross-package
+    image: visakh/qt6-win-mingw-builder:latest
+    pull: if-not-exists
+    commands:
+      - python3 buildkit/scripts/qtbuild.py build --preset win-cross-release
+      - python3 buildkit/scripts/qtbuild.py package --target windows-cross
+
+  # 4. Generate SHA-256 checksums for all release artifacts
+  - name: checksums
+    image: alpine:latest
+    commands:
+      - mkdir -p releases
+      - cd releases
+      - sha256sum *.* | grep -v "SHA256SUMS.txt" > SHA256SUMS.txt || true
+      - cat SHA256SUMS.txt
+
+  # 5. Publish to Forgejo / Gitea Releases upon Git tag
+  - name: publish-release
+    image: plugins/gitea-release
+    settings:
+      base_url: https://git.visakh075.com
+      api_key:
+        from_secret: gitea_token
+      files:
+        - releases/*
+      checksum:
+        - sha256
+    when:
+      event:
+        - tag

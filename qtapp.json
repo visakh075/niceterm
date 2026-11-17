@@ -1,0 +1,30 @@
+{
+  "name": "NiceTerm",
+  "id": "niceterm",
+  "version": "1.1.0",
+  "publisher": "NiceTerm Project",
+  "description": "Modern Tiling Terminal Client for SSH & Serial",
+  "cxx_standard": 17,
+  "main_executable": "niceterm",
+  "helper_executables": [
+    "niceterm-askpass"
+  ],
+  "qt_components": [
+    "Core",
+    "Gui",
+    "Widgets",
+    "Network",
+    "Svg",
+    "SerialPort",
+    "Test"
+  ],
+  "extra_dlls": [
+    "libcrypto.*\\.dll",
+    "libssl.*\\.dll"
+  ],
+  "qt_plugins": [
+    "platforms/qwindows.dll"
+  ],
+  "desktop_categories": "System;TerminalEmulator;Network;",
+  "desktop_keywords": "terminal;ssh;serial;putty;teraterm;tui;"
+}

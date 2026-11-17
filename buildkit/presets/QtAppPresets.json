@@ -1,0 +1,152 @@
+{
+  "version": 4,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 23,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base-ninja",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "base-make",
+      "hidden": true,
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "linux-release",
+      "displayName": "Linux Release (Ninja)",
+      "description": "Native Linux release build using Ninja",
+      "inherits": "base-ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "linux-debug",
+      "displayName": "Linux Debug (Ninja)",
+      "description": "Native Linux debug build using Ninja",
+      "inherits": "base-ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "linux-make-release",
+      "displayName": "Linux Release (Make)",
+      "description": "Native Linux release build using Unix Makefiles",
+      "inherits": "base-make",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "linux-make-debug",
+      "displayName": "Linux Debug (Make)",
+      "description": "Native Linux debug build using Unix Makefiles",
+      "inherits": "base-make",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "win-mingw-release",
+      "displayName": "Windows MinGW Native Release",
+      "description": "Native Windows build using MinGW-w64 toolchain",
+      "inherits": "base-ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "win-msvc-release",
+      "displayName": "Windows MSVC Native Release",
+      "description": "Native Windows build using MSVC compiler",
+      "inherits": "base-ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "win-cross-release",
+      "displayName": "Windows MinGW Cross-Compile Release",
+      "description": "Linux-hosted x86_64-w64-mingw32 cross-compile for Windows",
+      "inherits": "base-ninja",
+      "toolchainFile": "${sourceDir}/buildkit/toolchains/mingw64-qt6.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release"
+    },
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux-debug"
+    },
+    {
+      "name": "linux-make-release",
+      "configurePreset": "linux-make-release"
+    },
+    {
+      "name": "linux-make-debug",
+      "configurePreset": "linux-make-debug"
+    },
+    {
+      "name": "win-mingw-release",
+      "configurePreset": "win-mingw-release"
+    },
+    {
+      "name": "win-msvc-release",
+      "configurePreset": "win-msvc-release"
+    },
+    {
+      "name": "win-cross-release",
+      "configurePreset": "win-cross-release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-make-release",
+      "configurePreset": "linux-make-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-make-debug",
+      "configurePreset": "linux-make-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

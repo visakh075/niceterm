@@ -1,0 +1,36 @@
+#include <windows.h>
+
+IDI_ICON1 ICON "@QTAPP_ICO_PATH@"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     @QTAPP_VERSION_MAJOR@,@QTAPP_VERSION_MINOR@,@QTAPP_VERSION_PATCH@,0
+PRODUCTVERSION  @QTAPP_VERSION_MAJOR@,@QTAPP_VERSION_MINOR@,@QTAPP_VERSION_PATCH@,0
+FILEFLAGSMASK   0x3fL
+#ifdef _DEBUG
+FILEFLAGS       VS_FF_DEBUG
+#else
+FILEFLAGS       0x0L
+#endif
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName",      "@QTAPP_PUBLISHER@"
+            VALUE "FileDescription",  "@QTAPP_DESCRIPTION@"
+            VALUE "FileVersion",      "@QTAPP_VERSION@.0"
+            VALUE "InternalName",     "@QTAPP_ID@"
+            VALUE "LegalCopyright",   "Copyright (C) @QTAPP_PUBLISHER@"
+            VALUE "OriginalFilename", "@QTAPP_ID@.exe"
+            VALUE "ProductName",      "@QTAPP_NAME@"
+            VALUE "ProductVersion",   "@QTAPP_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

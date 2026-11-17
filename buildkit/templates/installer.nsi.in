@@ -1,0 +1,106 @@
+; Parameterized Modern UI 2 Windows Installer Script (NSIS)
+; Part of qt-buildkit
+
+!include "MUI2.nsh"
+!include "x64.nsh"
+
+; Product Metadata
+!ifndef PRODUCT_VERSION
+  !define PRODUCT_VERSION "@QTAPP_VERSION@"
+!endif
+
+!define PRODUCT_NAME "@QTAPP_NAME@"
+!define PRODUCT_PUBLISHER "@QTAPP_PUBLISHER@"
+!define PRODUCT_EXE "@QTAPP_MAIN_EXE@"
+!define PRODUCT_DIR "@QTAPP_DIST_DIR@"
+
+Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
+OutFile "${PRODUCT_NAME}-Setup-${PRODUCT_VERSION}.exe"
+Unicode True
+RequestExecutionLevel admin
+
+; Installation Directory (64-bit Program Files)
+InstallDir "$PROGRAMFILES64\${PRODUCT_NAME}"
+InstallDirRegKey HKLM "Software\${PRODUCT_NAME}" "Install_Dir"
+
+; Interface Settings
+!define MUI_ABORTWARNING
+!define MUI_ICON "@QTAPP_ICO_PATH@"
+!define MUI_UNICON "@QTAPP_ICO_PATH@"
+
+; Wizard Pages
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+
+; Finish Page options
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXE}"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch ${PRODUCT_NAME} now"
+!insertmacro MUI_PAGE_FINISH
+
+; Uninstaller Pages
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_UNPAGE_FINISH
+
+; Language
+!insertmacro MUI_LANGUAGE "English"
+
+; Main Installation Section
+Section "${PRODUCT_NAME} (required)" SecCore
+    SectionIn RO
+
+    ; Set 64-bit view
+    ${If} ${RunningX64}
+        SetRegView 64
+    ${EndIf}
+
+    SetOutPath "$INSTDIR"
+
+    ; Copy all staged files from distribution staging directory
+    File /r "${PRODUCT_DIR}/*.*"
+
+    ; Store installation folder in registry
+    WriteRegStr HKLM "Software\${PRODUCT_NAME}" "Install_Dir" "$INSTDIR"
+
+    ; Create uninstaller
+    WriteUninstaller "$INSTDIR\uninstall.exe"
+
+    ; Start Menu Shortcuts
+    CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
+    CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\${PRODUCT_EXE}" "" "$INSTDIR\${PRODUCT_EXE}" 0
+    CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall.lnk" "$INSTDIR\uninstall.exe" "" "$INSTDIR\uninstall.exe" 0
+
+    ; Desktop Shortcut
+    CreateShortcut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${PRODUCT_EXE}" "" "$INSTDIR\${PRODUCT_EXE}" 0
+
+    ; Register in Windows "Installed Apps" / "Add or Remove Programs"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "DisplayName" "${PRODUCT_NAME}"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "DisplayVersion" "${PRODUCT_VERSION}"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "Publisher" "${PRODUCT_PUBLISHER}"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "DisplayIcon" "$INSTDIR\${PRODUCT_EXE}"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "InstallLocation" "$INSTDIR"
+    WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "NoModify" 1
+    WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}" "NoRepair" 1
+SectionEnd
+
+; Uninstaller Section
+Section "Uninstall"
+    ${If} ${RunningX64}
+        SetRegView 64
+    ${EndIf}
+
+    ; Remove Shortcuts
+    Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
+    Delete "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk"
+    Delete "$SMPROGRAMS\${PRODUCT_NAME}\Uninstall.lnk"
+    RMDir "$SMPROGRAMS\${PRODUCT_NAME}"
+
+    ; Remove Registry entries
+    DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
+    DeleteRegKey HKLM "Software\${PRODUCT_NAME}"
+
+    ; Remove Installed Files and Directory
+    RMDir /r "$INSTDIR"
+SectionEnd

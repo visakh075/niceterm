@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -e
+
+# Determine prefix (default to ~/.local, or /usr/local if root)
+if [ "$EUID" -eq 0 ]; then
+    PREFIX="${PREFIX:-/usr/local}"
+else
+    PREFIX="${PREFIX:-$HOME/.local}"
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+echo "Installing @QTAPP_NAME@ (@QTAPP_VERSION@) to $PREFIX ..."
+
+mkdir -p "$PREFIX/bin"
+mkdir -p "$PREFIX/share/@QTAPP_ID@"
+mkdir -p "$PREFIX/share/applications"
+
+# Install binaries
+if [ -d "$SCRIPT_DIR/bin" ]; then
+    for bin in "$SCRIPT_DIR/bin"/*; do
+        if [ -f "$bin" ]; then
+            install -m 755 "$bin" "$PREFIX/bin/"
+        fi
+    done
+fi
+
+# Install application data
+if [ -d "$SCRIPT_DIR/share/@QTAPP_ID@" ]; then
+    cp -r "$SCRIPT_DIR/share/@QTAPP_ID@"/* "$PREFIX/share/@QTAPP_ID@/" 2>/dev/null || true
+fi
+
+# Install desktop file
+if [ -f "$SCRIPT_DIR/share/applications/@QTAPP_ID@.desktop" ]; then
+    install -m 644 "$SCRIPT_DIR/share/applications/@QTAPP_ID@.desktop" "$PREFIX/share/applications/"
+fi
+
+# Install icons
+if [ -d "$SCRIPT_DIR/share/icons" ]; then
+    mkdir -p "$PREFIX/share/icons"
+    cp -r "$SCRIPT_DIR/share/icons"/* "$PREFIX/share/icons/" 2>/dev/null || true
+fi
+
+# Update desktop databases and icon caches if available
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$PREFIX/share/applications" 2>/dev/null || true
+fi
+
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f "$PREFIX/share/icons/hicolor" 2>/dev/null || true
+fi
+
+echo "@QTAPP_NAME@ installation complete!"
+echo "Run '@QTAPP_ID@' or launch it from your application menu."
