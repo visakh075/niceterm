@@ -392,8 +392,8 @@ QWidget* WelcomeWidget::createSessionCard(const SessionConfig& config) {
 
     layout->addLayout(infoLayout, 1);
 
-    // SFTP Action Button (if applicable)
-    if (config.protocol == "SSH" || config.protocol == "SFTP" || !config.host.isEmpty()) {
+    // SFTP Action Button (only for remote SSH/SFTP sessions, never for Serial or Local)
+    if (config.isRemoteSshOrSftp() && !config.host.trimmed().isEmpty()) {
         auto sftpBtn = new QPushButton("SFTP", card);
         sftpBtn->setIcon(IconHelper::sftpIcon());
         sftpBtn->setCursor(Qt::PointingHandCursor);

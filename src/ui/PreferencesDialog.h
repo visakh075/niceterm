@@ -82,6 +82,7 @@ private:
     void populatePresets();
     void syncUiFromWorkingConfig();
     void syncWorkingConfigFromUi();
+    void markCustomTheme();
 
     QWidget* createGeneralTab();
     QWidget* createAppearanceTab();

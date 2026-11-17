@@ -487,7 +487,7 @@ void SessionNavigator::onCustomContextMenuRequested(const QPoint& pos) {
             menu.addAction(IconHelper::splitHorizontalIcon(), "Connect in Split (Down)", this, [this, cfg]() {
                 emit sessionConnectRequested(cfg, ConnectMode::SplitHorizontal);
             });
-            if (cfg.protocol == "SSH" || cfg.protocol == "SFTP" || !cfg.host.isEmpty()) {
+            if (cfg.isRemoteSshOrSftp()) {
                 menu.addAction(IconHelper::sftpIcon(), "Open SFTP File Browser...", this, [this, cfg]() {
                     auto mainWin = qobject_cast<MainWindow*>(window());
                     if (mainWin) {

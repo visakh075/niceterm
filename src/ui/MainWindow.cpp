@@ -57,12 +57,12 @@ void MainWindow::setupUi() {
     });
     connect(m_tabManager, &TabManager::newSessionDialogRequested, this, &MainWindow::onNewTabTriggered);
     connect(m_tabManager, &TabManager::openSftpRequested, this, [this](const SessionConfig& cfg) {
-        if (!cfg.host.isEmpty() || cfg.protocol == "SSH" || cfg.protocol == "SFTP") {
+        if (cfg.isRemoteSshOrSftp()) {
             openSftpSession(cfg);
         } else {
             auto sessions = ConfigManager::instance().sessions();
             for (const auto& s : sessions) {
-                if (s.protocol == "SSH" || s.protocol == "SFTP" || !s.host.isEmpty()) {
+                if (s.isRemoteSshOrSftp()) {
                     openSftpSession(s);
                     return;
                 }
@@ -304,14 +304,14 @@ void MainWindow::setupMenuBar() {
     auto toolsMenu = menuBar->addMenu("&Tools");
     toolsMenu->addAction(IconHelper::sftpIcon(), "Open &SFTP File Browser...", this, [this]() {
         auto pane = m_tabManager ? m_tabManager->activePane() : nullptr;
-        if (pane && (pane->config().protocol == "SSH" || pane->config().protocol == "SFTP" || !pane->config().host.isEmpty())) {
+        if (pane && pane->config().isRemoteSshOrSftp()) {
             openSftpSession(pane->config());
         } else {
             auto sessions = ConfigManager::instance().sessions();
             QStringList sshNames;
             QList<SessionConfig> sshConfigs;
             for (const auto& s : sessions) {
-                if (s.protocol == "SSH" || s.protocol == "SFTP" || !s.host.isEmpty()) {
+                if (s.isRemoteSshOrSftp()) {
                     sshNames.append(s.name + " (" + s.host + ")");
                     sshConfigs.append(s);
                 }
@@ -398,12 +398,12 @@ void MainWindow::setupToolBar() {
     // SFTP Browser Toolbar Action
     toolBar->addAction(IconHelper::sftpIcon(), "Open SFTP File Browser (Ctrl+Alt+S)", this, [this]() {
         auto pane = m_tabManager ? m_tabManager->activePane() : nullptr;
-        if (pane && (pane->config().protocol == "SSH" || pane->config().protocol == "SFTP" || !pane->config().host.isEmpty())) {
+        if (pane && pane->config().isRemoteSshOrSftp()) {
             openSftpSession(pane->config());
         } else {
             auto sessions = ConfigManager::instance().sessions();
             for (const auto& s : sessions) {
-                if (s.protocol == "SSH" || s.protocol == "SFTP" || !s.host.isEmpty()) {
+                if (s.isRemoteSshOrSftp()) {
                     openSftpSession(s);
                     return;
                 }
@@ -547,7 +547,7 @@ void MainWindow::onActivePaneChanged(TerminalPane* pane) {
     }
 
     SessionConfig cfg = pane->config();
-    bool connected = pane->backend()->isConnected();
+    bool connected = (pane->backend() && pane->backend()->isConnected());
     m_statusDot->setStyleSheet(Theme::statusDotStyle(connected ? StatusState::Connected : StatusState::Disconnected));
 
     QString connDetails;
@@ -591,6 +591,7 @@ void MainWindow::applyThemePreset(ThemePreset preset) {
     Theme::applyPreset(preset);
     AppConfig::instance().theme = Theme::presetToString(preset);
     AppConfig::instance().save();
+    Theme::saveTheme(Theme::defaultThemePath());
     applyCurrentTheme();
 }
 

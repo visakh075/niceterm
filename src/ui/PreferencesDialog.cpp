@@ -346,6 +346,7 @@ QWidget* PreferencesDialog::createAppearanceTab() {
         if (!preferred.contains(f)) m_guiFontFamilyCombo->addItem(f);
     }
     connect(m_guiFontFamilyCombo, &QComboBox::currentTextChanged, this, [this](const QString& val) {
+        markCustomTheme();
         m_workingThemeColors.fontFamily = val;
         updatePreview();
     });
@@ -356,6 +357,7 @@ QWidget* PreferencesDialog::createAppearanceTab() {
     m_guiFontSizeSpin->setRange(9, 24);
     m_guiFontSizeSpin->setSuffix(" px");
     connect(m_guiFontSizeSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int val) {
+        markCustomTheme();
         m_workingThemeColors.fontSize = QString("%1px").arg(val);
         updatePreview();
     });
@@ -365,6 +367,7 @@ QWidget* PreferencesDialog::createAppearanceTab() {
     m_guiFontWeightCombo = new QComboBox(fontGroup);
     m_guiFontWeightCombo->addItems({"normal", "medium", "demibold", "bold"});
     connect(m_guiFontWeightCombo, &QComboBox::currentTextChanged, this, [this](const QString& val) {
+        markCustomTheme();
         m_workingThemeColors.fontWeight = val;
         updatePreview();
     });
@@ -375,6 +378,7 @@ QWidget* PreferencesDialog::createAppearanceTab() {
     m_borderRadiusSpin->setRange(0, 16);
     m_borderRadiusSpin->setSuffix(" px");
     connect(m_borderRadiusSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int val) {
+        markCustomTheme();
         m_workingThemeColors.borderRadius = QString("%1px").arg(val);
         updatePreview();
     });
@@ -390,6 +394,7 @@ QWidget* PreferencesDialog::createAppearanceTab() {
         auto btn = new ColorButton(defaultHex);
         m_uiColorButtons[key] = btn;
         connect(btn, &ColorButton::colorChanged, this, [this, key](const QString& hex) {
+            markCustomTheme();
             if (key == "bgBase") m_workingThemeColors.bgBase = hex;
             else if (key == "bgSurface") m_workingThemeColors.bgSurface = hex;
             else if (key == "bgElevated") m_workingThemeColors.bgElevated = hex;
@@ -521,6 +526,7 @@ QWidget* PreferencesDialog::createTerminalTab() {
     colorLayout->addWidget(new QLabel("Default Background:"), 0, 0);
     m_termBgBtn = new ColorButton(m_workingThemeColors.terminalBgColor);
     connect(m_termBgBtn, &ColorButton::colorChanged, this, [this](const QString& hex) {
+        markCustomTheme();
         m_workingThemeColors.terminalBgColor = hex;
         updatePreview();
     });
@@ -529,6 +535,7 @@ QWidget* PreferencesDialog::createTerminalTab() {
     colorLayout->addWidget(new QLabel("Default Foreground:"), 1, 0);
     m_termFgBtn = new ColorButton(m_workingThemeColors.terminalFgColor);
     connect(m_termFgBtn, &ColorButton::colorChanged, this, [this](const QString& hex) {
+        markCustomTheme();
         m_workingThemeColors.terminalFgColor = hex;
         updatePreview();
     });
@@ -537,6 +544,7 @@ QWidget* PreferencesDialog::createTerminalTab() {
     colorLayout->addWidget(new QLabel("Cursor Color:"), 2, 0);
     m_termCursorBtn = new ColorButton(m_workingThemeColors.terminalCursorColor);
     connect(m_termCursorBtn, &ColorButton::colorChanged, this, [this](const QString& hex) {
+        markCustomTheme();
         m_workingThemeColors.terminalCursorColor = hex;
         updatePreview();
     });
@@ -561,6 +569,7 @@ QWidget* PreferencesDialog::createTerminalTab() {
     colorLayout->addWidget(new QLabel("Selection Highlight:"), 5, 0);
     m_termSelectionBgBtn = new ColorButton(m_workingThemeColors.terminalSelectionBg);
     connect(m_termSelectionBgBtn, &ColorButton::colorChanged, this, [this](const QString& hex) {
+        markCustomTheme();
         m_workingThemeColors.terminalSelectionBg = hex;
         updatePreview();
     });
@@ -588,6 +597,7 @@ QWidget* PreferencesDialog::createTerminalTab() {
         auto btn = new ColorButton("#ffffff");
         m_ansiButtons[i] = btn;
         connect(btn, &ColorButton::colorChanged, this, [this, i](const QString& hex) {
+            markCustomTheme();
             switch (i) {
                 case 0: m_workingThemeColors.ansiBlack = hex; break;
                 case 1: m_workingThemeColors.ansiRed = hex; break;
@@ -757,6 +767,17 @@ QWidget* PreferencesDialog::createPreviewPanel() {
 // Data Synchronization & Slots
 // ============================================================================
 
+void PreferencesDialog::markCustomTheme() {
+    if (m_presetCombo) {
+        int idx = m_presetCombo->findData("custom");
+        if (idx >= 0 && m_presetCombo->currentIndex() != idx) {
+            m_presetCombo->blockSignals(true);
+            m_presetCombo->setCurrentIndex(idx);
+            m_presetCombo->blockSignals(false);
+        }
+    }
+}
+
 void PreferencesDialog::populatePresets() {
     m_presetCombo->clear();
     m_presetCombo->addItem("NiceTerm Dark (Default)", "niceterm-dark");
@@ -770,6 +791,22 @@ void PreferencesDialog::populatePresets() {
 }
 
 void PreferencesDialog::syncUiFromWorkingConfig() {
+    // Preset Combo
+    if (m_presetCombo) {
+        m_presetCombo->blockSignals(true);
+        QString currentTheme = AppConfig::instance().theme;
+        QString code = Theme::presetToString(Theme::presetFromString(currentTheme));
+        if (currentTheme.toLower() == "custom") code = "custom";
+        int pIdx = m_presetCombo->findData(code);
+        if (pIdx >= 0) {
+            m_presetCombo->setCurrentIndex(pIdx);
+        } else {
+            int cIdx = m_presetCombo->findData("custom");
+            if (cIdx >= 0) m_presetCombo->setCurrentIndex(cIdx);
+        }
+        m_presetCombo->blockSignals(false);
+    }
+
     // General Tab
     if (m_sessionsFileEdit) m_sessionsFileEdit->setText(m_workingSessionConfigPath);
     if (m_sshModeCombo) {
@@ -894,6 +931,19 @@ void PreferencesDialog::syncWorkingConfigFromUi() {
     if (m_sessionsFileEdit) m_workingSessionConfigPath = m_sessionsFileEdit->text().trimmed();
     if (m_sshModeCombo) m_workingSshMode = m_sshModeCombo->currentData().toString();
     if (m_customSshEdit) m_workingCustomSshPath = m_customSshEdit->text().trimmed();
+
+    // UI Typography & Geometry
+    if (m_guiFontFamilyCombo) m_workingThemeColors.fontFamily = m_guiFontFamilyCombo->currentText().trimmed();
+    if (m_guiFontSizeSpin) m_workingThemeColors.fontSize = QString("%1px").arg(m_guiFontSizeSpin->value());
+    if (m_guiFontWeightCombo) m_workingThemeColors.fontWeight = m_guiFontWeightCombo->currentText();
+    if (m_borderRadiusSpin) m_workingThemeColors.borderRadius = QString("%1px").arg(m_borderRadiusSpin->value());
+
+    // Terminal Typography & Viewport
+    if (m_terminalFontFamilyCombo) m_workingThemeColors.terminalFontFamily = m_terminalFontFamilyCombo->currentText().trimmed();
+    if (m_terminalFontSizeSpin) m_workingThemeColors.terminalFontSize = m_terminalFontSizeSpin->value();
+    if (m_terminalLineSpacingSpin) m_workingThemeColors.terminalLineSpacing = m_terminalLineSpacingSpin->value();
+    if (m_termCursorShapeCombo) m_workingThemeColors.terminalCursorShape = m_termCursorShapeCombo->currentText();
+    if (m_termCursorBlinkCheck) m_workingThemeColors.terminalCursorBlink = m_termCursorBlinkCheck->isChecked();
 
     // Logging
     if (m_logDirEdit) m_workingLogging.defaultLogDirectory = m_logDirEdit->text().trimmed();
@@ -1209,16 +1259,24 @@ void PreferencesDialog::onApplyLive() {
     appCfg.font.guiFontSize = m_workingThemeColors.fontSize;
     appCfg.font.terminalFontFamily = m_workingThemeColors.terminalFontFamily;
     appCfg.font.terminalFontSize = m_workingThemeColors.terminalFontSize;
-    appCfg.theme = m_presetCombo ? m_presetCombo->currentText() : "NiceTerm Dark";
+    if (m_presetCombo) {
+        QString data = m_presetCombo->currentData().toString();
+        if (data.isEmpty() || data == "custom") {
+            appCfg.theme = "custom";
+        } else {
+            appCfg.theme = data;
+        }
+    } else {
+        appCfg.theme = "niceterm-dark";
+    }
 
     emit preferencesApplied();
 }
 
 void PreferencesDialog::onSaveAsDefault() {
     onApplyLive();
-    // Save to ~/.config/niceterm/theme.json
+    // Save persistent theme and config to ~/.niceterm/
     Theme::saveTheme(Theme::defaultThemePath());
-    // Save to ~/.config/niceterm/app_config.json
     AppConfig::instance().save();
 }
 

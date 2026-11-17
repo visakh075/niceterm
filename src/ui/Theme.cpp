@@ -1,4 +1,5 @@
 #include "Theme.h"
+#include "../core/AppConfig.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
@@ -16,10 +17,7 @@ const ThemeColors& Theme::colors() {
 }
 
 QString Theme::defaultThemePath() {
-    QString configDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-    if (configDir.isEmpty()) {
-        configDir = QDir::homePath() + "/.config/niceterm";
-    }
+    QString configDir = AppConfig::defaultDirectory();
     return configDir + "/theme.json";
 }
 
@@ -400,20 +398,23 @@ bool Theme::applyPreset(ThemePreset preset) {
 }
 
 bool Theme::applyPreset(const QString& presetName) {
-    QString name = presetName.trimmed().toLower();
-    if (name == "arc-dark" || name == "arcdark") {
+    QString clean = presetName.trimmed().toLower();
+    clean.remove(" ");
+    clean.remove("-");
+    clean.remove("_");
+    if (clean.startsWith("arcdark")) {
         return applyPreset(ThemePreset::ArcDark);
-    } else if (name == "arc-light" || name == "arclight") {
+    } else if (clean.startsWith("arclight")) {
         return applyPreset(ThemePreset::ArcLight);
-    } else if (name == "nord-dark" || name == "norddark") {
+    } else if (clean.startsWith("norddark")) {
         return applyPreset(ThemePreset::NordDark);
-    } else if (name == "nord-light" || name == "nordlight") {
+    } else if (clean.startsWith("nordlight")) {
         return applyPreset(ThemePreset::NordLight);
-    } else if (name == "solarized-dark" || name == "solarized") {
+    } else if (clean.startsWith("solarizeddark") || clean.startsWith("solarized")) {
         return applyPreset(ThemePreset::SolarizedDark);
-    } else if (name == "dracula") {
+    } else if (clean.startsWith("dracula")) {
         return applyPreset(ThemePreset::Dracula);
-    } else if (name == "niceterm-dark" || name == "dark" || name == "default") {
+    } else if (clean.startsWith("nicetermdark") || clean.startsWith("dark") || clean.startsWith("default")) {
         return applyPreset(ThemePreset::NiceTermDark);
     }
     return false;
@@ -425,12 +426,15 @@ QStringList Theme::availablePresets() {
 
 ThemePreset Theme::presetFromString(const QString& name) {
     QString clean = name.trimmed().toLower();
-    if (clean == "arc-dark" || clean == "arcdark") return ThemePreset::ArcDark;
-    if (clean == "arc-light" || clean == "arclight") return ThemePreset::ArcLight;
-    if (clean == "nord-dark" || clean == "norddark") return ThemePreset::NordDark;
-    if (clean == "nord-light" || clean == "nordlight") return ThemePreset::NordLight;
-    if (clean == "solarized-dark" || clean == "solarized") return ThemePreset::SolarizedDark;
-    if (clean == "dracula") return ThemePreset::Dracula;
+    clean.remove(" ");
+    clean.remove("-");
+    clean.remove("_");
+    if (clean.startsWith("arcdark")) return ThemePreset::ArcDark;
+    if (clean.startsWith("arclight")) return ThemePreset::ArcLight;
+    if (clean.startsWith("norddark")) return ThemePreset::NordDark;
+    if (clean.startsWith("nordlight")) return ThemePreset::NordLight;
+    if (clean.startsWith("solarizeddark") || clean.startsWith("solarized")) return ThemePreset::SolarizedDark;
+    if (clean.startsWith("dracula")) return ThemePreset::Dracula;
     return ThemePreset::NiceTermDark;
 }
 

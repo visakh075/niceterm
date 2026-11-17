@@ -89,6 +89,16 @@ struct SessionConfig {
     QString logMode = "Plain"; // "Plain", "Raw", "Timestamped"
     bool logAppend = true;
 
+    bool isRemoteSshOrSftp() const {
+        if (protocol.compare("Serial", Qt::CaseInsensitive) == 0 ||
+            protocol.compare("Local", Qt::CaseInsensitive) == 0 ||
+            protocol.compare("Mock", Qt::CaseInsensitive) == 0) {
+            return false;
+        }
+        return (protocol.compare("SSH", Qt::CaseInsensitive) == 0 ||
+                protocol.compare("SFTP", Qt::CaseInsensitive) == 0);
+    }
+
     QJsonObject toJson(bool encryptSecrets = true) const {
         QJsonObject obj;
         obj["id"] = id;

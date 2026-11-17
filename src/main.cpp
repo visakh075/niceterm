@@ -26,10 +26,27 @@ int main(int argc, char* argv[]) {
 
     // Initialize central AppConfig from ~/.niceterm/app_config.json
     NiceTerm::AppConfig::instance().load();
-    if (!NiceTerm::AppConfig::instance().theme.isEmpty()) {
-        NiceTerm::Theme::applyPreset(NiceTerm::AppConfig::instance().theme);
+
+    // 1. Try loading persistent theme settings from theme.json (contains user-customized palette, geometry, and fonts)
+    bool themeLoaded = NiceTerm::Theme::loadTheme();
+    if (!themeLoaded) {
+        // 2. If no saved theme.json exists, apply the preset from AppConfig
+        if (!NiceTerm::AppConfig::instance().theme.isEmpty()) {
+            NiceTerm::Theme::applyPreset(NiceTerm::AppConfig::instance().theme);
+        } else {
+            NiceTerm::Theme::applyPreset(NiceTerm::ThemePreset::NiceTermDark);
+        }
     } else {
-        NiceTerm::Theme::loadTheme();
+        // Harmonize AppConfig fonts with loaded theme
+        if (!NiceTerm::Theme::colors().terminalFontFamily.isEmpty()) {
+            NiceTerm::AppConfig::instance().font.terminalFontFamily = NiceTerm::Theme::colors().terminalFontFamily;
+        }
+        if (NiceTerm::Theme::colors().terminalFontSize > 0) {
+            NiceTerm::AppConfig::instance().font.terminalFontSize = NiceTerm::Theme::colors().terminalFontSize;
+        }
+        if (!NiceTerm::Theme::colors().fontFamily.isEmpty()) {
+            NiceTerm::AppConfig::instance().font.guiFontFamily = NiceTerm::Theme::colors().fontFamily;
+        }
     }
 
     // Set consistent application GUI font across all windows and controls

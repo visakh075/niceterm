@@ -169,8 +169,8 @@ void TerminalPane::setupUi() {
     m_reconnectBtn->setVisible(false);
     connect(m_reconnectBtn, &QToolButton::clicked, this, &TerminalPane::reconnect);
 
-    // SFTP File Browser Button (for SSH and SFTP sessions)
-    bool isSshOrSftp = (m_config.protocol == "SSH" || m_config.protocol == "SFTP" || !m_config.host.isEmpty());
+    // SFTP File Browser Button (for SSH and SFTP sessions only)
+    bool isSshOrSftp = m_config.isRemoteSshOrSftp();
     if (isSshOrSftp) {
         m_sftpBtn = makeIconButton(IconHelper::sftpIcon(), "Open SFTP File Browser");
         connect(m_sftpBtn, &QToolButton::clicked, this, &TerminalPane::openSftpBrowser);
@@ -338,13 +338,13 @@ bool TerminalPane::eventFilter(QObject* watched, QEvent* event) {
     } else if (watched == m_terminalWidget) {
         if (event->type() == QEvent::DragEnter) {
             auto de = static_cast<QDragEnterEvent*>(event);
-            if ((m_config.protocol == "SSH" || m_config.protocol == "SFTP" || !m_config.host.isEmpty()) && de->mimeData()->hasUrls()) {
+            if (m_config.isRemoteSshOrSftp() && de->mimeData()->hasUrls()) {
                 de->acceptProposedAction();
                 return true;
             }
         } else if (event->type() == QEvent::DragMove) {
             auto de = static_cast<QDragMoveEvent*>(event);
-            if ((m_config.protocol == "SSH" || m_config.protocol == "SFTP" || !m_config.host.isEmpty()) && de->mimeData()->hasUrls()) {
+            if (m_config.isRemoteSshOrSftp() && de->mimeData()->hasUrls()) {
                 de->acceptProposedAction();
                 return true;
             }
@@ -416,7 +416,7 @@ void TerminalPane::populatePaneMenu(QMenu* menu) {
         menu->addAction(IconHelper::refreshIcon(Theme::defaultIconColorAccent()), "Reconnect Session", this, &TerminalPane::reconnect);
         menu->addSeparator();
     }
-    if (m_config.protocol == "SSH" || m_config.protocol == "SFTP" || !m_config.host.isEmpty()) {
+    if (m_config.isRemoteSshOrSftp()) {
         menu->addAction(IconHelper::sftpIcon(), "Open SFTP File Browser...", this, &TerminalPane::openSftpBrowser);
         menu->addSeparator();
     }
