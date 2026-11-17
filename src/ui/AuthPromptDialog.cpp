@@ -91,6 +91,15 @@ void AuthPromptDialog::setupUi() {
     connect(m_codeEdit, &QLineEdit::returnPressed, this, &QDialog::accept);
     layout->addWidget(btnBox);
 
+    // Pre-fill generated code if TOTP secret is present
+    if (!m_config.totpSecret.isEmpty() && m_isTwoFactor) {
+        QString liveCode = TotpGenerator::generateTotp(m_config.totpSecret);
+        if (!liveCode.isEmpty()) {
+            m_codeEdit->setText(liveCode);
+            m_codeEdit->selectAll();
+        }
+    }
+
     m_codeEdit->setFocus();
     raise();
     activateWindow();

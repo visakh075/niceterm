@@ -729,6 +729,7 @@ void TilingContainer::wirePaneSignals(TerminalPane* pane) {
     connect(pane, &TerminalPane::loggingStateChanged, this, [this](bool) {
         emit paneLoggingChanged();
     });
+    connect(pane, &TerminalPane::textCopied, this, &TilingContainer::textCopied);
 }
 
 void TilingContainer::applyTheme() {

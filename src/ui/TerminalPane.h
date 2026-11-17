@@ -27,6 +27,8 @@ public:
     void connectSession();
     void disconnectSession();
     void reconnect();
+    void openSftpBrowser();
+    void populatePaneMenu(QMenu* menu);
 
     bool isActivePane() const { return m_isActive; }
     void setActivePane(bool active);
@@ -53,6 +55,7 @@ signals:
     void paneFocused(TerminalPane* pane);
     void titleChanged(const QString& title);
     void loggingStateChanged(bool active);
+    void textCopied(const QString& summary);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -87,6 +90,7 @@ private:
     QLabel* m_logBadge = nullptr;
 
     QToolButton* m_reconnectBtn = nullptr;
+    QToolButton* m_sftpBtn = nullptr;
     QToolButton* m_duplicateBtn = nullptr;
     QToolButton* m_splitVBtn = nullptr;
     QToolButton* m_splitHBtn = nullptr;

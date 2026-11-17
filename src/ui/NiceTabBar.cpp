@@ -86,8 +86,13 @@ void NiceTabBar::mouseMoveEvent(QMouseEvent* event) {
             QRect tr = tabRect(m_dragTabIndex);
             QPoint hotSpot = event->pos() - tr.topLeft();
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            QMouseEvent releaseEv(QEvent::MouseButtonRelease, event->position(), event->globalPosition(),
+                                  Qt::LeftButton, Qt::NoButton, event->modifiers());
+#else
             QMouseEvent releaseEv(QEvent::MouseButtonRelease, event->localPos(), event->windowPos(),
                                   event->screenPos(), Qt::LeftButton, Qt::NoButton, event->modifiers());
+#endif
             QTabBar::mouseReleaseEvent(&releaseEv);
 
             startTabDrag(m_dragTabIndex, hotSpot);

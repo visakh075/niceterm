@@ -33,6 +33,9 @@ private slots:
     void testLocalBackendShellDiscovery();
     void testLocalBackendInitialState();
     void testSessionDialogPreservesDisconnectedSerialInfo();
+    void testSessionDialogPreservesDisconnectedWithEmptyPortName();
+    void testSessionDialogCustomPortEntry();
+    void testSessionDialogSelectedPortPreservesHardware();
 };
 
 void TestSerial::testVersionMacros() {
@@ -433,6 +436,75 @@ void TestSerial::testSessionDialogPreservesDisconnectedSerialInfo() {
     QCOMPARE(saved.serialDescription, QString("NodeMCU CP2102 UART"));
     QCOMPARE(saved.serialManufacturer, QString("Silicon Labs"));
     QCOMPARE(saved.baudRate, 115200);
+}
+
+void TestSerial::testSessionDialogPreservesDisconnectedWithEmptyPortName() {
+    SessionConfig cfg;
+    cfg.id = "nodemcu-empty-port";
+    cfg.name = "nodemcu";
+    cfg.protocol = "Serial";
+    cfg.portName = ""; // Empty port name (pure dynamic USB matching)
+    cfg.serialDeviceMatchMode = "UsbPath";
+    cfg.serialRequireExactMatch = true;
+    cfg.serialUsbPath = "pci-0000:00:14.0-usb-0:4:1.0-port0";
+    cfg.serialSerialNumber = "NODEMCU_BETA_01";
+    cfg.serialVendorId = 0x10C4;
+    cfg.serialProductId = 0xEA60;
+    cfg.serialDescription = "Nodemcu Beta Gateway";
+    cfg.serialManufacturer = "Silicon Labs";
+
+    SessionDialog dlg(cfg);
+    SessionConfig saved = dlg.sessionConfig();
+
+    QCOMPARE(saved.portName, QString("")); // Must remain empty, NOT formatted label
+    QCOMPARE(saved.serialDeviceMatchMode, QString("UsbPath"));
+    QCOMPARE(saved.serialRequireExactMatch, true);
+    QCOMPARE(saved.serialUsbPath, QString("pci-0000:00:14.0-usb-0:4:1.0-port0"));
+    QCOMPARE(saved.serialSerialNumber, QString("NODEMCU_BETA_01"));
+    QCOMPARE(saved.serialVendorId, 0x10C4);
+    QCOMPARE(saved.serialProductId, 0xEA60);
+    QCOMPARE(saved.serialDescription, QString("Nodemcu Beta Gateway"));
+    QCOMPARE(saved.serialManufacturer, QString("Silicon Labs"));
+}
+
+void TestSerial::testSessionDialogCustomPortEntry() {
+    SessionConfig cfg;
+    cfg.name = "custom_serial";
+    cfg.protocol = "Serial";
+
+    SessionDialog dlg(cfg);
+    // Find combo and enter custom port name
+    auto combo = dlg.findChild<QComboBox*>("serialPortCombo");
+    QVERIFY(combo != nullptr);
+    combo->setEditText("/dev/ttyCustomUSB42");
+
+    SessionConfig saved = dlg.sessionConfig();
+    QCOMPARE(saved.portName, QString("/dev/ttyCustomUSB42"));
+    QCOMPARE(saved.serialDeviceMatchMode, QString("FixedPort"));
+    QCOMPARE(saved.serialUsbPath, QString(""));
+    QCOMPARE(saved.serialSerialNumber, QString(""));
+    QCOMPARE(saved.serialVendorId, 0);
+    QCOMPARE(saved.serialProductId, 0);
+}
+
+void TestSerial::testSessionDialogSelectedPortPreservesHardware() {
+    SessionConfig cfg;
+    cfg.name = "new_serial";
+    cfg.protocol = "Serial";
+
+    SessionDialog dlg(cfg);
+    auto combo = dlg.findChild<QComboBox*>("serialPortCombo");
+    QVERIFY(combo != nullptr);
+
+    // If available ports exist in the environment (e.g. ttyS0), verify selecting it preserves detected attributes
+    if (combo->count() > 0) {
+        combo->setCurrentIndex(0);
+        SessionConfig saved = dlg.sessionConfig();
+        QCOMPARE(saved.portName, combo->itemData(0).toString());
+        // Verify hardware details are kept as detected and not cleared
+        QCOMPARE(saved.serialVendorId, combo->itemData(0, Qt::UserRole + 2).toInt());
+        QCOMPARE(saved.serialProductId, combo->itemData(0, Qt::UserRole + 3).toInt());
+    }
 }
 
 QTEST_MAIN(TestSerial)

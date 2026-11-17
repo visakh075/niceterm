@@ -1,6 +1,7 @@
 #include "SshBackend.h"
 #include "SshConfigParser.h"
 #include "../core/AppConfig.h"
+#include "../core/ConfigManager.h"
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QCoreApplication>
@@ -101,6 +102,34 @@ void SshBackend::connectSession(const SessionConfig& config) {
         args << "-i" << m_config.keyPath;
     }
 
+    // Authentication method preferences (ensure keyboard-interactive and password auth are permitted)
+    args << "-o" << "KbdInteractiveAuthentication=yes";
+    args << "-o" << "ChallengeResponseAuthentication=yes";
+
+    if (m_config.authType == "password") {
+        args << "-o" << "PreferredAuthentications=password,keyboard-interactive,publickey";
+        args << "-o" << "PasswordAuthentication=yes";
+        args << "-o" << "PubkeyAuthentication=yes";
+    } else if (m_config.authType == "key") {
+        args << "-o" << "PreferredAuthentications=publickey,keyboard-interactive,password";
+        args << "-o" << "PubkeyAuthentication=yes";
+    } else if (m_config.authType == "agent") {
+        args << "-o" << "PreferredAuthentications=publickey";
+        args << "-o" << "PubkeyAuthentication=yes";
+    } else { // "interactive", "keyboard-interactive", or default
+        args << "-o" << "PreferredAuthentications=keyboard-interactive,password,publickey";
+        args << "-o" << "PasswordAuthentication=yes";
+        args << "-o" << "PubkeyAuthentication=yes";
+    }
+    args << "-o" << "NumberOfPasswordPrompts=3";
+
+#ifndef Q_OS_WIN
+    // Enable connection multiplexing so SFTP and secondary sessions reuse this authenticated master connection
+    args << "-o" << "ControlMaster=auto";
+    args << "-o" << "ControlPath=/tmp/niceterm_mux_%C";
+    args << "-o" << "ControlPersist=10m";
+#endif
+
     // Destination: [user@]host
     QString target = m_config.host;
     if (!m_config.username.isEmpty()) {
@@ -133,19 +162,34 @@ void SshBackend::connectSession(const SessionConfig& config) {
 
     emit dataReceived(QString("Connecting to %1 on port %2%3%4...\r\n").arg(target).arg(m_config.port).arg(proxyInfo).arg(cmdInfo).toUtf8());
 
-    // Configure SSH_ASKPASS environment so OpenSSH routes password & 2FA prompts into NiceTerm GUI
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    QString askpassPath = QCoreApplication::applicationDirPath() + "/niceterm-askpass";
-#ifdef Q_OS_WIN
-    askpassPath += ".exe";
-#endif
-    env.insert("SSH_ASKPASS", askpassPath);
-    env.insert("SSH_ASKPASS_REQUIRE", "force");
-#ifndef Q_OS_WIN
-    if (!env.contains("DISPLAY") && !env.contains("WAYLAND_DISPLAY")) {
-        env.insert("DISPLAY", ":0");
+    // Sync password and TOTP secret from ConfigManager if not yet populated in m_config
+    if (m_config.password.isEmpty() || m_config.totpSecret.isEmpty()) {
+        auto& cfgMgr = ConfigManager::instance();
+        if (!m_config.id.isEmpty() && cfgMgr.hasSession(m_config.id)) {
+            auto s = cfgMgr.getSession(m_config.id);
+            if (m_config.password.isEmpty()) m_config.password = s.password;
+            if (m_config.totpSecret.isEmpty()) m_config.totpSecret = s.totpSecret;
+        } else {
+            for (const auto& s : cfgMgr.sessions()) {
+                if (s.host == m_config.host && (m_config.username.isEmpty() || s.username == m_config.username)) {
+                    if (m_config.password.isEmpty() && !s.password.isEmpty()) m_config.password = s.password;
+                    if (m_config.totpSecret.isEmpty() && !s.totpSecret.isEmpty()) m_config.totpSecret = s.totpSecret;
+                    break;
+                }
+            }
+        }
     }
-#endif
+
+    // Configure SSH_ASKPASS environment so OpenSSH routes password & 2FA prompts into NiceTerm
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    QString askpassPath = AppConfig::instance().resolveAskpassBinary();
+    env.insert("SSH_ASKPASS", askpassPath);
+
+    // Force SSH_ASKPASS when saved password or 2FA secret is available
+    bool hasSavedCredentials = !m_config.password.isEmpty() || !m_config.totpSecret.isEmpty();
+    if (hasSavedCredentials) {
+        env.insert("SSH_ASKPASS_REQUIRE", "force");
+    }
     env.insert("NICETERM_SSH_HOST", m_config.host);
     env.insert("NICETERM_SSH_USER", m_config.username);
     env.insert("NICETERM_SSH_PORT", QString::number(m_config.port > 0 ? m_config.port : 22));
@@ -161,13 +205,15 @@ void SshBackend::connectSession(const SessionConfig& config) {
     env.insert("COLORTERM", "truecolor");
     if (!m_config.totpSecret.isEmpty()) {
         env.insert("NICETERM_TOTP_SECRET", m_config.totpSecret);
-        if (m_config.autoSubmit2Fa) {
-            env.insert("NICETERM_AUTO_2FA", "1");
-        }
+        env.insert("NICETERM_AUTO_2FA", "1");
     }
     env.insert("NICETERM_THEME", AppConfig::instance().theme);
     if (!AppConfig::instance().sessionConfigPath.isEmpty()) {
         env.insert("NICETERM_SESSION_CONFIG", AppConfig::instance().sessionConfigPath);
+    }
+    QString filePass = ConfigManager::instance().filePassphrase();
+    if (!filePass.isEmpty()) {
+        env.insert("NICETERM_FILE_PASSPHRASE", filePass);
     }
     m_pty->setProcessEnvironment(env);
 
@@ -222,7 +268,7 @@ void SshBackend::onPtyReadyRead(const QByteArray& data) {
 
 void SshBackend::checkAuthPrompt(const QString& text) {
     static const QRegularExpression twoFaRegex(
-        "(verification code|one-time password|otp|duo.*passcode|enter code|challenge code):?",
+        "(verification[\\s_-]*code|one[\\s-]*time[\\s_-]*(?:code|password|passcode)|onetime|otp(?:[\\s_-]*code)?|totp|2fa|two[\\s-]*factor|duo[\\s\\w]*passcode|enter[\\s\\w]*code|challenge[\\s_-]*code|security[\\s_-]*code):?",
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression passRegex(
         "((?:password|passphrase)(?:\\s+for\\s+[^:\r\n]+)?|[^:\r\n]*'s\\s+password):?\\s*$",

@@ -790,6 +790,13 @@ private slots:
         auto tm = window.findChild<TabManager*>();
         QVERIFY(tm != nullptr);
         auto container = tm->activeContainer();
+        if (!container) {
+            SessionConfig cfg1; cfg1.name = "Pane 1"; cfg1.protocol = "Mock";
+            container = tm->createTabWithSession(cfg1);
+        } else if (container->paneCount() == 0) {
+            SessionConfig cfg1; cfg1.name = "Pane 1"; cfg1.protocol = "Mock";
+            container->createAndAddPane(cfg1);
+        }
         QVERIFY(container != nullptr);
 
         // Add a second pane to make it multi-pane
@@ -896,6 +903,14 @@ private slots:
         reconnectBtn->click();
         QTRY_VERIFY_WITH_TIMEOUT(pane.backend() && pane.backend()->isConnected(), 1000);
         QVERIFY(!reconnectBtn->isVisible());
+    }
+
+    void testWelcomeWidgetOnStartup() {
+        MainWindow window;
+        auto tm = window.findChild<TabManager*>();
+        QVERIFY(tm != nullptr);
+        QVERIFY(tm->isWelcomeTabActive());
+        QVERIFY(tm->welcomeWidget() != nullptr);
     }
 };
 

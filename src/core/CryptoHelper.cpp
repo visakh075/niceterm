@@ -48,11 +48,14 @@ void CryptoHelper::setMasterPassword(const QString& password) {
 }
 
 QString CryptoHelper::masterPassword() {
-    return s_masterPassword;
+    if (!s_masterPassword.isEmpty()) {
+        return s_masterPassword;
+    }
+    return qEnvironmentVariable("NICETERM_FILE_PASSPHRASE");
 }
 
 bool CryptoHelper::hasMasterPassword() {
-    return !s_masterPassword.isEmpty();
+    return !s_masterPassword.isEmpty() || !qEnvironmentVariable("NICETERM_FILE_PASSPHRASE").isEmpty();
 }
 
 void CryptoHelper::clearMasterPassword() {

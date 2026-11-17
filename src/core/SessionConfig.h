@@ -44,7 +44,7 @@ struct SessionConfig {
 
     // 2FA / TOTP Settings
     QString totpSecret = "";    // Base32 TOTP secret key
-    bool autoSubmit2Fa = false; // Auto-generate and submit 2FA code
+    bool autoSubmit2Fa = true;  // Auto-generate and submit 2FA code (default true when secret is present)
     bool showGui2FaPrompt = true; // Show dedicated GUI input dialog for 2FA instead of shell text
 
     // Serial settings

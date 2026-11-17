@@ -7,11 +7,17 @@
 
 namespace NiceTerm {
 
+class WelcomeWidget;
+
 class TabManager : public QTabWidget {
     Q_OBJECT
 public:
     explicit TabManager(QWidget* parent = nullptr);
     ~TabManager() override { disconnect(); }
+
+    WelcomeWidget* showWelcomeTab();
+    bool isWelcomeTabActive() const;
+    WelcomeWidget* welcomeWidget() const;
 
     TilingContainer* createTab(const QString& title = "Session");
     TilingContainer* createTabWithSession(const SessionConfig& config);
@@ -39,6 +45,10 @@ public:
 signals:
     void activePaneChanged(TerminalPane* pane);
     void loggingStateChanged();
+    void textCopied(const QString& summary);
+    void newSessionDialogRequested();
+    void openSftpRequested(const SessionConfig& config = SessionConfig());
+    void importSshConfigRequested();
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;

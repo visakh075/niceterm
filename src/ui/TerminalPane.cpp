@@ -1,6 +1,8 @@
 #include "TerminalPane.h"
+#include "MainWindow.h"
 #include "IconHelper.h"
 #include "AuthPromptDialog.h"
+#include "SftpBrowserDialog.h"
 #include "Theme.h"
 #include "../core/TotpGenerator.h"
 #include "../core/ConfigManager.h"
@@ -20,6 +22,7 @@
 #include <QPainter>
 #include <QDrag>
 #include <QMimeData>
+#include <QUrl>
 #include <QApplication>
 #include <QDataStream>
 
@@ -30,6 +33,8 @@ TerminalPane::TerminalPane(const SessionConfig& config, QWidget* parent)
 {
     m_terminalWidget = new TerminalWidget(this);
     m_terminalWidget->applyConfig(m_config);
+    m_terminalWidget->setAcceptDrops(true);
+    m_terminalWidget->installEventFilter(this);
 
     m_logger = new SessionLogger(this);
     connect(m_logger, &SessionLogger::loggingStarted, this, &TerminalPane::onLoggingStarted);
@@ -54,6 +59,7 @@ TerminalPane::TerminalPane(const SessionConfig& config, QWidget* parent)
     connect(m_terminalWidget, &TerminalWidget::sendData, this, &TerminalPane::onTerminalSendData);
     connect(m_terminalWidget, &TerminalWidget::terminalResized, this, &TerminalPane::onTerminalResized);
     connect(m_terminalWidget, &TerminalWidget::titleChanged, this, &TerminalPane::titleChanged);
+    connect(m_terminalWidget, &TerminalWidget::textCopied, this, &TerminalPane::textCopied);
 
     connect(&AppConfig::instance(), &AppConfig::configChanged, this, [this]() {
         if (m_terminalWidget) {
@@ -163,6 +169,13 @@ void TerminalPane::setupUi() {
     m_reconnectBtn->setVisible(false);
     connect(m_reconnectBtn, &QToolButton::clicked, this, &TerminalPane::reconnect);
 
+    // SFTP File Browser Button (for SSH and SFTP sessions)
+    bool isSshOrSftp = (m_config.protocol == "SSH" || m_config.protocol == "SFTP" || !m_config.host.isEmpty());
+    if (isSshOrSftp) {
+        m_sftpBtn = makeIconButton(IconHelper::sftpIcon(), "Open SFTP File Browser");
+        connect(m_sftpBtn, &QToolButton::clicked, this, &TerminalPane::openSftpBrowser);
+    }
+
     // Duplicate Pane Icon Button
     m_duplicateBtn = makeIconButton(IconHelper::duplicateIcon(), "Duplicate Pane (Ctrl+Shift+D)");
     connect(m_duplicateBtn, &QToolButton::clicked, this, [this]() {
@@ -227,6 +240,10 @@ void TerminalPane::applyTheme() {
         m_reconnectBtn->setIcon(IconHelper::refreshIcon(Theme::defaultIconColorAccent()));
         m_reconnectBtn->setStyleSheet(Theme::paneReconnectButtonStyle());
     }
+    if (m_sftpBtn) {
+        m_sftpBtn->setIcon(IconHelper::sftpIcon());
+        m_sftpBtn->setStyleSheet(Theme::headerIconButtonStyle());
+    }
     if (m_duplicateBtn) {
         m_duplicateBtn->setIcon(IconHelper::duplicateIcon());
         m_duplicateBtn->setStyleSheet(Theme::headerIconButtonStyle());
@@ -258,7 +275,7 @@ void TerminalPane::applyTheme() {
         m_logBadge->setStyleSheet(Theme::paneLogBadgeStyle());
     }
     if (m_terminalWidget) {
-        m_terminalWidget->applyConfig(m_config);
+        m_terminalWidget->applyTheme();
     }
 }
 
@@ -318,6 +335,51 @@ bool TerminalPane::eventFilter(QObject* watched, QEvent* event) {
         } else if (event->type() == QEvent::MouseButtonRelease) {
             m_dragStartPos = QPoint();
         }
+    } else if (watched == m_terminalWidget) {
+        if (event->type() == QEvent::DragEnter) {
+            auto de = static_cast<QDragEnterEvent*>(event);
+            if ((m_config.protocol == "SSH" || m_config.protocol == "SFTP" || !m_config.host.isEmpty()) && de->mimeData()->hasUrls()) {
+                de->acceptProposedAction();
+                return true;
+            }
+        } else if (event->type() == QEvent::DragMove) {
+            auto de = static_cast<QDragMoveEvent*>(event);
+            if ((m_config.protocol == "SSH" || m_config.protocol == "SFTP" || !m_config.host.isEmpty()) && de->mimeData()->hasUrls()) {
+                de->acceptProposedAction();
+                return true;
+            }
+        } else if (event->type() == QEvent::Drop) {
+            auto de = static_cast<QDropEvent*>(event);
+            if (de->mimeData()->hasUrls()) {
+                QStringList localFiles;
+                for (const QUrl& url : de->mimeData()->urls()) {
+                    if (url.isLocalFile()) {
+                        localFiles.append(url.toLocalFile());
+                    }
+                }
+                if (!localFiles.isEmpty()) {
+                    de->acceptProposedAction();
+                    auto btn = QMessageBox::question(this, "SFTP File Upload",
+                        QString("Upload %1 dropped file(s) to remote server (%2) via SFTP?")
+                        .arg(localFiles.size()).arg(m_config.host),
+                        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+                    if (btn == QMessageBox::Yes) {
+                        auto mainWin = qobject_cast<MainWindow*>(window());
+                        if (mainWin) {
+                            auto dock = mainWin->openSftpSession(m_config);
+                            if (dock && dock->browserWidget()) {
+                                dock->browserWidget()->onFilesDropped(localFiles);
+                            }
+                        } else {
+                            auto dialog = new SftpBrowserDialog(m_config, this);
+                            dialog->show();
+                            dialog->onFilesDropped(localFiles);
+                        }
+                    }
+                    return true;
+                }
+            }
+        }
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -335,32 +397,55 @@ void TerminalPane::mousePressEvent(QMouseEvent* event) {
     emit paneFocused(this);
 }
 
-void TerminalPane::contextMenuEvent(QContextMenuEvent* event) {
-    QMenu menu(this);
-    if (m_backend && !m_backend->isConnected()) {
-        menu.addAction(IconHelper::refreshIcon(Theme::defaultIconColorAccent()), "Reconnect Session", this, &TerminalPane::reconnect);
-        menu.addSeparator();
+void TerminalPane::openSftpBrowser() {
+    auto mainWin = qobject_cast<MainWindow*>(window());
+    if (mainWin) {
+        mainWin->openSftpSession(m_config);
+    } else {
+        auto dialog = new SftpBrowserDialog(m_config, this);
+        dialog->show();
+        dialog->raise();
+        dialog->activateWindow();
     }
-    menu.addAction(IconHelper::duplicateIcon(), "Duplicate Pane", this, [this]() {
+}
+
+void TerminalPane::populatePaneMenu(QMenu* menu) {
+    if (!menu) return;
+
+    if (m_backend && !m_backend->isConnected()) {
+        menu->addAction(IconHelper::refreshIcon(Theme::defaultIconColorAccent()), "Reconnect Session", this, &TerminalPane::reconnect);
+        menu->addSeparator();
+    }
+    if (m_config.protocol == "SSH" || m_config.protocol == "SFTP" || !m_config.host.isEmpty()) {
+        menu->addAction(IconHelper::sftpIcon(), "Open SFTP File Browser...", this, &TerminalPane::openSftpBrowser);
+        menu->addSeparator();
+    }
+    menu->addAction(IconHelper::duplicateIcon(), "Duplicate Pane (Ctrl+Shift+D)", this, [this]() {
         emit duplicateRequested(this);
     });
-    menu.addAction(IconHelper::splitVerticalIcon(), "Split Vertically", this, [this]() {
+    menu->addAction(IconHelper::splitVerticalIcon(), "Split Vertically (Ctrl+Shift+E)", this, [this]() {
         emit splitRequested(this, Qt::Horizontal);
     });
-    menu.addAction(IconHelper::splitHorizontalIcon(), "Split Horizontally", this, [this]() {
+    menu->addAction(IconHelper::splitHorizontalIcon(), "Split Horizontally (Ctrl+Shift+O)", this, [this]() {
         emit splitRequested(this, Qt::Vertical);
     });
-    menu.addAction(IconHelper::newTabIcon(), "Detach to New Tab", this, [this]() {
+    menu->addAction(IconHelper::newTabIcon(), "Detach to New Tab", this, [this]() {
         emit detachRequested(this);
     });
-    menu.addSeparator();
-    menu.addAction(m_logger->isLogging() ? IconHelper::logActiveIcon() : IconHelper::logIcon(),
-                   m_logger->isLogging() ? "Stop Logging" : "Start Logging...", this, &TerminalPane::toggleLogging);
-    menu.addSeparator();
-    menu.addAction("Clear Screen", m_terminalWidget, &TerminalWidget::clearScreen);
-    menu.addAction(IconHelper::closeIcon(), "Close Pane", this, [this]() {
+    menu->addSeparator();
+    menu->addAction(m_logger && m_logger->isLogging() ? IconHelper::logActiveIcon() : IconHelper::logIcon(),
+                    m_logger && m_logger->isLogging() ? "Stop Logging" : "Start Logging...", this, &TerminalPane::toggleLogging);
+    menu->addSeparator();
+    menu->addAction("Clear Screen", m_terminalWidget, &TerminalWidget::clearScreen);
+    menu->addAction("Clear Scrollback", m_terminalWidget, &TerminalWidget::clearScrollback);
+    menu->addAction(IconHelper::closeIcon(), "Close Pane (Ctrl+Shift+W)", this, [this]() {
         emit closeRequested(this);
     });
+}
+
+void TerminalPane::contextMenuEvent(QContextMenuEvent* event) {
+    QMenu menu(this);
+    populatePaneMenu(&menu);
     menu.exec(event->globalPos());
 }
 
@@ -555,14 +640,33 @@ void TerminalPane::onLoggingStopped() {
 
 void TerminalPane::onAuthPromptDetected(const QString& prompt, bool isTwoFactor) {
     if (isTwoFactor) {
-        if (m_config.autoSubmit2Fa && !m_config.totpSecret.isEmpty()) {
-            QString code = TotpGenerator::generateTotp(m_config.totpSecret);
+        // If TOTP secret is present in session config or ConfigManager, auto-submit code directly!
+        QString secret = m_config.totpSecret;
+        if (secret.isEmpty()) {
+            auto& cfgMgr = ConfigManager::instance();
+            if (!m_config.id.isEmpty() && cfgMgr.hasSession(m_config.id)) {
+                secret = cfgMgr.getSession(m_config.id).totpSecret;
+            } else {
+                for (const auto& s : cfgMgr.sessions()) {
+                    if (s.host == m_config.host && (m_config.username.isEmpty() || s.username == m_config.username)) {
+                        if (!s.totpSecret.isEmpty()) {
+                            secret = s.totpSecret;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!secret.isEmpty()) {
+            QString code = TotpGenerator::generateTotp(secret);
             if (!code.isEmpty()) {
                 m_backend->writeData(code.toUtf8() + "\r");
                 return;
             }
         }
 
+        // Only prompt if no 2FA secret is configured
         if (m_config.showGui2FaPrompt) {
             AuthPromptDialog dlg(prompt, true, m_config, this);
             if (dlg.exec() == QDialog::Accepted) {
@@ -575,8 +679,25 @@ void TerminalPane::onAuthPromptDetected(const QString& prompt, bool isTwoFactor)
         }
     } else {
         // Password / Passphrase prompt
-        if (!m_config.password.isEmpty()) {
-            m_backend->writeData(m_config.password.toUtf8() + "\r");
+        QString password = m_config.password;
+        if (password.isEmpty()) {
+            auto& cfgMgr = ConfigManager::instance();
+            if (!m_config.id.isEmpty() && cfgMgr.hasSession(m_config.id)) {
+                password = cfgMgr.getSession(m_config.id).password;
+            } else {
+                for (const auto& s : cfgMgr.sessions()) {
+                    if (s.host == m_config.host && (m_config.username.isEmpty() || s.username == m_config.username)) {
+                        if (!s.password.isEmpty()) {
+                            password = s.password;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!password.isEmpty()) {
+            m_backend->writeData(password.toUtf8() + "\r");
             return;
         }
 

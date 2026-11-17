@@ -308,4 +308,143 @@ QString AppConfig::resolveSshBinary(const QString& sessionOverride) const {
     return "ssh";
 }
 
+QString AppConfig::detectSystemSftp() {
+#ifdef Q_OS_WIN
+    QString winSftp = "C:\\Windows\\System32\\OpenSSH\\sftp.exe";
+    if (QFileInfo::exists(winSftp)) {
+        return winSftp;
+    }
+#else
+    if (QFileInfo::exists("/usr/bin/sftp")) {
+        return "/usr/bin/sftp";
+    }
+#endif
+    QString found = QStandardPaths::findExecutable("sftp");
+    if (!found.isEmpty()) {
+        return found;
+    }
+    return "sftp";
+}
+
+QString AppConfig::detectBundledSftp() {
+    QString appDir = QCoreApplication::applicationDirPath();
+#ifdef Q_OS_WIN
+    if (QFileInfo::exists(appDir + "/ssh/sftp.exe")) {
+        return appDir + "/ssh/sftp.exe";
+    }
+    if (QFileInfo::exists(appDir + "/sftp.exe")) {
+        return appDir + "/sftp.exe";
+    }
+#else
+    if (QFileInfo::exists(appDir + "/ssh/sftp")) {
+        return appDir + "/ssh/sftp";
+    }
+    if (QFileInfo::exists(appDir + "/sftp")) {
+        return appDir + "/sftp";
+    }
+#endif
+    return QString();
+}
+
+QString AppConfig::resolveSftpBinary(const QString& sessionOverride) const {
+    if (!sessionOverride.trimmed().isEmpty()) {
+        QString over = sessionOverride.trimmed();
+        if (over.endsWith("ssh.exe", Qt::CaseInsensitive)) {
+            over.replace(over.length() - 7, 7, "sftp.exe");
+        } else if (over.endsWith("ssh", Qt::CaseInsensitive)) {
+            over.replace(over.length() - 3, 3, "sftp");
+        }
+        return over;
+    }
+
+    if (sshBinaryMode == "Custom" && !customSshPath.trimmed().isEmpty()) {
+        QString custom = customSshPath.trimmed();
+        if (custom.endsWith("ssh.exe", Qt::CaseInsensitive)) {
+            custom.replace(custom.length() - 7, 7, "sftp.exe");
+            return custom;
+        } else if (custom.endsWith("ssh", Qt::CaseInsensitive)) {
+            custom.replace(custom.length() - 3, 3, "sftp");
+            return custom;
+        }
+        return custom;
+    }
+
+    if (sshBinaryMode == "Bundled") {
+        QString bundled = detectBundledSftp();
+        if (!bundled.isEmpty()) {
+            return bundled;
+        }
+    }
+
+    QString sysSftp = detectSystemSftp();
+    if (!sysSftp.isEmpty()) {
+        return sysSftp;
+    }
+
+    QString bundled = detectBundledSftp();
+    if (!bundled.isEmpty()) {
+        return bundled;
+    }
+
+    return "sftp";
+}
+
+QString AppConfig::detectAskpass() {
+    QString appDir = QCoreApplication::applicationDirPath();
+#ifdef Q_OS_WIN
+    const QString name = "niceterm-askpass.exe";
+#else
+    const QString name = "niceterm-askpass";
+#endif
+
+    // 1. Next to the main executable
+    QString path = appDir + "/" + name;
+    if (QFileInfo::exists(path)) {
+        return QFileInfo(path).canonicalFilePath();
+    }
+
+    // 2. In ../bin (FHS or staged layout)
+    path = appDir + "/../bin/" + name;
+    if (QFileInfo::exists(path)) {
+        return QFileInfo(path).canonicalFilePath();
+    }
+
+    // 3. In ./bin
+    path = appDir + "/bin/" + name;
+    if (QFileInfo::exists(path)) {
+        return QFileInfo(path).canonicalFilePath();
+    }
+
+    // 4. In build/development trees
+    QString cwd = QDir::currentPath();
+    QStringList candidates = {
+        cwd + "/" + name,
+        cwd + "/build/" + name,
+        cwd + "/build/linux-make-release/" + name,
+        cwd + "/build-win/" + name,
+        cwd + "/dist/" + name,
+        cwd + "/build/linux-make-release/stage/bin/" + name
+    };
+    for (const auto& c : candidates) {
+        if (QFileInfo::exists(c)) {
+            return QFileInfo(c).canonicalFilePath();
+        }
+    }
+
+    // 5. Look in PATH
+    QString found = QStandardPaths::findExecutable(name);
+    if (!found.isEmpty()) {
+        return found;
+    }
+
+    return appDir + "/" + name;
+}
+
+QString AppConfig::resolveAskpassBinary(const QString& sessionOverride) const {
+    if (!sessionOverride.trimmed().isEmpty()) {
+        return sessionOverride.trimmed();
+    }
+    return detectAskpass();
+}
+
 } // namespace NiceTerm

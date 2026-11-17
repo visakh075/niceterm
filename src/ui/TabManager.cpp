@@ -1,4 +1,5 @@
 #include "TabManager.h"
+#include "WelcomeWidget.h"
 #include "NiceTabBar.h"
 #include "IconHelper.h"
 #include "Theme.h"
@@ -97,6 +98,72 @@ void TabManager::setupUi() {
     setCornerWidget(m_newTabBtn, Qt::TopRightCorner);
 }
 
+WelcomeWidget* TabManager::showWelcomeTab() {
+    for (int i = 0; i < count(); ++i) {
+        auto w = qobject_cast<WelcomeWidget*>(widget(i));
+        if (w) {
+            setCurrentIndex(i);
+            w->reloadSessions();
+            return w;
+        }
+    }
+
+    auto welcome = new WelcomeWidget(this);
+    connect(welcome, &WelcomeWidget::connectLocalRequested, this, [this]() {
+        SessionConfig cfg;
+        cfg.name = "Local Terminal";
+        cfg.protocol = "Local";
+        cfg.localShell = LocalBackend::defaultShell();
+        cfg.workingDirectory = QDir::homePath();
+        cfg.fontFamily = AppConfig::instance().font.terminalFontFamily;
+        cfg.fontSize = AppConfig::instance().font.terminalFontSize;
+        cfg.colorScheme = AppConfig::instance().theme;
+        createTabWithSession(cfg);
+    });
+
+    connect(welcome, &WelcomeWidget::connectSessionRequested, this, [this](const SessionConfig& config) {
+        createTabWithSession(config);
+    });
+
+    connect(welcome, &WelcomeWidget::newSessionDialogRequested, this, &TabManager::newSessionDialogRequested);
+    connect(welcome, &WelcomeWidget::openSftpRequested, this, &TabManager::openSftpRequested);
+    connect(welcome, &WelcomeWidget::importSshConfigRequested, this, &TabManager::importSshConfigRequested);
+
+    int idx = addTab(welcome, IconHelper::appIcon(), "Welcome");
+    setCurrentIndex(idx);
+
+    auto closeBtn = new QToolButton(tabBar());
+    closeBtn->setObjectName("tabCloseButton");
+    closeBtn->setIcon(IconHelper::closeIcon());
+    closeBtn->setIconSize(QSize(10, 10));
+    closeBtn->setFixedSize(18, 18);
+    closeBtn->setAutoRaise(true);
+    closeBtn->setCursor(Qt::PointingHandCursor);
+    closeBtn->setToolTip("Close Tab (Ctrl+W)");
+    closeBtn->setStyleSheet(Theme::tabCloseButtonStyle());
+    connect(closeBtn, &QToolButton::clicked, this, [this, welcome]() {
+        int i = indexOf(welcome);
+        if (i >= 0) {
+            onTabCloseRequested(i);
+        }
+    });
+    tabBar()->setTabButton(idx, QTabBar::RightSide, closeBtn);
+
+    return welcome;
+}
+
+bool TabManager::isWelcomeTabActive() const {
+    return qobject_cast<WelcomeWidget*>(currentWidget()) != nullptr;
+}
+
+WelcomeWidget* TabManager::welcomeWidget() const {
+    for (int i = 0; i < count(); ++i) {
+        auto w = qobject_cast<WelcomeWidget*>(widget(i));
+        if (w) return w;
+    }
+    return nullptr;
+}
+
 TilingContainer* TabManager::createTab(const QString& title) {
     auto container = new TilingContainer(this);
     int idx = addTab(container, title);
@@ -160,6 +227,8 @@ TilingContainer* TabManager::createTab(const QString& title) {
     connect(container, &TilingContainer::paneLoggingChanged, this, [this]() {
         emit loggingStateChanged();
     });
+
+    connect(container, &TilingContainer::textCopied, this, &TabManager::textCopied);
 
     return container;
 }
@@ -403,6 +472,9 @@ void TabManager::onTabCloseRequested(int index) {
     removeTab(index);
     if (widget) {
         widget->deleteLater();
+    }
+    if (count() == 0) {
+        showWelcomeTab();
     }
 }
 

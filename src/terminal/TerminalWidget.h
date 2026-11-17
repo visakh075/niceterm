@@ -9,6 +9,27 @@
 
 namespace NiceTerm {
 
+struct BufferCoord {
+    int col = 0;
+    int line = 0; // absolute line index: 0 .. (scrollbackCount + rows - 1)
+
+    bool operator==(const BufferCoord& o) const { return col == o.col && line == o.line; }
+    bool operator!=(const BufferCoord& o) const { return !(*this == o); }
+    bool operator<(const BufferCoord& o) const {
+        return (line < o.line) || (line == o.line && col < o.col);
+    }
+    bool operator<=(const BufferCoord& o) const {
+        return (*this < o) || (*this == o);
+    }
+};
+
+enum class SelectionMode {
+    Character,
+    Word,
+    Line,
+    Rectangular
+};
+
 class TerminalWidget : public QWidget {
     Q_OBJECT
 public:
@@ -16,6 +37,7 @@ public:
 
     void applyConfig(const SessionConfig& config);
     void applyThemeFont();
+    void applyTheme();
     void setTerminalFont(const QString& family, int size);
     void zoomIn();
     void zoomOut();
@@ -26,10 +48,18 @@ public:
     VtParser* parser() { return &m_parser; }
 
     void appendData(const QByteArray& data);
-    void copySelectionToClipboard();
+    void copySelectionToClipboard(bool clean = false);
+    void copyVisibleScreenToClipboard();
+    void copyScrollbackBufferToClipboard();
     void pasteFromClipboard();
     void selectAll();
+    void clearSelection();
+    bool hasSelection() const { return m_hasSelection; }
+    QString getSelectedText(bool clean = false) const;
+    QString getVisibleScreenText(bool clean = true) const;
+    QString getAllScrollbackText(bool clean = true) const;
     void clearScreen();
+    void clearScrollback();
 
     int terminalRows() const { return m_parser.rows(); }
     int terminalCols() const { return m_parser.cols(); }
@@ -44,6 +74,7 @@ signals:
     void terminalResized(int rows, int cols);
     void titleChanged(const QString& title);
     void currentDirectoryChanged(const QString& path);
+    void textCopied(const QString& summary);
 
 protected:
     bool event(QEvent* event) override;
@@ -52,9 +83,11 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
     void focusInEvent(QFocusEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
 
@@ -68,7 +101,10 @@ private:
     void recalculateGrid();
     void updateScrollBar();
     QPoint pixelToCell(const QPoint& pt) const;
-    QString getSelectedText() const;
+    BufferCoord pixelToBufferCoord(const QPoint& pt) const;
+    const TerminalLine* getLineAt(int absoluteLine) const;
+    void findWordBoundaries(const BufferCoord& pos, BufferCoord& start, BufferCoord& end) const;
+    void findLineBoundaries(int line, BufferCoord& start, BufferCoord& end) const;
     QByteArray encodeMouseEvent(int button, bool isRelease, bool isMotion, const QPoint& cell, Qt::KeyboardModifiers modifiers);
     int mouseButtonCode(Qt::MouseButton btn) const;
 
@@ -96,8 +132,16 @@ private:
     // Selection tracking
     bool m_hasSelection = false;
     bool m_isSelecting = false;
-    QPoint m_selectionStart; // (col, absoluteLine)
-    QPoint m_selectionEnd;   // (col, absoluteLine)
+    SelectionMode m_selectionMode = SelectionMode::Character;
+    BufferCoord m_selectionStart;
+    BufferCoord m_selectionEnd;
+    BufferCoord m_dragAnchorStart;
+    BufferCoord m_dragAnchorEnd;
+
+    // Multi-click detection
+    int m_clickCount = 0;
+    qint64 m_lastClickTime = 0;
+    QPoint m_lastClickPos;
 
     int m_scrollOffset = 0; // 0 = at bottom (live screen)
 

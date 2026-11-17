@@ -62,8 +62,18 @@ bool ConfigManager::load(const QString& filePath, const QString& passphrase) {
     QJsonObject root;
 
     if (isEncrypted) {
-        QString passToUse = !passphrase.isEmpty() ? passphrase : m_filePassphrase;
+        QString passToUse = passphrase;
         if (passToUse.isEmpty()) {
+            passToUse = m_filePassphrase;
+        }
+        if (passToUse.isEmpty() && passphrase.isNull()) {
+            passToUse = qEnvironmentVariable("NICETERM_FILE_PASSPHRASE");
+        }
+        if (passToUse.isEmpty()) {
+            // If the sessions file is already unlocked and loaded in memory for this path, preserve it
+            if (!m_sessions.isEmpty() && m_currentFilePath == targetPath) {
+                return true;
+            }
             qWarning() << "Cannot load encrypted config file without passphrase:" << targetPath;
             return false;
         }
@@ -90,6 +100,7 @@ bool ConfigManager::load(const QString& filePath, const QString& passphrase) {
         m_filePassphrase = passToUse;
         m_isLocked = true;
         CryptoHelper::setMasterPassword(m_filePassphrase);
+        qputenv("NICETERM_FILE_PASSPHRASE", m_filePassphrase.toUtf8());
     } else {
         QJsonParseError parseError;
         QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
@@ -223,23 +234,29 @@ void ConfigManager::setFilePassphrase(const QString& passphrase) {
     m_isLocked = !passphrase.isEmpty();
     if (m_isLocked) {
         CryptoHelper::setMasterPassword(passphrase);
+        qputenv("NICETERM_FILE_PASSPHRASE", passphrase.toUtf8());
     } else {
         CryptoHelper::clearMasterPassword();
+        qunsetenv("NICETERM_FILE_PASSPHRASE");
     }
 }
 
 QString ConfigManager::filePassphrase() const {
-    return m_filePassphrase;
+    if (!m_filePassphrase.isEmpty()) {
+        return m_filePassphrase;
+    }
+    return qEnvironmentVariable("NICETERM_FILE_PASSPHRASE");
 }
 
 bool ConfigManager::hasFilePassphrase() const {
-    return !m_filePassphrase.isEmpty();
+    return !m_filePassphrase.isEmpty() || !qEnvironmentVariable("NICETERM_FILE_PASSPHRASE").isEmpty();
 }
 
 void ConfigManager::clearFilePassphrase() {
     m_filePassphrase.clear();
     m_isLocked = false;
     CryptoHelper::clearMasterPassword();
+    qunsetenv("NICETERM_FILE_PASSPHRASE");
 }
 
 bool ConfigManager::isFileLocked() const {

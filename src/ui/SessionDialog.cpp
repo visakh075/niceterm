@@ -45,7 +45,7 @@ void SessionDialog::setupUi() {
     m_nameEdit = new QLineEdit(m_config.name, generalGroup);
     m_folderEdit = new QLineEdit(m_config.folder, generalGroup);
     m_protocolCombo = new QComboBox(generalGroup);
-    m_protocolCombo->addItems({"SSH", "Serial", "Local", "Mock"});
+    m_protocolCombo->addItems({"SSH", "SFTP", "Serial", "Local", "Mock"});
     m_protocolCombo->setCurrentText(m_config.protocol);
     connect(m_protocolCombo, &QComboBox::currentTextChanged, this, &SessionDialog::onProtocolChanged);
 
@@ -70,12 +70,14 @@ void SessionDialog::setupUi() {
 
     m_userEdit = new QLineEdit(m_config.username, m_sshGroup);
     m_authCombo = new QComboBox(m_sshGroup);
-    m_authCombo->addItems({"interactive", "password", "key", "agent"});
-    m_authCombo->setCurrentText(m_config.authType);
+    m_authCombo->addItems({"interactive", "keyboard-interactive", "password", "key", "agent"});
+    m_authCombo->setCurrentText(m_config.authType.isEmpty() ? "interactive" : m_config.authType);
+    connect(m_authCombo, &QComboBox::currentTextChanged, this, &SessionDialog::onAuthTypeChanged);
 
     m_passwordEdit = new QLineEdit(m_config.password, m_sshGroup);
     m_passwordEdit->setEchoMode(QLineEdit::Password);
     m_passwordEdit->setPlaceholderText("Enter password to save");
+    onAuthTypeChanged(m_authCombo->currentText());
 
     auto keyLayout = new QHBoxLayout();
     m_keyPathEdit = new QLineEdit(m_config.keyPath, m_sshGroup);
@@ -140,6 +142,7 @@ void SessionDialog::setupUi() {
 
     auto portLayout = new QHBoxLayout();
     m_serialPortCombo = new QComboBox(m_serialGroup);
+    m_serialPortCombo->setObjectName("serialPortCombo");
     m_serialPortCombo->setEditable(true);
     auto refreshPortsBtn = new QPushButton("Refresh", m_serialGroup);
     connect(refreshPortsBtn, &QPushButton::clicked, this, &SessionDialog::refreshSerialPorts);
@@ -352,7 +355,12 @@ void SessionDialog::setupUi() {
     m_totpSecretEdit->setPlaceholderText("Optional Base32 secret (e.g. JBSWY3DPEHPK3PXP)");
 
     m_autoSubmit2FaCheck = new QCheckBox("Auto-submit generated 2FA code on server prompt", totpGroup);
-    m_autoSubmit2FaCheck->setChecked(m_config.autoSubmit2Fa);
+    m_autoSubmit2FaCheck->setChecked(m_config.autoSubmit2Fa || !m_config.totpSecret.isEmpty());
+    connect(m_totpSecretEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
+        if (!text.trimmed().isEmpty() && m_autoSubmit2FaCheck) {
+            m_autoSubmit2FaCheck->setChecked(true);
+        }
+    });
 
     auto testLayout = new QHBoxLayout();
     auto testBtn = new QPushButton("Test 2FA Secret", totpGroup);
@@ -494,6 +502,24 @@ void SessionDialog::onProxyTypeChanged(int index) {
     m_proxyCommandWidget->setVisible(type == "ProxyCommand");
 }
 
+void SessionDialog::onAuthTypeChanged(const QString& authType) {
+    if (!m_passwordEdit) return;
+
+    if (authType == "password") {
+        m_passwordEdit->setEnabled(true);
+        m_passwordEdit->setPlaceholderText("Enter password to save");
+    } else if (authType == "interactive" || authType == "keyboard-interactive") {
+        m_passwordEdit->setEnabled(true);
+        m_passwordEdit->setPlaceholderText("Optional: leave empty to prompt at connection time");
+    } else if (authType == "key") {
+        m_passwordEdit->setEnabled(true);
+        m_passwordEdit->setPlaceholderText("Passphrase for private key (optional)");
+    } else if (authType == "agent") {
+        m_passwordEdit->setEnabled(false);
+        m_passwordEdit->setPlaceholderText("Authentication handled by ssh-agent");
+    }
+}
+
 void SessionDialog::browseKeyFile() {
     QString file = QFileDialog::getOpenFileName(this, "Select Private Key File", QDir::homePath(),
                                                 "Key Files (*.pem *.id_rsa *.key *.*);;All Files (*)");
@@ -603,11 +629,9 @@ SessionConfig SessionDialog::sessionConfig() const {
 
     // Serial
     if (m_serialPortCombo) {
-        QString port = m_serialPortCombo->currentData().toString();
-        if (port.isEmpty()) {
-            port = m_serialPortCombo->currentText().trimmed();
-        }
-        cfg.portName = port;
+        int idx = m_serialPortCombo->currentIndex();
+        bool isKnownItem = (idx >= 0 && idx < m_serialPortCombo->count() &&
+                            m_serialPortCombo->currentText() == m_serialPortCombo->itemText(idx));
 
         if (m_serialUsbPathRadio && m_serialUsbPathRadio->isChecked()) {
             cfg.serialDeviceMatchMode = "UsbPath";
@@ -620,21 +644,37 @@ SessionConfig SessionDialog::sessionConfig() const {
             cfg.serialRequireExactMatch = m_serialStrictMatchCheck->isChecked();
         }
 
-        if (m_serialPortCombo->findText(port) < 0 && !port.isEmpty() && port != m_config.portName) {
+        if (isKnownItem) {
+            bool isDisconnectedSaved = m_serialPortCombo->itemData(idx, Qt::UserRole + 7).toBool();
+            if (isDisconnectedSaved) {
+                // Preserved disconnected device: keep all previous hardware identification
+                cfg.portName = m_config.portName;
+                cfg.serialUsbPath = m_config.serialUsbPath;
+                cfg.serialSerialNumber = m_config.serialSerialNumber;
+                cfg.serialVendorId = m_config.serialVendorId;
+                cfg.serialProductId = m_config.serialProductId;
+                cfg.serialDescription = m_config.serialDescription;
+                cfg.serialManufacturer = m_config.serialManufacturer;
+            } else {
+                // Connected port selected from list: store its portName and detected hardware info
+                cfg.portName = m_serialPortCombo->itemData(idx).toString();
+                cfg.serialUsbPath = m_detectedUsbPath;
+                cfg.serialSerialNumber = m_detectedSerialNumber;
+                cfg.serialVendorId = m_detectedVendorId;
+                cfg.serialProductId = m_detectedProductId;
+                cfg.serialDescription = m_detectedDescription;
+                cfg.serialManufacturer = m_detectedManufacturer;
+            }
+        } else {
+            // User manually typed a custom port name into the combo box
+            cfg.portName = m_serialPortCombo->currentText().trimmed();
+            cfg.serialDeviceMatchMode = "FixedPort";
             cfg.serialUsbPath.clear();
             cfg.serialSerialNumber.clear();
             cfg.serialVendorId = 0;
             cfg.serialProductId = 0;
             cfg.serialDescription.clear();
             cfg.serialManufacturer.clear();
-            cfg.serialDeviceMatchMode = "FixedPort";
-        } else {
-            cfg.serialUsbPath = m_detectedUsbPath;
-            cfg.serialSerialNumber = m_detectedSerialNumber;
-            cfg.serialVendorId = m_detectedVendorId;
-            cfg.serialProductId = m_detectedProductId;
-            cfg.serialDescription = m_detectedDescription;
-            cfg.serialManufacturer = m_detectedManufacturer;
         }
     }
     if (m_serialBaudCombo) {
@@ -702,6 +742,7 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
     }
     if (!cfg.authType.isEmpty() && m_authCombo) {
         m_authCombo->setCurrentText(cfg.authType);
+        onAuthTypeChanged(cfg.authType);
     }
     if (!cfg.keyPath.isEmpty() && m_keyPathEdit) {
         m_keyPathEdit->setText(cfg.keyPath);
@@ -752,7 +793,7 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
 
     if (m_showGui2FaCheck) m_showGui2FaCheck->setChecked(cfg.showGui2FaPrompt);
     if (m_totpSecretEdit) m_totpSecretEdit->setText(cfg.totpSecret);
-    if (m_autoSubmit2FaCheck) m_autoSubmit2FaCheck->setChecked(cfg.autoSubmit2Fa);
+    if (m_autoSubmit2FaCheck) m_autoSubmit2FaCheck->setChecked(cfg.autoSubmit2Fa || !cfg.totpSecret.isEmpty());
 
     // Serial
     m_detectedSerialNumber = cfg.serialSerialNumber;
@@ -845,7 +886,7 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
 }
 
 void SessionDialog::onProtocolChanged(const QString& protocol) {
-    bool isSsh = (protocol == "SSH");
+    bool isSsh = (protocol == "SSH" || protocol == "SFTP");
     bool isSerial = (protocol == "Serial");
     bool isLocal = (protocol == "Local");
 
@@ -860,6 +901,10 @@ void SessionDialog::onProtocolChanged(const QString& protocol) {
             m_tabWidget->setTabEnabled(advIdx, isSsh);
         }
     }
+
+    if (isSerial && m_serialPortCombo && m_serialPortCombo->count() == 0) {
+        refreshSerialPorts();
+    }
 }
 
 void SessionDialog::refreshSerialPorts() {
@@ -873,8 +918,10 @@ void SessionDialog::refreshSerialPorts() {
     const auto ports = SerialBackend::availablePorts();
 
     // Check if we have a saved serial session configuration
-    bool hasSavedSerial = (m_config.protocol == "Serial" || !m_config.portName.isEmpty() ||
-                           m_config.serialVendorId > 0 || !m_config.serialDescription.isEmpty());
+    bool hasSavedSerial = (m_config.protocol == "Serial" &&
+                           (!m_config.portName.isEmpty() || m_config.serialVendorId > 0 ||
+                            !m_config.serialDescription.isEmpty() || !m_config.serialSerialNumber.isEmpty() ||
+                            !m_config.serialUsbPath.isEmpty()));
 
     int selectIndex = -1;
     bool savedDeviceConnected = false;
@@ -899,7 +946,8 @@ void SessionDialog::refreshSerialPorts() {
             label = QString("%1 (Disconnected)").arg(savedPort);
         }
 
-        m_serialPortCombo->addItem(label, m_config.portName);
+        QString itemDataPort = m_config.portName.isEmpty() ? "__SAVED_DISCONNECTED__" : m_config.portName;
+        m_serialPortCombo->addItem(label, itemDataPort);
         int idx = m_serialPortCombo->count() - 1;
         m_serialPortCombo->setItemData(idx, m_config.serialSerialNumber.trimmed(), Qt::UserRole + 1);
         m_serialPortCombo->setItemData(idx, m_config.serialVendorId, Qt::UserRole + 2);
@@ -908,14 +956,16 @@ void SessionDialog::refreshSerialPorts() {
         m_serialPortCombo->setItemData(idx, m_config.serialManufacturer.trimmed(), Qt::UserRole + 5);
         m_serialPortCombo->setItemData(idx, m_config.serialUsbPath.trimmed(), Qt::UserRole + 6);
         m_serialPortCombo->setItemData(idx, true, Qt::UserRole + 7); // isDisconnectedSavedDevice flag
+        m_serialPortCombo->setItemData(idx, false, Qt::UserRole + 8); // isMatchedSavedConnected flag
 
         selectIndex = idx;
     }
 
     // 2. Add all currently connected ports
     for (const auto& info : ports) {
+        bool isThisSaved = savedDeviceConnected && (info.portName() == resolvedPortName || info.systemLocation() == resolvedPortName);
         QString label = SerialDeviceResolver::formatPortDisplay(info);
-        if (savedDeviceConnected && (info.portName() == resolvedPortName || info.systemLocation() == resolvedPortName)) {
+        if (isThisSaved) {
             label += " [Saved Device]";
         }
         m_serialPortCombo->addItem(label, info.portName());
@@ -927,8 +977,9 @@ void SessionDialog::refreshSerialPorts() {
         m_serialPortCombo->setItemData(idx, info.manufacturer().trimmed(), Qt::UserRole + 5);
         m_serialPortCombo->setItemData(idx, SerialDeviceResolver::getUsbPathForPort(info.portName()), Qt::UserRole + 6);
         m_serialPortCombo->setItemData(idx, false, Qt::UserRole + 7); // connected
+        m_serialPortCombo->setItemData(idx, isThisSaved, Qt::UserRole + 8);
 
-        if (savedDeviceConnected && (info.portName() == resolvedPortName || info.systemLocation() == resolvedPortName)) {
+        if (isThisSaved) {
             selectIndex = idx;
         }
     }
@@ -956,6 +1007,11 @@ void SessionDialog::onSerialPortSelected(int index) {
     }
 
     bool isDisconnectedSaved = m_serialPortCombo->itemData(index, Qt::UserRole + 7).toBool();
+    bool isMatchedSavedConnected = m_serialPortCombo->itemData(index, Qt::UserRole + 8).toBool();
+    bool hasSavedSerial = (m_config.protocol == "Serial" &&
+                           (!m_config.portName.isEmpty() || m_config.serialVendorId > 0 ||
+                            !m_config.serialDescription.isEmpty() || !m_config.serialSerialNumber.isEmpty() ||
+                            !m_config.serialUsbPath.isEmpty()));
 
     m_detectedSerialNumber = m_serialPortCombo->itemData(index, Qt::UserRole + 1).toString();
     m_detectedVendorId = m_serialPortCombo->itemData(index, Qt::UserRole + 2).toInt();
@@ -984,6 +1040,10 @@ void SessionDialog::onSerialPortSelected(int index) {
 
         if (isDisconnectedSaved) {
             lines << "<b>Status:</b> <span style='color:#f59e0b;'>● Saved Device (Currently Disconnected)</span>";
+        } else if (isMatchedSavedConnected) {
+            lines << "<b>Status:</b> <span style='color:#22c55e;'>● Connected (Matched Saved Session)</span>";
+        } else if (hasSavedSerial) {
+            lines << "<b>Status:</b> <span style='color:#22c55e;'>● Connected</span>";
         } else {
             lines << "<b>Status:</b> <span style='color:#22c55e;'>● Connected</span>";
         }
@@ -1017,7 +1077,11 @@ void SessionDialog::onSerialPortSelected(int index) {
         }
 
         if (isDisconnectedSaved) {
-            lines << "<span style='color:#38bdf8;'>ℹ Saved device configuration is preserved. Saving will keep all existing hardware bindings.</span>";
+            lines << "<span style='color:#38bdf8;'>ℹ <b>Saved configuration preserved:</b> Pressing OK will safely keep all hardware bindings (USB socket, serial number, and VID:PID).</span>";
+        } else if (isMatchedSavedConnected) {
+            lines << "<span style='color:#38bdf8;'>ℹ Active connected device matches saved hardware configuration.</span>";
+        } else if (hasSavedSerial) {
+            lines << "<span style='color:#f59e0b;'>⚠️ You have selected a different port. Saving will update hardware bindings to this device.</span>";
         } else if (hasDuplicateSn || isGenericSn) {
             lines << "<span style='color:#38bdf8;'>ℹ Non-unique or generic S/N detected. 'Track by Physical USB Port' is recommended.</span>";
         }
@@ -1030,6 +1094,10 @@ void SessionDialog::onSerialPortSelected(int index) {
         if (hasDuplicateSn || isGenericSn) {
             if (m_serialUsbPathRadio && !m_serialFixedPortRadio->isChecked()) {
                 m_serialUsbPathRadio->setChecked(true);
+            }
+        } else if (!m_detectedSerialNumber.isEmpty()) {
+            if (m_serialTrackDeviceRadio && !m_serialFixedPortRadio->isChecked()) {
+                m_serialTrackDeviceRadio->setChecked(true);
             }
         }
     }

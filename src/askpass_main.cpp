@@ -12,16 +12,62 @@
 int main(int argc, char* argv[]) {
     QString prompt = (argc > 1) ? QString::fromLocal8Bit(argv[1]) : "Verification code:";
 
-    bool isTwoFactor = prompt.contains("code", Qt::CaseInsensitive) ||
-                       prompt.contains("otp", Qt::CaseInsensitive) ||
-                       prompt.contains("passcode", Qt::CaseInsensitive) ||
-                       prompt.contains("verification", Qt::CaseInsensitive);
+    bool isExplicitTwoFactor = prompt.contains("one-time", Qt::CaseInsensitive) ||
+                               prompt.contains("onetime", Qt::CaseInsensitive) ||
+                               prompt.contains("otp", Qt::CaseInsensitive) ||
+                               prompt.contains("totp", Qt::CaseInsensitive) ||
+                               prompt.contains("2fa", Qt::CaseInsensitive) ||
+                               prompt.contains("two-factor", Qt::CaseInsensitive) ||
+                               prompt.contains("two factor", Qt::CaseInsensitive) ||
+                               prompt.contains("verification", Qt::CaseInsensitive) ||
+                               prompt.contains("authenticator", Qt::CaseInsensitive) ||
+                               prompt.contains("passcode", Qt::CaseInsensitive) ||
+                               prompt.contains("duo", Qt::CaseInsensitive);
+
+    bool hasPasswordKeyword = !isExplicitTwoFactor &&
+                              (prompt.contains("password", Qt::CaseInsensitive) ||
+                               prompt.contains("passphrase", Qt::CaseInsensitive));
+
+    bool isTwoFactor = isExplicitTwoFactor ||
+                       (!hasPasswordKeyword &&
+                        (prompt.contains("code", Qt::CaseInsensitive) ||
+                         prompt.contains("token", Qt::CaseInsensitive) ||
+                         prompt.contains("challenge", Qt::CaseInsensitive)));
 
     QString secret = qEnvironmentVariable("NICETERM_TOTP_SECRET");
-    bool autoSubmit2Fa = (qEnvironmentVariable("NICETERM_AUTO_2FA") == "1");
+    QString savedPassword = qEnvironmentVariable("NICETERM_SSH_PASSWORD");
 
-    // 1. If 2FA prompt and auto-submit is enabled, output code directly
-    if (isTwoFactor && autoSubmit2Fa && !secret.isEmpty()) {
+    // If secret or password is not provided in env, look up in ConfigManager
+    if (secret.isEmpty() || savedPassword.isEmpty()) {
+        auto& cfgMgr = NiceTerm::ConfigManager::instance();
+        QString sessCfg = qEnvironmentVariable("NICETERM_SESSION_CONFIG");
+        if (sessCfg.isEmpty()) {
+            sessCfg = NiceTerm::AppConfig::instance().sessionConfigPath;
+        }
+        QString filePass = qEnvironmentVariable("NICETERM_FILE_PASSPHRASE");
+        cfgMgr.load(sessCfg, filePass);
+        QString sId = qEnvironmentVariable("NICETERM_SESSION_ID");
+        QString host = qEnvironmentVariable("NICETERM_SSH_HOST");
+        QString user = qEnvironmentVariable("NICETERM_SSH_USER");
+
+        if (!sId.isEmpty() && cfgMgr.hasSession(sId)) {
+            auto s = cfgMgr.getSession(sId);
+            if (secret.isEmpty()) secret = s.totpSecret;
+            if (savedPassword.isEmpty()) savedPassword = s.password;
+        } else if (!host.isEmpty()) {
+            for (const auto& s : cfgMgr.sessions()) {
+                if (s.host == host && (user.isEmpty() || s.username == user)) {
+                    if (secret.isEmpty() && !s.totpSecret.isEmpty()) secret = s.totpSecret;
+                    if (savedPassword.isEmpty() && !s.password.isEmpty()) savedPassword = s.password;
+                    break;
+                }
+            }
+        }
+    }
+
+    // 1. If 2FA prompt and secret is available, output code directly (unless explicitly disabled with NICETERM_AUTO_2FA=0)
+    bool auto2FaDisabled = (qEnvironmentVariable("NICETERM_AUTO_2FA") == "0");
+    if (isTwoFactor && !auto2FaDisabled && !secret.isEmpty()) {
         QString code = NiceTerm::TotpGenerator::generateTotp(secret);
         if (!code.isEmpty()) {
             std::cout << code.toStdString() << std::endl;
@@ -30,11 +76,17 @@ int main(int argc, char* argv[]) {
     }
 
     // 2. If password prompt and saved password exists, output directly
-    QString savedPassword = qEnvironmentVariable("NICETERM_SSH_PASSWORD");
-    if (!isTwoFactor && !savedPassword.isEmpty()) {
+    if (!savedPassword.isEmpty() && (!isTwoFactor || hasPasswordKeyword)) {
         std::cout << savedPassword.toStdString() << std::endl;
         return 0;
     }
+
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
+    if (!qEnvironmentVariableIsSet("DISPLAY") && !qEnvironmentVariableIsSet("WAYLAND_DISPLAY")) {
+        std::cerr << "niceterm-askpass: No graphical display available ($DISPLAY and $WAYLAND_DISPLAY are unset)." << std::endl;
+        return 1;
+    }
+#endif
 
     // 3. Launch GUI dialog in NiceTerm
     QApplication app(argc, argv);
@@ -75,7 +127,8 @@ int main(int argc, char* argv[]) {
             if (sessCfg.isEmpty()) {
                 sessCfg = NiceTerm::AppConfig::instance().sessionConfigPath;
             }
-            cfgMgr.load(sessCfg);
+            QString filePass = qEnvironmentVariable("NICETERM_FILE_PASSPHRASE");
+        cfgMgr.load(sessCfg, filePass);
             QString sId = config.id;
             bool updated = false;
             if (!sId.isEmpty() && cfgMgr.hasSession(sId)) {

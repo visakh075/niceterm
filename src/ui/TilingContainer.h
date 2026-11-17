@@ -85,6 +85,7 @@ signals:
     void detachPaneRequested(TerminalPane* pane);
     void tabLoggingStateChanged(bool active);
     void paneLoggingChanged();
+    void textCopied(const QString& summary);
     void empty();
 
 protected:

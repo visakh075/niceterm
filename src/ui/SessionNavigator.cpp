@@ -1,5 +1,7 @@
 #include "SessionNavigator.h"
+#include "MainWindow.h"
 #include "SessionDialog.h"
+#include "SftpBrowserDialog.h"
 #include "SshConfigImportDialog.h"
 #include "IconHelper.h"
 #include "Theme.h"
@@ -485,6 +487,19 @@ void SessionNavigator::onCustomContextMenuRequested(const QPoint& pos) {
             menu.addAction(IconHelper::splitHorizontalIcon(), "Connect in Split (Down)", this, [this, cfg]() {
                 emit sessionConnectRequested(cfg, ConnectMode::SplitHorizontal);
             });
+            if (cfg.protocol == "SSH" || cfg.protocol == "SFTP" || !cfg.host.isEmpty()) {
+                menu.addAction(IconHelper::sftpIcon(), "Open SFTP File Browser...", this, [this, cfg]() {
+                    auto mainWin = qobject_cast<MainWindow*>(window());
+                    if (mainWin) {
+                        mainWin->openSftpSession(cfg);
+                    } else {
+                        auto dialog = new SftpBrowserDialog(cfg, this);
+                        dialog->show();
+                        dialog->raise();
+                        dialog->activateWindow();
+                    }
+                });
+            }
             menu.addSeparator();
             menu.addAction(IconHelper::editIcon(), "Edit Configuration...", this, &SessionNavigator::onEditSelected);
             menu.addAction(IconHelper::duplicateIcon(), "Duplicate Configuration", this, &SessionNavigator::onDuplicateSelected);

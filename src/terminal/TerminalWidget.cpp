@@ -1,5 +1,7 @@
 #include "TerminalWidget.h"
 #include "ui/Theme.h"
+#include "ui/IconHelper.h"
+#include "ui/TerminalPane.h"
 #include "../core/AppConfig.h"
 #include <QPainter>
 #include <QKeyEvent>
@@ -9,6 +11,9 @@
 #include <QApplication>
 #include <QFontMetricsF>
 #include <QHBoxLayout>
+#include <QMenu>
+#include <QContextMenuEvent>
+#include <QDateTime>
 #include <cmath>
 
 namespace NiceTerm {
@@ -68,8 +73,13 @@ TerminalWidget::TerminalWidget(QWidget* parent)
             m_screenDirty = true;
         }
     });
-    connect(&m_parser, &VtParser::clipboardWriteRequested, this, [](const QString& text) {
-        QApplication::clipboard()->setText(text);
+    connect(&m_parser, &VtParser::clipboardWriteRequested, this, [this](const QString& text) {
+        auto cb = QApplication::clipboard();
+        cb->setText(text, QClipboard::Clipboard);
+        if (cb->supportsSelection()) {
+            cb->setText(text, QClipboard::Selection);
+        }
+        emit textCopied("Copied remote payload to clipboard (OSC 52)");
     });
     connect(&m_parser, &VtParser::mouseTrackingChanged, this, [this](NiceTerm::MouseTrackingMode mode) {
         setMouseTracking(mode == MouseTrackingMode::AnyEvent);
@@ -170,6 +180,14 @@ void TerminalWidget::applyThemeFont() {
     m_font.setStyleHint(QFont::Monospace);
     updateFontMetrics();
     recalculateGrid();
+    update();
+}
+
+void TerminalWidget::applyTheme() {
+    applyThemeFont();
+    m_cursorShape = Theme::terminalCursorShape();
+    m_cursorBlinkEnabled = Theme::terminalCursorBlink();
+    m_parser.setColorScheme(m_config.colorScheme.isEmpty() ? "NiceTerm Dark" : m_config.colorScheme);
     update();
 }
 
@@ -395,26 +413,43 @@ void TerminalWidget::paintEvent(QPaintEvent* event) {
 
     // Draw text selection overlay
     if (m_hasSelection) {
-        QPoint start = m_selectionStart;
-        QPoint end = m_selectionEnd;
-        if (start.y() > end.y() || (start.y() == end.y() && start.x() > end.x())) {
-            std::swap(start, end);
-        }
-
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(59, 130, 246, 90)); // Soft semi-transparent blue highlight
+        painter.setBrush(Theme::terminalSelectionColor());
 
-        for (int r = 0; r < rows; ++r) {
-            int lineIdx = startLineIndex + r;
-            if (lineIdx < start.y() || lineIdx > end.y()) continue;
+        if (m_selectionMode == SelectionMode::Rectangular) {
+            int minLine = std::min(m_selectionStart.line, m_selectionEnd.line);
+            int maxLine = std::max(m_selectionStart.line, m_selectionEnd.line);
+            int minCol = std::min(m_selectionStart.col, m_selectionEnd.col);
+            int maxCol = std::max(m_selectionStart.col, m_selectionEnd.col);
 
-            int selColStart = (lineIdx == start.y()) ? start.x() : 0;
-            int selColEnd = (lineIdx == end.y()) ? end.x() : cols - 1;
-            if (selColStart <= selColEnd) {
-                qreal sx = selColStart * m_cellWidth;
-                qreal sy = r * m_cellHeight;
-                qreal sw = (selColEnd - selColStart + 1) * m_cellWidth;
-                painter.drawRect(QRectF(sx, sy, sw, m_cellHeight));
+            for (int r = 0; r < rows; ++r) {
+                int lineIdx = startLineIndex + r;
+                if (lineIdx >= minLine && lineIdx <= maxLine) {
+                    qreal sx = minCol * m_cellWidth;
+                    qreal sy = r * m_cellHeight;
+                    qreal sw = (maxCol - minCol + 1) * m_cellWidth;
+                    painter.drawRect(QRectF(sx, sy, sw, m_cellHeight));
+                }
+            }
+        } else {
+            BufferCoord start = m_selectionStart;
+            BufferCoord end = m_selectionEnd;
+            if (end < start) {
+                std::swap(start, end);
+            }
+
+            for (int r = 0; r < rows; ++r) {
+                int lineIdx = startLineIndex + r;
+                if (lineIdx < start.line || lineIdx > end.line) continue;
+
+                int selColStart = (lineIdx == start.line) ? start.col : 0;
+                int selColEnd = (lineIdx == end.line) ? end.col : cols - 1;
+                if (selColStart <= selColEnd) {
+                    qreal sx = selColStart * m_cellWidth;
+                    qreal sy = r * m_cellHeight;
+                    qreal sw = (selColEnd - selColStart + 1) * m_cellWidth;
+                    painter.drawRect(QRectF(sx, sy, sw, m_cellHeight));
+                }
             }
         }
     }
@@ -431,7 +466,7 @@ void TerminalWidget::paintEvent(QPaintEvent* event) {
             qreal curPixelWidth = curWidth * m_cellWidth;
 
             if (!m_cursorBlinkEnabled || m_cursorBlinkState || !hasFocus()) {
-                QColor cursorColor(m_parser.defaultFgColor());
+                QColor cursorColor = Theme::terminalCursorColor();
                 if (!hasFocus()) {
                     // Hollow rect when unfocused
                     painter.setPen(cursorColor);
@@ -477,14 +512,19 @@ bool TerminalWidget::shouldSendToTerminal(QKeyEvent* event) const {
     if (!event) return false;
     Qt::KeyboardModifiers mods = event->modifiers();
 
-    // 1. In-terminal copy & paste shortcuts (Ctrl+Shift+C, Ctrl+Shift+V)
+    // 1. In-terminal copy & paste shortcuts (Ctrl+Shift+C, Ctrl+Shift+V, Ctrl+Shift+A)
     if ((mods & (Qt::ControlModifier | Qt::ShiftModifier)) == (Qt::ControlModifier | Qt::ShiftModifier)) {
-        if (event->key() == Qt::Key_C || event->key() == Qt::Key_V) {
+        if (event->key() == Qt::Key_C || event->key() == Qt::Key_V || event->key() == Qt::Key_A) {
             return true;
         }
         // Dedicated application actions (Ctrl+Shift+T, Ctrl+Shift+W, Ctrl+Shift+D, Ctrl+Shift+E, Ctrl+Shift+O, etc.)
         // bubble up to MainWindow actions.
         return false;
+    }
+
+    // Ctrl+Insert (Copy) and Shift+Insert (Paste)
+    if ((mods == Qt::ControlModifier || mods == Qt::ShiftModifier) && event->key() == Qt::Key_Insert) {
+        return true;
     }
 
     // 2. Alt+L is reserved for Application Logging toggle
@@ -567,6 +607,12 @@ void TerminalWidget::keyPressEvent(QKeyEvent* event) {
         update();
     }
 
+    // Clear selection on Escape
+    if (m_hasSelection && event->key() == Qt::Key_Escape) {
+        clearSelection();
+        return;
+    }
+
     // Check Ctrl + Shift shortcuts
     if ((event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) == (Qt::ControlModifier | Qt::ShiftModifier)) {
         if (event->key() == Qt::Key_C) {
@@ -575,7 +621,20 @@ void TerminalWidget::keyPressEvent(QKeyEvent* event) {
         } else if (event->key() == Qt::Key_V) {
             pasteFromClipboard();
             return;
+        } else if (event->key() == Qt::Key_A) {
+            selectAll();
+            return;
         }
+    }
+
+    // Ctrl+Insert (Copy) and Shift+Insert (Paste)
+    if (event->modifiers() == Qt::ControlModifier && event->key() == Qt::Key_Insert) {
+        copySelectionToClipboard();
+        return;
+    }
+    if (event->modifiers() == Qt::ShiftModifier && event->key() == Qt::Key_Insert) {
+        pasteFromClipboard();
+        return;
     }
 
     // Calculate standard xterm modifier parameter:
@@ -948,6 +1007,104 @@ QPoint TerminalWidget::pixelToCell(const QPoint& pt) const {
                   std::clamp(row, 0, m_parser.rows() - 1));
 }
 
+BufferCoord TerminalWidget::pixelToBufferCoord(const QPoint& pt) const {
+    int col = std::clamp(static_cast<int>(pt.x() / m_cellWidth), 0, m_parser.cols() - 1);
+    int row = std::clamp(static_cast<int>(pt.y() / m_cellHeight), 0, m_parser.rows() - 1);
+    int startLineIndex = m_parser.scrollbackCount() - m_scrollOffset;
+    int line = std::clamp(startLineIndex + row, 0, m_parser.scrollbackCount() + m_parser.rows() - 1);
+    return BufferCoord{col, line};
+}
+
+const TerminalLine* TerminalWidget::getLineAt(int absoluteLine) const {
+    int scrollback = m_parser.scrollbackCount();
+    int rows = m_parser.rows();
+    if (absoluteLine < 0 || absoluteLine >= scrollback + rows) {
+        return nullptr;
+    }
+    if (absoluteLine < scrollback) {
+        return &m_parser.getScrollbackLine(absoluteLine);
+    }
+    return &m_parser.getScreenLine(absoluteLine - scrollback);
+}
+
+void TerminalWidget::findWordBoundaries(const BufferCoord& pos, BufferCoord& start, BufferCoord& end) const {
+    start = pos;
+    end = pos;
+    const TerminalLine* linePtr = getLineAt(pos.line);
+    if (!linePtr || linePtr->isEmpty()) return;
+    const TerminalLine& line = *linePtr;
+    int cols = m_parser.cols();
+    if (pos.col < 0 || pos.col >= line.size()) return;
+
+    auto isWordChar = [](char32_t cp) -> bool {
+        if (cp == 0 || cp == ' ') return false;
+        if (cp < 128) {
+            char c = static_cast<char>(cp);
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                   c == '_' || c == '-' || c == '.' || c == '/' || c == '\\' ||
+                   c == '@' || c == ':' || c == '~' || c == '%' || c == '+' ||
+                   c == '$' || c == '=' || c == '#' || c == '?' || c == '&';
+        }
+        return QChar::isLetterOrNumber(static_cast<uint>(cp));
+    };
+
+    char32_t clickedCp = line[pos.col].codepoint;
+    bool clickedIsWord = isWordChar(clickedCp);
+    bool clickedIsSpace = (clickedCp == 0 || clickedCp == ' ');
+
+    int left = pos.col;
+    while (left > 0) {
+        char32_t cp = line[left - 1].codepoint;
+        if (clickedIsWord && isWordChar(cp)) {
+            left--;
+        } else if (clickedIsSpace && (cp == 0 || cp == ' ')) {
+            left--;
+        } else if (!clickedIsWord && !clickedIsSpace && cp == clickedCp) {
+            left--;
+        } else {
+            break;
+        }
+    }
+
+    int right = pos.col;
+    while (right < cols - 1 && right + 1 < line.size()) {
+        char32_t cp = line[right + 1].codepoint;
+        if (clickedIsWord && isWordChar(cp)) {
+            right++;
+        } else if (clickedIsSpace && (cp == 0 || cp == ' ')) {
+            right++;
+        } else if (!clickedIsWord && !clickedIsSpace && cp == clickedCp) {
+            right++;
+        } else {
+            break;
+        }
+    }
+
+    start.col = left;
+    end.col = right;
+}
+
+void TerminalWidget::findLineBoundaries(int line, BufferCoord& start, BufferCoord& end) const {
+    start = BufferCoord{0, line};
+    int cols = m_parser.cols();
+    end = BufferCoord{cols - 1, line};
+
+    const TerminalLine* linePtr = getLineAt(line);
+    if (linePtr && !linePtr->isEmpty()) {
+        const TerminalLine& l = *linePtr;
+        int lastNonSpace = -1;
+        for (int c = std::min(cols, (int)l.size()) - 1; c >= 0; --c) {
+            if (l[c].codepoint != 0 && l[c].codepoint != ' ') {
+                lastNonSpace = c;
+                break;
+            }
+        }
+        if (lastNonSpace >= 0) {
+            end.col = lastNonSpace;
+        }
+    }
+}
+
 void TerminalWidget::mousePressEvent(QMouseEvent* event) {
     MouseTrackingMode tracking = m_parser.mouseTracking();
     bool shiftHeld = (event->modifiers() & Qt::ShiftModifier);
@@ -955,10 +1112,53 @@ void TerminalWidget::mousePressEvent(QMouseEvent* event) {
     // Universal Shift-bypass: Shift+Click bypasses mouse reporting for local text selection
     if (shiftHeld || tracking == MouseTrackingMode::None) {
         if (event->button() == Qt::LeftButton) {
+            qint64 now = QDateTime::currentMSecsSinceEpoch();
+            int doubleClickInterval = QApplication::doubleClickInterval();
+            int clickDist = (event->pos() - m_lastClickPos).manhattanLength();
+
+            if (now - m_lastClickTime <= doubleClickInterval && clickDist <= QApplication::startDragDistance()) {
+                m_clickCount++;
+            } else {
+                m_clickCount = 1;
+            }
+            m_lastClickTime = now;
+            m_lastClickPos = event->pos();
+
+            BufferCoord coord = pixelToBufferCoord(event->pos());
+            bool altHeld = (event->modifiers() & Qt::AltModifier);
+
+            if (m_clickCount == 2) {
+                // Double click: Word selection
+                m_selectionMode = SelectionMode::Word;
+                findWordBoundaries(coord, m_selectionStart, m_selectionEnd);
+                m_dragAnchorStart = m_selectionStart;
+                m_dragAnchorEnd = m_selectionEnd;
+                m_hasSelection = true;
+                m_isSelecting = true;
+                update();
+                QWidget::mousePressEvent(event);
+                return;
+            } else if (m_clickCount >= 3) {
+                // Triple click: Line selection
+                m_selectionMode = SelectionMode::Line;
+                findLineBoundaries(coord.line, m_selectionStart, m_selectionEnd);
+                m_dragAnchorStart = m_selectionStart;
+                m_dragAnchorEnd = m_selectionEnd;
+                m_hasSelection = true;
+                m_isSelecting = true;
+                update();
+                QWidget::mousePressEvent(event);
+                return;
+            }
+
+            // Single click: Character or Rectangular selection
+            m_selectionMode = altHeld ? SelectionMode::Rectangular : SelectionMode::Character;
             m_isSelecting = true;
             m_hasSelection = false;
-            m_selectionStart = pixelToCell(event->pos());
-            m_selectionEnd = m_selectionStart;
+            m_selectionStart = coord;
+            m_selectionEnd = coord;
+            m_dragAnchorStart = coord;
+            m_dragAnchorEnd = coord;
             update();
         }
         QWidget::mousePressEvent(event);
@@ -977,10 +1177,60 @@ void TerminalWidget::mousePressEvent(QMouseEvent* event) {
     QWidget::mousePressEvent(event);
 }
 
+void TerminalWidget::mouseDoubleClickEvent(QMouseEvent* event) {
+    MouseTrackingMode tracking = m_parser.mouseTracking();
+    bool shiftHeld = (event->modifiers() & Qt::ShiftModifier);
+
+    if (shiftHeld || tracking == MouseTrackingMode::None) {
+        if (event->button() == Qt::LeftButton) {
+            BufferCoord coord = pixelToBufferCoord(event->pos());
+            m_selectionMode = SelectionMode::Word;
+            findWordBoundaries(coord, m_selectionStart, m_selectionEnd);
+            m_dragAnchorStart = m_selectionStart;
+            m_dragAnchorEnd = m_selectionEnd;
+            m_hasSelection = true;
+            m_isSelecting = true;
+            if (m_autoCopy) {
+                copySelectionToClipboard(false);
+            }
+            update();
+            event->accept();
+            return;
+        }
+    }
+    QWidget::mouseDoubleClickEvent(event);
+}
+
 void TerminalWidget::mouseMoveEvent(QMouseEvent* event) {
     if (m_isSelecting) {
-        m_selectionEnd = pixelToCell(event->pos());
-        m_hasSelection = (m_selectionStart != m_selectionEnd);
+        BufferCoord currentCoord = pixelToBufferCoord(event->pos());
+
+        if (m_selectionMode == SelectionMode::Character || m_selectionMode == SelectionMode::Rectangular) {
+            m_selectionEnd = currentCoord;
+            m_hasSelection = (m_selectionStart != m_selectionEnd);
+        } else if (m_selectionMode == SelectionMode::Word) {
+            BufferCoord wStart, wEnd;
+            findWordBoundaries(currentCoord, wStart, wEnd);
+            if (currentCoord < m_dragAnchorStart) {
+                m_selectionStart = wStart;
+                m_selectionEnd = m_dragAnchorEnd;
+            } else {
+                m_selectionStart = m_dragAnchorStart;
+                m_selectionEnd = wEnd;
+            }
+            m_hasSelection = true;
+        } else if (m_selectionMode == SelectionMode::Line) {
+            int cols = m_parser.cols();
+            if (currentCoord.line < m_dragAnchorStart.line) {
+                m_selectionStart = BufferCoord{0, currentCoord.line};
+                m_selectionEnd = BufferCoord{cols - 1, m_dragAnchorEnd.line};
+            } else {
+                m_selectionStart = BufferCoord{0, m_dragAnchorStart.line};
+                m_selectionEnd = BufferCoord{cols - 1, currentCoord.line};
+            }
+            m_hasSelection = true;
+        }
+
         update();
         QWidget::mouseMoveEvent(event);
         return;
@@ -1008,7 +1258,6 @@ void TerminalWidget::mouseMoveEvent(QMouseEvent* event) {
 
     // Mode 1003 (AnyEvent): reports motion always, with or without button pressed
     QPoint cell = pixelToCell(event->pos());
-    // Avoid sending duplicate events if mouse is still in the same character cell
     if (cell == m_lastReportedCell) {
         QWidget::mouseMoveEvent(event);
         return;
@@ -1031,17 +1280,39 @@ void TerminalWidget::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void TerminalWidget::mouseReleaseEvent(QMouseEvent* event) {
-    if (m_isSelecting) {
+    if (m_isSelecting && event->button() == Qt::LeftButton) {
         m_isSelecting = false;
         if (m_hasSelection && m_autoCopy) {
-            copySelectionToClipboard();
+            copySelectionToClipboard(false);
         }
+        update();
         QWidget::mouseReleaseEvent(event);
         return;
     }
 
     MouseTrackingMode tracking = m_parser.mouseTracking();
     bool shiftHeld = (event->modifiers() & Qt::ShiftModifier);
+
+    // Middle-click paste when not reporting to app
+    if (event->button() == Qt::MiddleButton && (shiftHeld || tracking == MouseTrackingMode::None)) {
+        QClipboard* cb = QApplication::clipboard();
+        QString text;
+        if (cb->supportsSelection()) {
+            text = cb->text(QClipboard::Selection);
+        }
+        if (text.isEmpty()) {
+            text = cb->text(QClipboard::Clipboard);
+        }
+        if (!text.isEmpty()) {
+            if (m_parser.isBracketedPasteMode()) {
+                emit sendData("\x1B[200~" + text.toUtf8() + "\x1B[201~");
+            } else {
+                emit sendData(text.toUtf8());
+            }
+        }
+        event->accept();
+        return;
+    }
 
     // X10 mode does not report release. If tracking is None or Shift held, nothing to report.
     if (shiftHeld || tracking == MouseTrackingMode::None || tracking == MouseTrackingMode::X10) {
@@ -1061,48 +1332,274 @@ void TerminalWidget::mouseReleaseEvent(QMouseEvent* event) {
     QWidget::mouseReleaseEvent(event);
 }
 
-void TerminalWidget::copySelectionToClipboard() {
-    QString selected = getSelectedText();
+void TerminalWidget::contextMenuEvent(QContextMenuEvent* event) {
+    MouseTrackingMode tracking = m_parser.mouseTracking();
+    bool shiftHeld = (event->modifiers() & Qt::ShiftModifier);
+
+    // If mouse tracking is active (e.g. htop/vim), allow Shift+RightClick to bypass
+    if (!shiftHeld && tracking != MouseTrackingMode::None) {
+        return;
+    }
+
+    QMenu menu(this);
+
+    // Copy action
+    auto copyAct = menu.addAction(IconHelper::createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>)"),
+                                  "&Copy", this, [this]() { copySelectionToClipboard(false); },
+                                  QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C));
+    copyAct->setEnabled(m_hasSelection);
+
+    // Copy Clean Text action
+    auto copyCleanAct = menu.addAction("Copy &Clean Text", this, [this]() { copySelectionToClipboard(true); });
+    copyCleanAct->setToolTip("Copies selection with trailing whitespace trimmed from each line");
+    copyCleanAct->setEnabled(m_hasSelection);
+
+    menu.addSeparator();
+
+    // Paste action
+    auto cb = QApplication::clipboard();
+    auto pasteAct = menu.addAction(IconHelper::createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>)"),
+                                   "&Paste", this, &TerminalWidget::pasteFromClipboard,
+                                   QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_V));
+    pasteAct->setEnabled(!cb->text().isEmpty());
+
+    // Select All
+    menu.addAction("Select &All", this, &TerminalWidget::selectAll, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A));
+
+    menu.addSeparator();
+
+    // Buffer actions
+    menu.addAction("Copy &Visible Screen", this, &TerminalWidget::copyVisibleScreenToClipboard);
+    menu.addAction("Copy Full &Scrollback History", this, &TerminalWidget::copyScrollbackBufferToClipboard);
+
+    menu.addSeparator();
+
+    // Clear buffer actions
+    menu.addAction("Clear Screen", this, &TerminalWidget::clearScreen);
+    menu.addAction("Clear Scrollback", this, &TerminalWidget::clearScrollback);
+
+    // Forward to parent TerminalPane for pane layout controls
+    auto pane = qobject_cast<TerminalPane*>(parentWidget());
+    if (pane) {
+        menu.addSeparator();
+        pane->populatePaneMenu(&menu);
+    }
+
+    menu.exec(event->globalPos());
+}
+
+void TerminalWidget::copySelectionToClipboard(bool clean) {
+    QString selected = getSelectedText(clean);
     if (!selected.isEmpty()) {
         QClipboard* cb = QApplication::clipboard();
-        cb->setText(selected);
+        cb->setText(selected, QClipboard::Clipboard);
+        if (cb->supportsSelection()) {
+            cb->setText(selected, QClipboard::Selection);
+        }
+        int lineCount = selected.count('\n') + 1;
+        int charCount = selected.size();
+        QString summary = (lineCount > 1)
+            ? QString("Copied %1 lines (%2 characters) to clipboard").arg(lineCount).arg(charCount)
+            : QString("Copied %1 characters to clipboard").arg(charCount);
+        emit textCopied(summary);
     }
 }
 
-QString TerminalWidget::getSelectedText() const {
+void TerminalWidget::copyVisibleScreenToClipboard() {
+    QString text = getVisibleScreenText(true);
+    if (!text.isEmpty()) {
+        auto cb = QApplication::clipboard();
+        cb->setText(text, QClipboard::Clipboard);
+        if (cb->supportsSelection()) {
+            cb->setText(text, QClipboard::Selection);
+        }
+        int lineCount = text.count('\n') + 1;
+        emit textCopied(QString("Copied visible screen (%1 lines, %2 chars) to clipboard")
+                        .arg(lineCount).arg(text.size()));
+    }
+}
+
+void TerminalWidget::copyScrollbackBufferToClipboard() {
+    QString text = getAllScrollbackText(true);
+    if (!text.isEmpty()) {
+        auto cb = QApplication::clipboard();
+        cb->setText(text, QClipboard::Clipboard);
+        if (cb->supportsSelection()) {
+            cb->setText(text, QClipboard::Selection);
+        }
+        int lineCount = text.count('\n') + 1;
+        emit textCopied(QString("Copied full buffer history (%1 lines, %2 chars) to clipboard")
+                        .arg(lineCount).arg(text.size()));
+    }
+}
+
+QString TerminalWidget::getSelectedText(bool clean) const {
     if (!m_hasSelection) return QString();
 
-    QPoint start = m_selectionStart;
-    QPoint end = m_selectionEnd;
-    if (start.y() > end.y() || (start.y() == end.y() && start.x() > end.x())) {
+    int scrollback = m_parser.scrollbackCount();
+    int rows = m_parser.rows();
+    int cols = m_parser.cols();
+    int totalLines = scrollback + rows;
+
+    if (m_selectionMode == SelectionMode::Rectangular) {
+        int minLine = std::clamp(std::min(m_selectionStart.line, m_selectionEnd.line), 0, totalLines - 1);
+        int maxLine = std::clamp(std::max(m_selectionStart.line, m_selectionEnd.line), 0, totalLines - 1);
+        int minCol = std::clamp(std::min(m_selectionStart.col, m_selectionEnd.col), 0, cols - 1);
+        int maxCol = std::clamp(std::max(m_selectionStart.col, m_selectionEnd.col), 0, cols - 1);
+
+        QStringList lines;
+        for (int lineIdx = minLine; lineIdx <= maxLine; ++lineIdx) {
+            const TerminalLine* linePtr = getLineAt(lineIdx);
+            if (!linePtr) {
+                lines.append(QString());
+                continue;
+            }
+            const TerminalLine& line = *linePtr;
+            QString rowText;
+            for (int c = minCol; c <= maxCol && c < line.size(); ++c) {
+                if (line[c].hasAttribute(Attr_WideContinuation)) {
+                    continue;
+                }
+                char32_t cp = line[c].codepoint == 0 ? ' ' : line[c].codepoint;
+                if (cp < 0x10000) {
+                    rowText.append(QChar(static_cast<ushort>(cp)));
+                } else {
+                    cp -= 0x10000;
+                    rowText.append(QChar(static_cast<ushort>(0xD800 + (cp >> 10))));
+                    rowText.append(QChar(static_cast<ushort>(0xDC00 + (cp & 0x3FF))));
+                }
+            }
+            if (clean) {
+                while (rowText.endsWith(' ')) {
+                    rowText.chop(1);
+                }
+            }
+            lines.append(rowText);
+        }
+        return lines.join("\n");
+    }
+
+    BufferCoord start = m_selectionStart;
+    BufferCoord end = m_selectionEnd;
+    if (end < start) {
         std::swap(start, end);
     }
 
-    QString text;
-    for (int r = start.y(); r <= end.y(); ++r) {
-        const TerminalLine& line = m_parser.getScreenLine(r);
-        int cStart = (r == start.y()) ? start.x() : 0;
-        int cEnd = (r == end.y()) ? end.x() : (m_parser.cols() - 1);
+    start.line = std::clamp(start.line, 0, totalLines - 1);
+    end.line = std::clamp(end.line, 0, totalLines - 1);
+    start.col = std::clamp(start.col, 0, cols - 1);
+    end.col = std::clamp(end.col, 0, cols - 1);
 
+    QStringList lines;
+    for (int lineIdx = start.line; lineIdx <= end.line; ++lineIdx) {
+        const TerminalLine* linePtr = getLineAt(lineIdx);
+        if (!linePtr) {
+            lines.append(QString());
+            continue;
+        }
+        const TerminalLine& line = *linePtr;
+        int cStart = (lineIdx == start.line) ? start.col : 0;
+        int cEnd = (lineIdx == end.line) ? end.col : (cols - 1);
+
+        QString rowText;
         for (int c = cStart; c <= cEnd && c < line.size(); ++c) {
-            // Skip continuation cell so wide characters aren't duplicated
             if (line[c].hasAttribute(Attr_WideContinuation)) {
                 continue;
             }
             char32_t cp = line[c].codepoint == 0 ? ' ' : line[c].codepoint;
             if (cp < 0x10000) {
-                text.append(QChar(static_cast<ushort>(cp)));
+                rowText.append(QChar(static_cast<ushort>(cp)));
             } else {
                 cp -= 0x10000;
-                text.append(QChar(static_cast<ushort>(0xD800 + (cp >> 10))));
-                text.append(QChar(static_cast<ushort>(0xDC00 + (cp & 0x3FF))));
+                rowText.append(QChar(static_cast<ushort>(0xD800 + (cp >> 10))));
+                rowText.append(QChar(static_cast<ushort>(0xDC00 + (cp & 0x3FF))));
             }
         }
-        if (r < end.y()) {
-            text.append("\n");
+        if (clean || lineIdx < end.line) {
+            while (rowText.endsWith(' ')) {
+                rowText.chop(1);
+            }
+        }
+        lines.append(rowText);
+    }
+
+    QString text = lines.join("\n");
+    return clean ? text.trimmed() : text;
+}
+
+QString TerminalWidget::getVisibleScreenText(bool clean) const {
+    int scrollback = m_parser.scrollbackCount();
+    int rows = m_parser.rows();
+    int cols = m_parser.cols();
+    int startLineIndex = scrollback - m_scrollOffset;
+
+    QStringList lines;
+    for (int r = 0; r < rows; ++r) {
+        int lineIdx = startLineIndex + r;
+        const TerminalLine* linePtr = getLineAt(lineIdx);
+        if (!linePtr) continue;
+        const TerminalLine& line = *linePtr;
+
+        QString rowText;
+        for (int c = 0; c < cols && c < line.size(); ++c) {
+            if (line[c].hasAttribute(Attr_WideContinuation)) continue;
+            char32_t cp = line[c].codepoint == 0 ? ' ' : line[c].codepoint;
+            if (cp < 0x10000) {
+                rowText.append(QChar(static_cast<ushort>(cp)));
+            } else {
+                cp -= 0x10000;
+                rowText.append(QChar(static_cast<ushort>(0xD800 + (cp >> 10))));
+                rowText.append(QChar(static_cast<ushort>(0xDC00 + (cp & 0x3FF))));
+            }
+        }
+        if (clean) {
+            while (rowText.endsWith(' ')) rowText.chop(1);
+        }
+        lines.append(rowText);
+    }
+    if (clean) {
+        while (!lines.isEmpty() && lines.last().isEmpty()) {
+            lines.removeLast();
         }
     }
-    return text.trimmed();
+    return lines.join("\n");
+}
+
+QString TerminalWidget::getAllScrollbackText(bool clean) const {
+    int scrollback = m_parser.scrollbackCount();
+    int rows = m_parser.rows();
+    int cols = m_parser.cols();
+    int total = scrollback + rows;
+
+    QStringList lines;
+    for (int idx = 0; idx < total; ++idx) {
+        const TerminalLine* linePtr = getLineAt(idx);
+        if (!linePtr) continue;
+        const TerminalLine& line = *linePtr;
+
+        QString rowText;
+        for (int c = 0; c < cols && c < line.size(); ++c) {
+            if (line[c].hasAttribute(Attr_WideContinuation)) continue;
+            char32_t cp = line[c].codepoint == 0 ? ' ' : line[c].codepoint;
+            if (cp < 0x10000) {
+                rowText.append(QChar(static_cast<ushort>(cp)));
+            } else {
+                cp -= 0x10000;
+                rowText.append(QChar(static_cast<ushort>(0xD800 + (cp >> 10))));
+                rowText.append(QChar(static_cast<ushort>(0xDC00 + (cp & 0x3FF))));
+            }
+        }
+        if (clean) {
+            while (rowText.endsWith(' ')) rowText.chop(1);
+        }
+        lines.append(rowText);
+    }
+    if (clean) {
+        while (!lines.isEmpty() && lines.last().isEmpty()) {
+            lines.removeLast();
+        }
+    }
+    return lines.join("\n");
 }
 
 void TerminalWidget::pasteFromClipboard() {
@@ -1119,9 +1616,31 @@ void TerminalWidget::pasteFromClipboard() {
 }
 
 void TerminalWidget::selectAll() {
+    int scrollback = m_parser.scrollbackCount();
+    int rows = m_parser.rows();
+    int cols = m_parser.cols();
+    int startLineIndex = scrollback - m_scrollOffset;
+
     m_hasSelection = true;
-    m_selectionStart = QPoint(0, 0);
-    m_selectionEnd = QPoint(m_parser.cols() - 1, m_parser.rows() - 1);
+    m_selectionMode = SelectionMode::Character;
+    m_selectionStart = BufferCoord{0, startLineIndex};
+    m_selectionEnd = BufferCoord{cols - 1, startLineIndex + rows - 1};
+    update();
+}
+
+void TerminalWidget::clearSelection() {
+    if (m_hasSelection || m_isSelecting) {
+        m_hasSelection = false;
+        m_isSelecting = false;
+        update();
+    }
+}
+
+void TerminalWidget::clearScrollback() {
+    m_parser.clearScrollback();
+    m_scrollOffset = 0;
+    clearSelection();
+    updateScrollBar();
     update();
 }
 

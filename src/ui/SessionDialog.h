@@ -29,6 +29,7 @@ private slots:
     void browseConfigFile();
     void browseLogDirectory();
     void onProxyTypeChanged(int index);
+    void onAuthTypeChanged(const QString& authType);
     void onTestTotpClicked();
     void onProtocolChanged(const QString& protocol);
     void refreshSerialPorts();

@@ -53,6 +53,13 @@ public:
     static QString detectBundledSsh();
     QString resolveSshBinary(const QString& sessionOverride = QString()) const;
 
+    static QString detectSystemSftp();
+    static QString detectBundledSftp();
+    QString resolveSftpBinary(const QString& sessionOverride = QString()) const;
+
+    static QString detectAskpass();
+    QString resolveAskpassBinary(const QString& sessionOverride = QString()) const;
+
     // Priority resolution helpers: session-specific configs take precedence if set
     QString resolveLogDirectory(const QString& sessionDir = QString()) const;
     QString resolveLogMode(const QString& sessionMode = QString()) const;
