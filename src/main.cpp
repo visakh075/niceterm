@@ -4,12 +4,15 @@
 #include "ui/Theme.h"
 #include "ui/IconHelper.h"
 #include "core/AppConfig.h"
+#include "Version.h"
 
 int main(int argc, char* argv[]) {
-    // High-DPI attributes must be set prior to QApplication construction
+    // High-DPI attributes must be set prior to QApplication construction (Qt 5 only; enabled by default in Qt 6)
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 #if QT_VERSION >= QT_VERSION_CHECK(5, 6, 0)
     QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
+#endif
 #endif
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
@@ -17,7 +20,7 @@ int main(int argc, char* argv[]) {
 
     QApplication app(argc, argv);
     app.setApplicationName("NiceTerm");
-    app.setApplicationVersion("1.0.0");
+    app.setApplicationVersion(NICETERM_VERSION_STRING);
     app.setOrganizationName("NiceTerm");
     app.setWindowIcon(NiceTerm::IconHelper::appIcon());
 
@@ -28,6 +31,9 @@ int main(int argc, char* argv[]) {
     } else {
         NiceTerm::Theme::loadTheme();
     }
+
+    // Set consistent application GUI font across all windows and controls
+    app.setFont(NiceTerm::Theme::defaultGuiFont());
 
     // Use cross-platform Fusion style to prevent native GTK/X11 rendering glitches (e.g. black tab backgrounds)
     app.setStyle(QStyleFactory::create("Fusion"));

@@ -182,6 +182,26 @@ QIcon IconHelper::folderOpenIcon(const QColor& color) {
     return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 19h14a2 2 0 0 0 2-1.6l1.6-8A2 2 0 0 0 20.6 7H4.4a2 2 0 0 0-2 2.4l1.6 8A2 2 0 0 0 5 19z"/><path d="M4 7V4a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v1"/></svg>)", c);
 }
 
+QIcon IconHelper::fileIcon(const QColor& color) {
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>)", resolveColor(color));
+}
+
+QIcon IconHelper::linkIcon(const QColor& color) {
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>)", resolveColor(color));
+}
+
+QIcon IconHelper::sftpIcon(const QColor& color) {
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 16V4M7 4L3 8M7 4L11 8M17 8V20M17 20L21 16M17 20L13 16"/></svg>)", resolveColor(color));
+}
+
+QIcon IconHelper::uploadIcon(const QColor& color) {
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>)", resolveColor(color));
+}
+
+QIcon IconHelper::downloadIcon(const QColor& color) {
+    return createIcon(R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>)", resolveColor(color));
+}
+
 QIcon IconHelper::sshIcon(const QColor& color) {
     QColor c = color;
     if (!c.isValid()) {

@@ -21,7 +21,9 @@ enum class ThemePreset {
     ArcDark,
     ArcLight,
     NordDark,
-    NordLight
+    NordLight,
+    SolarizedDark,
+    Dracula
 };
 
 struct ThemeColors {
@@ -78,6 +80,33 @@ struct ThemeColors {
     QString iconColor            = "#d4d4d8";
     QString iconColorMuted       = "#71717a";
     QString iconColorAccent      = "#3b82f6";
+
+    // Terminal Viewport, Cursor & Selection Colors
+    QString terminalBgColor        = "#121214";
+    QString terminalFgColor        = "#d4d4d8";
+    QString terminalCursorColor    = "#3b82f6";
+    QString terminalCursorShape    = "Block";   // "Block", "Bar", "Underline"
+    bool    terminalCursorBlink    = true;
+    QString terminalSelectionBg    = "#3b82f660"; // Soft blue highlight
+    QString terminalSelectionFg    = "";          // Empty = preserve text color
+
+    // Full 16 ANSI Palette Colors
+    QString ansiBlack              = "#000000";
+    QString ansiRed                = "#cd3131";
+    QString ansiGreen              = "#0dbc79";
+    QString ansiYellow             = "#e5e510";
+    QString ansiBlue               = "#2472c8";
+    QString ansiMagenta            = "#bc3fbc";
+    QString ansiCyan               = "#11a8cd";
+    QString ansiWhite              = "#e5e5e5";
+    QString ansiBrightBlack        = "#666666";
+    QString ansiBrightRed          = "#f14c4c";
+    QString ansiBrightGreen        = "#23d18b";
+    QString ansiBrightYellow       = "#f5f543";
+    QString ansiBrightBlue         = "#3b8eea";
+    QString ansiBrightMagenta      = "#d670d6";
+    QString ansiBrightCyan         = "#29b8db";
+    QString ansiBrightWhite        = "#ffffff";
 };
 
 class Theme {
@@ -115,12 +144,29 @@ public:
     static void setBorderRadius(const QString& radius);
 
     // Dynamic resolution for UI & icons
+    static QString resolveGuiFontFamily(const QString& candidateList = QString());
     static QColor defaultIconColor();
     static QColor defaultIconColorMuted();
     static QColor defaultIconColorAccent();
     static QFont defaultTerminalFont();
     static QFont defaultGuiFont();
     static bool isDarkTheme();
+
+    // Terminal specific resolution
+    static QRgb ansiColor(int index);
+    static QString ansiColorHex(int index);
+    static QColor terminalBgColor();
+    static QColor terminalFgColor();
+    static QColor terminalCursorColor();
+    static QColor terminalSelectionColor();
+    static QString terminalCursorShape();
+    static bool terminalCursorBlink();
+
+    // Terminal color mutators
+    static void setTerminalColors(const QString& bg, const QString& fg, const QString& cursor,
+                                  const QString& selection, const QString& shape = QString(),
+                                  int blink = -1);
+    static void setAnsiColor(int index, const QString& hexColor);
 
     // Global Root Application Stylesheet
     static QString getDarkStyleSheet();

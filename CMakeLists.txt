@@ -1,48 +1,16 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.23)
 project(niceterm VERSION 1.1.0 LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
+# Include qt-buildkit modules
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/buildkit/cmake")
+include(QtAppDefaults)
+include(QtAppTesting)
+include(QtAppInstall)
 
-set(CMAKE_AUTOMOC ON)
-set(CMAKE_AUTORCC ON)
-set(CMAKE_AUTOUIC ON)
+# Initialize application metadata, versioning, resource generation, and Qt setup
+qtapp_init()
 
-# Version & Git Metadata
-set(NICETERM_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
-set(NICETERM_VERSION_MINOR ${PROJECT_VERSION_MINOR})
-set(NICETERM_VERSION_PATCH ${PROJECT_VERSION_PATCH})
-set(NICETERM_VERSION_STRING "${PROJECT_VERSION}")
-
-execute_process(
-    COMMAND git rev-parse --short HEAD
-    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-    OUTPUT_VARIABLE NICETERM_GIT_HASH
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-)
-if(NOT NICETERM_GIT_HASH)
-    set(NICETERM_GIT_HASH "release")
-endif()
-
-# Configure generated headers and resources
-configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/core/Version.h.in
-    ${CMAKE_CURRENT_BINARY_DIR}/generated/Version.h
-    @ONLY
-)
-configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/resources/niceterm.rc.in
-    ${CMAKE_CURRENT_BINARY_DIR}/generated/niceterm.rc
-    @ONLY
-)
-
-# Find Qt (Qt5 or Qt6) including SerialPort
-find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Test Svg SerialPort)
-find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Gui Widgets Network Test Svg SerialPort)
-
-# Find OpenSSL for authenticated AES-256-GCM encryption
+# Find OpenSSL
 find_package(OpenSSL REQUIRED)
 
 # Source files
@@ -61,6 +29,8 @@ set(NICETERM_SOURCES
     src/backend/MockBackend.cpp
     src/backend/SshBackend.h
     src/backend/SshBackend.cpp
+    src/backend/SftpClient.h
+    src/backend/SftpClient.cpp
     src/backend/SshConfigParser.h
     src/backend/SshConfigParser.cpp
     src/backend/SerialBackend.h
@@ -91,6 +61,8 @@ set(NICETERM_SOURCES
     src/ui/TabManager.cpp
     src/ui/SessionDialog.h
     src/ui/SessionDialog.cpp
+    src/ui/SftpBrowserDialog.h
+    src/ui/SftpBrowserDialog.cpp
     src/ui/LoggingConfigDialog.h
     src/ui/LoggingConfigDialog.cpp
     src/ui/SessionUnlockDialog.h
@@ -105,6 +77,10 @@ set(NICETERM_SOURCES
     src/ui/SessionNavigator.cpp
     src/ui/Theme.h
     src/ui/Theme.cpp
+    src/ui/ThemeSettingsDialog.h
+    src/ui/ThemeSettingsDialog.cpp
+    src/ui/WelcomeWidget.h
+    src/ui/WelcomeWidget.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
     src/backend/PtyProcess.h
@@ -120,111 +96,48 @@ target_include_directories(niceterm_core PUBLIC
     ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 target_link_libraries(niceterm_core PUBLIC
-    Qt${QT_VERSION_MAJOR}::Core
-    Qt${QT_VERSION_MAJOR}::Gui
-    Qt${QT_VERSION_MAJOR}::Widgets
-    Qt${QT_VERSION_MAJOR}::Network
-    Qt${QT_VERSION_MAJOR}::Svg
-    Qt${QT_VERSION_MAJOR}::SerialPort
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::Network
+    Qt6::Svg
+    Qt6::SerialPort
     OpenSSL::Crypto
-    OpenSSL::SSL       # 2. Linked explicitly to ensure all OpenSSL symbols resolve on MinGW
+    OpenSSL::SSL
 )
 
-# Windows Resource (Embed icon and version into .exe binary)
-set(WIN32_RESOURCES "")
-if(WIN32)
-    set(WIN32_RESOURCES ${CMAKE_CURRENT_BINARY_DIR}/generated/niceterm.rc)
-endif()
+# Executables
+qtapp_add_gui_executable(niceterm SOURCES src/main.cpp LINKS niceterm_core)
+qtapp_add_gui_executable(niceterm-askpass SOURCES src/askpass_main.cpp LINKS niceterm_core)
 
-# 3. Main Executable (WIN32 flag hides the background black console box on Windows)
-add_executable(niceterm WIN32 src/main.cpp ${WIN32_RESOURCES})
-target_link_libraries(niceterm PRIVATE niceterm_core)
+# Installation Rules
+qtapp_install_targets(niceterm niceterm-askpass)
+qtapp_install_directory("${CMAKE_CURRENT_SOURCE_DIR}/themes")
+qtapp_install_linux_metadata(ICONS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources")
 
-# Askpass Helper Executable (WIN32 flag hides the console window here too)
-add_executable(niceterm-askpass WIN32 src/askpass_main.cpp ${WIN32_RESOURCES})
-target_link_libraries(niceterm-askpass PRIVATE niceterm_core)
-
-# Tests (Kept as console applications so test output dumps to the terminal)
-enable_testing()
-
-add_executable(test_app_config tests/test_app_config.cpp)
-target_link_libraries(test_app_config PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_app_config COMMAND test_app_config)
-set_tests_properties(test_app_config PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_config tests/test_config.cpp)
-target_link_libraries(test_config PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_config COMMAND test_config)
-set_tests_properties(test_config PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_logger tests/test_logger.cpp)
-target_link_libraries(test_logger PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_logger COMMAND test_logger)
-set_tests_properties(test_logger PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_vtparser tests/test_vtparser.cpp)
-target_link_libraries(test_vtparser PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_vtparser COMMAND test_vtparser)
-set_tests_properties(test_vtparser PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_tiling tests/test_tiling.cpp)
-target_link_libraries(test_tiling PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_tiling COMMAND test_tiling)
-set_tests_properties(test_tiling PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_ssh_config_parser tests/test_ssh_config_parser.cpp)
-target_link_libraries(test_ssh_config_parser PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_ssh_config_parser COMMAND test_ssh_config_parser)
-set_tests_properties(test_ssh_config_parser PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_totp tests/test_totp.cpp)
-target_link_libraries(test_totp PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_totp COMMAND test_totp)
-set_tests_properties(test_totp PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_askpass tests/test_askpass.cpp)
-target_link_libraries(test_askpass PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_askpass COMMAND test_askpass)
-set_tests_properties(test_askpass PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_unicode_vtparser tests/test_unicode_vtparser.cpp)
-target_link_libraries(test_unicode_vtparser PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_unicode_vtparser COMMAND test_unicode_vtparser)
-set_tests_properties(test_unicode_vtparser PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-# 4. Conditionally include Linux-specific test files
-if(NOT WIN32)
-    add_executable(test_pty_resize tests/test_pty_resize.cpp)
-    target_link_libraries(test_pty_resize PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-    add_test(NAME test_pty_resize COMMAND test_pty_resize)
-    set_tests_properties(test_pty_resize PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-endif()
-
-add_executable(test_tui_and_control_keys tests/test_tui_and_control_keys.cpp)
-target_link_libraries(test_tui_and_control_keys PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_tui_and_control_keys COMMAND test_tui_and_control_keys)
-set_tests_properties(test_tui_and_control_keys PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_escape_filtering tests/test_escape_filtering.cpp)
-target_link_libraries(test_escape_filtering PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_escape_filtering COMMAND test_escape_filtering)
-set_tests_properties(test_escape_filtering PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_mouse_tracking tests/test_mouse_tracking.cpp)
-target_link_libraries(test_mouse_tracking PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_mouse_tracking COMMAND test_mouse_tracking)
-set_tests_properties(test_mouse_tracking PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_theme tests/test_theme.cpp)
-target_link_libraries(test_theme PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-target_compile_definitions(test_theme PRIVATE SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-add_test(NAME test_theme COMMAND test_theme)
-set_tests_properties(test_theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-add_executable(test_serial tests/test_serial.cpp)
-target_link_libraries(test_serial PRIVATE niceterm_core Qt${QT_VERSION_MAJOR}::Test)
-add_test(NAME test_serial COMMAND test_serial)
-set_tests_properties(test_serial PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-# Copy themes folder into build tree
+# Copy themes folder into build tree for local in-tree runs
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/themes DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+
+# Automated Test Suites
+qtapp_enable_testing()
+
+qtapp_add_test(test_app_config SOURCES tests/test_app_config.cpp LINKS niceterm_core)
+qtapp_add_test(test_config SOURCES tests/test_config.cpp LINKS niceterm_core)
+qtapp_add_test(test_logger SOURCES tests/test_logger.cpp LINKS niceterm_core)
+qtapp_add_test(test_vtparser SOURCES tests/test_vtparser.cpp LINKS niceterm_core)
+qtapp_add_test(test_tiling SOURCES tests/test_tiling.cpp LINKS niceterm_core)
+qtapp_add_test(test_ssh_config_parser SOURCES tests/test_ssh_config_parser.cpp LINKS niceterm_core)
+qtapp_add_test(test_sftp SOURCES tests/test_sftp.cpp LINKS niceterm_core)
+qtapp_add_test(test_totp SOURCES tests/test_totp.cpp LINKS niceterm_core)
+qtapp_add_test(test_askpass SOURCES tests/test_askpass.cpp LINKS niceterm_core)
+qtapp_add_test(test_unicode_vtparser SOURCES tests/test_unicode_vtparser.cpp LINKS niceterm_core)
+
+if(NOT WIN32)
+    qtapp_add_test(test_pty_resize SOURCES tests/test_pty_resize.cpp LINKS niceterm_core)
+endif()
+
+qtapp_add_test(test_tui_and_control_keys SOURCES tests/test_tui_and_control_keys.cpp LINKS niceterm_core)
+qtapp_add_test(test_escape_filtering SOURCES tests/test_escape_filtering.cpp LINKS niceterm_core)
+qtapp_add_test(test_mouse_tracking SOURCES tests/test_mouse_tracking.cpp LINKS niceterm_core)
+qtapp_add_test(test_theme SOURCES tests/test_theme.cpp LINKS niceterm_core DEFS SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+qtapp_add_test(test_serial SOURCES tests/test_serial.cpp LINKS niceterm_core)

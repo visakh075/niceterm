@@ -1,4 +1,5 @@
 #include "TerminalCell.h"
+#include "ui/Theme.h"
 
 namespace NiceTerm {
 
@@ -29,8 +30,8 @@ QRgb AnsiPalette::getDefaultFg(const QString& schemeName) {
     } else if (schemeName == "Classic Light") {
         return qRgb(30, 30, 30);
     }
-    // NiceTerm Dark default
-    return qRgb(220, 220, 220);
+    // Default to active Theme's configured terminal foreground
+    return Theme::terminalFgColor().rgb();
 }
 
 QRgb AnsiPalette::getDefaultBg(const QString& schemeName) {
@@ -41,8 +42,8 @@ QRgb AnsiPalette::getDefaultBg(const QString& schemeName) {
     } else if (schemeName == "Classic Light") {
         return qRgb(250, 250, 250);
     }
-    // NiceTerm Dark default
-    return qRgb(30, 30, 30);
+    // Default to active Theme's configured terminal background
+    return Theme::terminalBgColor().rgb();
 }
 
 QRgb AnsiPalette::getColor(int index, const QString& schemeName) {
@@ -52,8 +53,12 @@ QRgb AnsiPalette::getColor(int index, const QString& schemeName) {
         if (schemeName == "TeraTerm Green") {
             if (index == 2 || index == 10) return qRgb(0, 255, 65);
             if (index == 0) return qRgb(0, 0, 0);
+            return s_ansiStandard[index];
+        } else if (schemeName == "Solarized Dark" || schemeName == "Classic Light") {
+            return s_ansiStandard[index];
         }
-        return s_ansiStandard[index];
+        // NiceTerm Dark / Theme returns the theme's configured ANSI color
+        return Theme::ansiColor(index);
     }
 
     if (index >= 16 && index <= 231) {

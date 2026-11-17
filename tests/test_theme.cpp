@@ -244,6 +244,9 @@ private slots:
         QVERIFY(qss.contains("navigatorTitle"));
         QVERIFY(qss.contains("paneTitle"));
         QVERIFY(qss.contains("terminalHeader"));
+        QVERIFY(qss.contains("QTableWidget"));
+        QVERIFY(qss.contains("QHeaderView"));
+        QVERIFY(qss.contains("QProgressBar"));
 
         // Verify status dot styles match theme colors
         QString dotConn = Theme::statusDotStyle(StatusState::Connected);
@@ -379,6 +382,40 @@ private slots:
 
         QFont termFont = Theme::defaultTerminalFont();
         QCOMPARE(termFont.styleHint(), QFont::Monospace);
+    }
+
+    void testTerminalCustomizationAndAnsiPalette() {
+        Theme::resetToDefault();
+        QCOMPARE(Theme::terminalBgColor(), QColor("#121214"));
+        QCOMPARE(Theme::terminalFgColor(), QColor("#d4d4d8"));
+        QCOMPARE(Theme::terminalCursorColor(), QColor("#3b82f6"));
+        QCOMPARE(Theme::terminalCursorShape(), QString("Block"));
+        QCOMPARE(Theme::terminalCursorBlink(), true);
+
+        // Customize terminal colors and attributes
+        Theme::setTerminalColors("#1a1b26", "#c0caf5", "#7aa2f7", "#33467c", "Bar", 0);
+        QCOMPARE(Theme::terminalBgColor(), QColor("#1a1b26"));
+        QCOMPARE(Theme::terminalFgColor(), QColor("#c0caf5"));
+        QCOMPARE(Theme::terminalCursorColor(), QColor("#7aa2f7"));
+        QCOMPARE(Theme::terminalCursorShape(), QString("Bar"));
+        QCOMPARE(Theme::terminalCursorBlink(), false);
+
+        // Customize ANSI Palette
+        Theme::setAnsiColor(1, "#f7768e");
+        QCOMPARE(Theme::ansiColorHex(1), QString("#f7768e"));
+        QCOMPARE(Theme::ansiColor(1), QColor("#f7768e").rgb());
+
+        // Solarized Dark preset checks
+        Theme::applyPreset("solarized-dark");
+        QCOMPARE(Theme::terminalBgColor(), QColor("#002b36"));
+        QCOMPARE(Theme::terminalFgColor(), QColor("#839496"));
+        QCOMPARE(Theme::ansiColorHex(1), QString("#dc322f"));
+
+        // Dracula preset checks
+        Theme::applyPreset("dracula");
+        QCOMPARE(Theme::terminalBgColor(), QColor("#282a36"));
+        QCOMPARE(Theme::terminalFgColor(), QColor("#f8f8f2"));
+        QCOMPARE(Theme::ansiColorHex(1), QString("#ff5555"));
     }
 };
 

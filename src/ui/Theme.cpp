@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QStandardPaths>
 #include <QCoreApplication>
+#include <QFontDatabase>
 
 namespace NiceTerm {
 
@@ -73,6 +74,13 @@ ThemeColors Theme::getPresetColors(ThemePreset preset) {
         c.iconColor          = "#c1c8d1";
         c.iconColorMuted     = "#8b95a5";
         c.iconColorAccent    = "#5294e2";
+
+        c.terminalBgColor    = "#262b33";
+        c.terminalFgColor    = "#d3dae3";
+        c.terminalCursorColor = "#5294e2";
+        c.terminalSelectionBg = "#5294e260";
+        c.ansiBlue           = "#5294e2";
+        c.ansiBrightBlue     = "#5dade2";
         return c;
 
     case ThemePreset::ArcLight:
@@ -119,6 +127,14 @@ ThemeColors Theme::getPresetColors(ThemePreset preset) {
         c.iconColor          = "#5c616c";
         c.iconColorMuted     = "#9da5b4";
         c.iconColorAccent    = "#5294e2";
+
+        c.terminalBgColor    = "#ffffff";
+        c.terminalFgColor    = "#2f343f";
+        c.terminalCursorColor = "#5294e2";
+        c.terminalSelectionBg = "#5294e250";
+        c.ansiBlack          = "#2f343f";
+        c.ansiWhite          = "#8b95a5";
+        c.ansiBrightWhite    = "#383c4a";
         return c;
 
     case ThemePreset::NordDark:
@@ -165,6 +181,27 @@ ThemeColors Theme::getPresetColors(ThemePreset preset) {
         c.iconColor          = "#d8dee9";
         c.iconColorMuted     = "#4c566a";
         c.iconColorAccent    = "#88c0d0";
+
+        c.terminalBgColor    = "#242933";
+        c.terminalFgColor    = "#eceff4";
+        c.terminalCursorColor = "#88c0d0";
+        c.terminalSelectionBg = "#88c0d050";
+        c.ansiBlack          = "#3b4252";
+        c.ansiRed            = "#bf616a";
+        c.ansiGreen          = "#a3be8c";
+        c.ansiYellow         = "#ebcb8b";
+        c.ansiBlue           = "#81a1c1";
+        c.ansiMagenta        = "#b48ead";
+        c.ansiCyan           = "#88c0d0";
+        c.ansiWhite          = "#e5e9f0";
+        c.ansiBrightBlack    = "#4c566a";
+        c.ansiBrightRed      = "#d08770";
+        c.ansiBrightGreen    = "#a3be8c";
+        c.ansiBrightYellow   = "#ebcb8b";
+        c.ansiBrightBlue     = "#81a1c1";
+        c.ansiBrightMagenta  = "#b48ead";
+        c.ansiBrightCyan     = "#8fbcbb";
+        c.ansiBrightWhite    = "#eceff4";
         return c;
 
     case ThemePreset::NordLight:
@@ -211,6 +248,147 @@ ThemeColors Theme::getPresetColors(ThemePreset preset) {
         c.iconColor          = "#3b4252";
         c.iconColorMuted     = "#4c566a";
         c.iconColorAccent    = "#5e81ac";
+
+        c.terminalBgColor    = "#ffffff";
+        c.terminalFgColor    = "#2e3440";
+        c.terminalCursorColor = "#5e81ac";
+        c.terminalSelectionBg = "#5e81ac50";
+        return c;
+
+    case ThemePreset::SolarizedDark:
+        c.bgBase           = "#002b36";
+        c.bgSurface        = "#073642";
+        c.bgElevated       = "#094352";
+        c.bgActive         = "#00212b";
+        c.bgHeaderActive   = "#073642";
+        c.bgHeaderInactive = "#002b36";
+
+        c.textPrimary      = "#fdf6e3";
+        c.textSecondary    = "#93a1a1";
+        c.textMuted        = "#657b83";
+        c.textDim          = "#586e75";
+
+        c.borderDefault    = "#073642";
+        c.borderHeader     = "#073642";
+        c.borderActive     = "#268bd2";
+        c.borderFocus      = "#268bd2";
+        c.borderSubtle     = "#0b4f60";
+
+        c.accentBlue       = "#268bd2";
+        c.accentBlueDark   = "#1f70a9";
+        c.accentBlueHover  = "#2aa198";
+        c.accentBlueLight  = "#6c71c4";
+
+        c.statusGreen      = "#859900";
+        c.statusYellow     = "#b58900";
+        c.statusRed        = "#dc322f";
+        c.statusRedHover   = "#cb4b16";
+        c.statusRedPressed = "#990000";
+        c.statusGray       = "#586e75";
+
+        c.badgeTotpBg      = "#073642";
+        c.badgeTotpBorder  = "#268bd2";
+        c.badgeTotpText    = "#93a1a1";
+
+        c.fontFamily         = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+        c.fontSize           = "12px";
+        c.terminalFontFamily = "Monospace";
+        c.terminalFontSize   = 11;
+        c.borderRadius       = "4px";
+        c.iconTheme          = "auto";
+        c.iconColor          = "#93a1a1";
+        c.iconColorMuted     = "#586e75";
+        c.iconColorAccent    = "#268bd2";
+
+        c.terminalBgColor    = "#002b36";
+        c.terminalFgColor    = "#839496";
+        c.terminalCursorColor = "#268bd2";
+        c.terminalSelectionBg = "#073642";
+
+        c.ansiBlack          = "#073642";
+        c.ansiRed            = "#dc322f";
+        c.ansiGreen          = "#859900";
+        c.ansiYellow         = "#b58900";
+        c.ansiBlue           = "#268bd2";
+        c.ansiMagenta        = "#d33682";
+        c.ansiCyan           = "#2aa198";
+        c.ansiWhite          = "#eee8d5";
+        c.ansiBrightBlack    = "#002b36";
+        c.ansiBrightRed      = "#cb4b16";
+        c.ansiBrightGreen    = "#586e75";
+        c.ansiBrightYellow   = "#657b83";
+        c.ansiBrightBlue     = "#839496";
+        c.ansiBrightMagenta  = "#6c71c4";
+        c.ansiBrightCyan     = "#93a1a1";
+        c.ansiBrightWhite    = "#fdf6e3";
+        return c;
+
+    case ThemePreset::Dracula:
+        c.bgBase           = "#21222c";
+        c.bgSurface        = "#282a36";
+        c.bgElevated       = "#343746";
+        c.bgActive         = "#191a21";
+        c.bgHeaderActive   = "#282a36";
+        c.bgHeaderInactive = "#21222c";
+
+        c.textPrimary      = "#f8f8f2";
+        c.textSecondary    = "#e2e2dc";
+        c.textMuted        = "#6272a4";
+        c.textDim          = "#44475a";
+
+        c.borderDefault    = "#282a36";
+        c.borderHeader     = "#282a36";
+        c.borderActive     = "#bd93f9";
+        c.borderFocus      = "#bd93f9";
+        c.borderSubtle     = "#44475a";
+
+        c.accentBlue       = "#bd93f9";
+        c.accentBlueDark   = "#9872d4";
+        c.accentBlueHover  = "#ff79c6";
+        c.accentBlueLight  = "#8be9fd";
+
+        c.statusGreen      = "#50fa7b";
+        c.statusYellow     = "#f1fa8c";
+        c.statusRed        = "#ff5555";
+        c.statusRedHover   = "#ff6e6e";
+        c.statusRedPressed = "#b03030";
+        c.statusGray       = "#6272a4";
+
+        c.badgeTotpBg      = "#282a36";
+        c.badgeTotpBorder  = "#bd93f9";
+        c.badgeTotpText    = "#f8f8f2";
+
+        c.fontFamily         = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+        c.fontSize           = "12px";
+        c.terminalFontFamily = "Monospace";
+        c.terminalFontSize   = 11;
+        c.borderRadius       = "4px";
+        c.iconTheme          = "auto";
+        c.iconColor          = "#f8f8f2";
+        c.iconColorMuted     = "#6272a4";
+        c.iconColorAccent    = "#bd93f9";
+
+        c.terminalBgColor    = "#282a36";
+        c.terminalFgColor    = "#f8f8f2";
+        c.terminalCursorColor = "#bd93f9";
+        c.terminalSelectionBg = "#44475a80";
+
+        c.ansiBlack          = "#21222c";
+        c.ansiRed            = "#ff5555";
+        c.ansiGreen          = "#50fa7b";
+        c.ansiYellow         = "#f1fa8c";
+        c.ansiBlue           = "#bd93f9";
+        c.ansiMagenta        = "#ff79c6";
+        c.ansiCyan           = "#8be9fd";
+        c.ansiWhite          = "#f8f8f2";
+        c.ansiBrightBlack    = "#6272a4";
+        c.ansiBrightRed      = "#ff6e6e";
+        c.ansiBrightGreen    = "#69ff94";
+        c.ansiBrightYellow   = "#ffffa5";
+        c.ansiBrightBlue     = "#d6acff";
+        c.ansiBrightMagenta  = "#ff92df";
+        c.ansiBrightCyan     = "#a4ffff";
+        c.ansiBrightWhite    = "#ffffff";
         return c;
     }
     return c;
@@ -231,6 +409,10 @@ bool Theme::applyPreset(const QString& presetName) {
         return applyPreset(ThemePreset::NordDark);
     } else if (name == "nord-light" || name == "nordlight") {
         return applyPreset(ThemePreset::NordLight);
+    } else if (name == "solarized-dark" || name == "solarized") {
+        return applyPreset(ThemePreset::SolarizedDark);
+    } else if (name == "dracula") {
+        return applyPreset(ThemePreset::Dracula);
     } else if (name == "niceterm-dark" || name == "dark" || name == "default") {
         return applyPreset(ThemePreset::NiceTermDark);
     }
@@ -238,7 +420,7 @@ bool Theme::applyPreset(const QString& presetName) {
 }
 
 QStringList Theme::availablePresets() {
-    return {"niceterm-dark", "arc-dark", "arc-light", "nord-dark", "nord-light"};
+    return {"niceterm-dark", "arc-dark", "arc-light", "nord-dark", "nord-light", "solarized-dark", "dracula"};
 }
 
 ThemePreset Theme::presetFromString(const QString& name) {
@@ -247,6 +429,8 @@ ThemePreset Theme::presetFromString(const QString& name) {
     if (clean == "arc-light" || clean == "arclight") return ThemePreset::ArcLight;
     if (clean == "nord-dark" || clean == "norddark") return ThemePreset::NordDark;
     if (clean == "nord-light" || clean == "nordlight") return ThemePreset::NordLight;
+    if (clean == "solarized-dark" || clean == "solarized") return ThemePreset::SolarizedDark;
+    if (clean == "dracula") return ThemePreset::Dracula;
     return ThemePreset::NiceTermDark;
 }
 
@@ -256,6 +440,8 @@ QString Theme::presetToString(ThemePreset preset) {
     case ThemePreset::ArcLight: return "arc-light";
     case ThemePreset::NordDark: return "nord-dark";
     case ThemePreset::NordLight: return "nord-light";
+    case ThemePreset::SolarizedDark: return "solarized-dark";
+    case ThemePreset::Dracula: return "dracula";
     case ThemePreset::NiceTermDark:
     default:
         return "niceterm-dark";
@@ -376,21 +562,60 @@ QFont Theme::defaultTerminalFont() {
     return f;
 }
 
-QFont Theme::defaultGuiFont() {
-    QString fam = s_colors.fontFamily.trimmed();
-    if (fam.isEmpty()) {
-        fam = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+QString Theme::resolveGuiFontFamily(const QString& candidateList) {
+    QString raw = candidateList.trimmed().isEmpty() ? s_colors.fontFamily.trimmed() : candidateList.trimmed();
+    if (raw.isEmpty()) {
+        return "SansSerif";
     }
-    int pt = 10;
-    QString szStr = s_colors.fontSize;
+
+    // If it's an explicit single font name (no commas and not a generic CSS keyword), return it directly
+    if (!raw.contains(',') && raw != "-apple-system" && raw != "BlinkMacSystemFont" && raw != "sans-serif") {
+        return raw;
+    }
+
+    // Parse comma-separated candidate list
+    QStringList candidates;
+    for (const QString& part : raw.split(',')) {
+        QString clean = part.trimmed();
+        clean.remove('\'');
+        clean.remove('\"');
+        if (!clean.isEmpty() && clean != "-apple-system" && clean != "BlinkMacSystemFont" && clean != "sans-serif") {
+            candidates.append(clean);
+        }
+    }
+
+    // High quality sans-serif font fallbacks across Linux, Windows, macOS
+    candidates << "Segoe UI" << "Inter" << "Roboto" << "Ubuntu" << "Cantarell"
+               << "Noto Sans" << "Liberation Sans" << "DejaVu Sans" << "Arial" << "Helvetica Neue";
+
+    QFontDatabase db;
+    const QStringList installed = db.families();
+    for (const QString& c : candidates) {
+        if (installed.contains(c, Qt::CaseInsensitive)) {
+            return c;
+        }
+    }
+
+    QFont sysFont = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    if (!sysFont.family().isEmpty()) {
+        return sysFont.family();
+    }
+    return "SansSerif";
+}
+
+QFont Theme::defaultGuiFont() {
+    QString fam = resolveGuiFontFamily(s_colors.fontFamily);
+    QFont f(fam);
+    f.setStyleHint(QFont::SansSerif);
+
+    QString szStr = s_colors.fontSize.trimmed().toLower();
     szStr.remove("px");
     szStr.remove("pt");
     bool ok = false;
     int parsed = szStr.toInt(&ok);
-    if (ok && parsed > 0) {
-        pt = parsed;
-    }
-    QFont f(fam, pt);
+    int pt = (ok && parsed > 0) ? parsed : 10;
+    f.setPointSize(pt);
+
     QString w = s_colors.fontWeight.trimmed().toLower();
     if (w == "bold" || w == "700") {
         f.setWeight(QFont::Bold);
@@ -420,7 +645,11 @@ bool Theme::loadTheme(const QString& filePath) {
             QCoreApplication::applicationDirPath() + "/theme.json",
             QDir::currentPath() + "/theme.json",
             QCoreApplication::applicationDirPath() + "/themes/niceterm-dark.json",
-            QDir::currentPath() + "/themes/niceterm-dark.json"
+            QDir::currentPath() + "/themes/niceterm-dark.json",
+            QCoreApplication::applicationDirPath() + "/../share/niceterm/themes/niceterm-dark.json",
+            QDir::homePath() + "/.local/share/niceterm/themes/niceterm-dark.json",
+            "/usr/local/share/niceterm/themes/niceterm-dark.json",
+            "/usr/share/niceterm/themes/niceterm-dark.json"
         };
         for (const auto& path : candidates) {
             if (QFileInfo::exists(path)) {
@@ -437,7 +666,13 @@ bool Theme::loadTheme(const QString& filePath) {
             QDir::currentPath() + "/themes/" + targetPath + ".json",
             QDir::currentPath() + "/themes/" + targetPath,
             QCoreApplication::applicationDirPath() + "/themes/" + targetPath + ".json",
-            QCoreApplication::applicationDirPath() + "/themes/" + targetPath
+            QCoreApplication::applicationDirPath() + "/themes/" + targetPath,
+            QCoreApplication::applicationDirPath() + "/../share/niceterm/themes/" + targetPath + ".json",
+            QCoreApplication::applicationDirPath() + "/../share/niceterm/themes/" + targetPath,
+            QDir::homePath() + "/.local/share/niceterm/themes/" + targetPath + ".json",
+            QDir::homePath() + "/.local/share/niceterm/themes/" + targetPath,
+            "/usr/local/share/niceterm/themes/" + targetPath + ".json",
+            "/usr/share/niceterm/themes/" + targetPath + ".json"
         };
         for (const auto& path : themedCandidates) {
             if (QFileInfo::exists(path)) {
@@ -537,6 +772,35 @@ bool Theme::loadFromJson(const QJsonObject& json) {
     readString("iconColorMuted", s_colors.iconColorMuted);
     readString("iconColorAccent", s_colors.iconColorAccent);
 
+    // Terminal Viewport, Cursor & Selection
+    readString("terminalBgColor", s_colors.terminalBgColor);
+    readString("terminalFgColor", s_colors.terminalFgColor);
+    readString("terminalCursorColor", s_colors.terminalCursorColor);
+    readString("terminalCursorShape", s_colors.terminalCursorShape);
+    if (json.contains("terminalCursorBlink") && json["terminalCursorBlink"].isBool()) {
+        s_colors.terminalCursorBlink = json["terminalCursorBlink"].toBool();
+    }
+    readString("terminalSelectionBg", s_colors.terminalSelectionBg);
+    readString("terminalSelectionFg", s_colors.terminalSelectionFg);
+
+    // 16 ANSI Palette Colors
+    readString("ansiBlack", s_colors.ansiBlack);
+    readString("ansiRed", s_colors.ansiRed);
+    readString("ansiGreen", s_colors.ansiGreen);
+    readString("ansiYellow", s_colors.ansiYellow);
+    readString("ansiBlue", s_colors.ansiBlue);
+    readString("ansiMagenta", s_colors.ansiMagenta);
+    readString("ansiCyan", s_colors.ansiCyan);
+    readString("ansiWhite", s_colors.ansiWhite);
+    readString("ansiBrightBlack", s_colors.ansiBrightBlack);
+    readString("ansiBrightRed", s_colors.ansiBrightRed);
+    readString("ansiBrightGreen", s_colors.ansiBrightGreen);
+    readString("ansiBrightYellow", s_colors.ansiBrightYellow);
+    readString("ansiBrightBlue", s_colors.ansiBrightBlue);
+    readString("ansiBrightMagenta", s_colors.ansiBrightMagenta);
+    readString("ansiBrightCyan", s_colors.ansiBrightCyan);
+    readString("ansiBrightWhite", s_colors.ansiBrightWhite);
+
     return true;
 }
 
@@ -589,6 +853,33 @@ QJsonObject Theme::toJson() {
     json["iconColor"] = s_colors.iconColor;
     json["iconColorMuted"] = s_colors.iconColorMuted;
     json["iconColorAccent"] = s_colors.iconColorAccent;
+
+    // Terminal Viewport, Cursor & Selection
+    json["terminalBgColor"] = s_colors.terminalBgColor;
+    json["terminalFgColor"] = s_colors.terminalFgColor;
+    json["terminalCursorColor"] = s_colors.terminalCursorColor;
+    json["terminalCursorShape"] = s_colors.terminalCursorShape;
+    json["terminalCursorBlink"] = s_colors.terminalCursorBlink;
+    json["terminalSelectionBg"] = s_colors.terminalSelectionBg;
+    json["terminalSelectionFg"] = s_colors.terminalSelectionFg;
+
+    // 16 ANSI Palette Colors
+    json["ansiBlack"] = s_colors.ansiBlack;
+    json["ansiRed"] = s_colors.ansiRed;
+    json["ansiGreen"] = s_colors.ansiGreen;
+    json["ansiYellow"] = s_colors.ansiYellow;
+    json["ansiBlue"] = s_colors.ansiBlue;
+    json["ansiMagenta"] = s_colors.ansiMagenta;
+    json["ansiCyan"] = s_colors.ansiCyan;
+    json["ansiWhite"] = s_colors.ansiWhite;
+    json["ansiBrightBlack"] = s_colors.ansiBrightBlack;
+    json["ansiBrightRed"] = s_colors.ansiBrightRed;
+    json["ansiBrightGreen"] = s_colors.ansiBrightGreen;
+    json["ansiBrightYellow"] = s_colors.ansiBrightYellow;
+    json["ansiBrightBlue"] = s_colors.ansiBrightBlue;
+    json["ansiBrightMagenta"] = s_colors.ansiBrightMagenta;
+    json["ansiBrightCyan"] = s_colors.ansiBrightCyan;
+    json["ansiBrightWhite"] = s_colors.ansiBrightWhite;
 
     return json;
 }
@@ -1049,6 +1340,67 @@ QString Theme::getDarkStyleSheet() {
             color: #ffffff;
         }
 
+        /* Tables & TableHeaders */
+        QTableWidget, QTableView {
+            background-color: %bgBase%;
+            alternate-background-color: %bgSurface%;
+            color: %textSecondary%;
+            gridline-color: %borderDefault%;
+            border: 1px solid %borderDefault%;
+            border-radius: %borderRadius%;
+            outline: none;
+            font-family: %fontFamily%;
+            font-size: 11px;
+            selection-background-color: %accentBlue%;
+            selection-color: #ffffff;
+        }
+        QTableWidget::item, QTableView::item {
+            padding: 4px 6px;
+            border: none;
+        }
+        QTableWidget::item:hover, QTableView::item:hover {
+            background-color: %bgElevated%;
+        }
+        QTableWidget::item:selected, QTableView::item:selected {
+            background-color: %accentBlue%;
+            color: #ffffff;
+        }
+        QHeaderView {
+            background-color: %bgSurface%;
+            border: none;
+        }
+        QHeaderView::section {
+            background-color: %bgSurface%;
+            color: %textMuted%;
+            border: none;
+            border-right: 1px solid %borderDefault%;
+            border-bottom: 1px solid %borderDefault%;
+            padding: 5px 8px;
+            font-family: %fontFamily%;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        QHeaderView::section:hover {
+            background-color: %bgElevated%;
+            color: %textPrimary%;
+        }
+
+        /* Progress Bars */
+        QProgressBar {
+            background-color: %bgElevated%;
+            color: %textPrimary%;
+            border: 1px solid %borderSubtle%;
+            border-radius: %borderRadius%;
+            text-align: center;
+            font-family: %fontFamily%;
+            font-size: 10px;
+            font-weight: 500;
+        }
+        QProgressBar::chunk {
+            background-color: %accentBlue%;
+            border-radius: %borderRadius%;
+        }
+
         /* LineEdit, TextEdit */
         QLineEdit, QTextEdit, QPlainTextEdit {
             background-color: %bgSurface%;
@@ -1289,6 +1641,112 @@ QString Theme::authDialogOkButtonStyle() {
 
 QString Theme::sessionDialogTotpPreviewStyle(bool isValid) {
     return isValid ? "font-weight: bold; color: #4ade80;" : QString("color: %1;").arg(s_colors.statusRed);
+}
+
+QRgb Theme::ansiColor(int index) {
+    if (index < 0 || index >= 16) {
+        return terminalFgColor().rgb();
+    }
+    QString hex = ansiColorHex(index);
+    if (!hex.isEmpty() && QColor::isValidColor(hex)) {
+        return QColor(hex).rgb();
+    }
+    return terminalFgColor().rgb();
+}
+
+QString Theme::ansiColorHex(int index) {
+    switch (index) {
+        case 0: return s_colors.ansiBlack;
+        case 1: return s_colors.ansiRed;
+        case 2: return s_colors.ansiGreen;
+        case 3: return s_colors.ansiYellow;
+        case 4: return s_colors.ansiBlue;
+        case 5: return s_colors.ansiMagenta;
+        case 6: return s_colors.ansiCyan;
+        case 7: return s_colors.ansiWhite;
+        case 8: return s_colors.ansiBrightBlack;
+        case 9: return s_colors.ansiBrightRed;
+        case 10: return s_colors.ansiBrightGreen;
+        case 11: return s_colors.ansiBrightYellow;
+        case 12: return s_colors.ansiBrightBlue;
+        case 13: return s_colors.ansiBrightMagenta;
+        case 14: return s_colors.ansiBrightCyan;
+        case 15: return s_colors.ansiBrightWhite;
+        default: return s_colors.terminalFgColor;
+    }
+}
+
+QColor Theme::terminalBgColor() {
+    if (!s_colors.terminalBgColor.isEmpty() && QColor::isValidColor(s_colors.terminalBgColor)) {
+        return QColor(s_colors.terminalBgColor);
+    }
+    return isDarkTheme() ? QColor("#121214") : QColor("#ffffff");
+}
+
+QColor Theme::terminalFgColor() {
+    if (!s_colors.terminalFgColor.isEmpty() && QColor::isValidColor(s_colors.terminalFgColor)) {
+        return QColor(s_colors.terminalFgColor);
+    }
+    return isDarkTheme() ? QColor("#d4d4d8") : QColor("#2f343f");
+}
+
+QColor Theme::terminalCursorColor() {
+    if (!s_colors.terminalCursorColor.isEmpty() && QColor::isValidColor(s_colors.terminalCursorColor)) {
+        return QColor(s_colors.terminalCursorColor);
+    }
+    return defaultIconColorAccent();
+}
+
+QColor Theme::terminalSelectionColor() {
+    if (!s_colors.terminalSelectionBg.isEmpty() && QColor::isValidColor(s_colors.terminalSelectionBg)) {
+        return QColor(s_colors.terminalSelectionBg);
+    }
+    return QColor(59, 130, 246, 95);
+}
+
+QString Theme::terminalCursorShape() {
+    QString shape = s_colors.terminalCursorShape.trimmed().toLower();
+    if (shape == "bar" || shape == "ibeam" || shape == "beam") return "Bar";
+    if (shape == "underline" || shape == "line") return "Underline";
+    return "Block";
+}
+
+bool Theme::terminalCursorBlink() {
+    return s_colors.terminalCursorBlink;
+}
+
+void Theme::setTerminalColors(const QString& bg, const QString& fg, const QString& cursor,
+                              const QString& selection, const QString& shape, int blink) {
+    if (!bg.trimmed().isEmpty()) s_colors.terminalBgColor = bg.trimmed();
+    if (!fg.trimmed().isEmpty()) s_colors.terminalFgColor = fg.trimmed();
+    if (!cursor.trimmed().isEmpty()) s_colors.terminalCursorColor = cursor.trimmed();
+    if (!selection.trimmed().isEmpty()) s_colors.terminalSelectionBg = selection.trimmed();
+    if (!shape.trimmed().isEmpty()) s_colors.terminalCursorShape = shape.trimmed();
+    if (blink >= 0) s_colors.terminalCursorBlink = (blink != 0);
+}
+
+void Theme::setAnsiColor(int index, const QString& hexColor) {
+    if (hexColor.trimmed().isEmpty() || !QColor::isValidColor(hexColor.trimmed())) return;
+    QString clean = hexColor.trimmed();
+    switch (index) {
+        case 0: s_colors.ansiBlack = clean; break;
+        case 1: s_colors.ansiRed = clean; break;
+        case 2: s_colors.ansiGreen = clean; break;
+        case 3: s_colors.ansiYellow = clean; break;
+        case 4: s_colors.ansiBlue = clean; break;
+        case 5: s_colors.ansiMagenta = clean; break;
+        case 6: s_colors.ansiCyan = clean; break;
+        case 7: s_colors.ansiWhite = clean; break;
+        case 8: s_colors.ansiBrightBlack = clean; break;
+        case 9: s_colors.ansiBrightRed = clean; break;
+        case 10: s_colors.ansiBrightGreen = clean; break;
+        case 11: s_colors.ansiBrightYellow = clean; break;
+        case 12: s_colors.ansiBrightBlue = clean; break;
+        case 13: s_colors.ansiBrightMagenta = clean; break;
+        case 14: s_colors.ansiBrightCyan = clean; break;
+        case 15: s_colors.ansiBrightWhite = clean; break;
+        default: break;
+    }
 }
 
 } // namespace NiceTerm

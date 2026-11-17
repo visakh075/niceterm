@@ -11,6 +11,8 @@
 
 namespace NiceTerm {
 
+class SftpDockWidget;
+
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
@@ -18,6 +20,7 @@ public:
     ~MainWindow() override = default;
 
 public slots:
+    SftpDockWidget* openSftpSession(const SessionConfig& config, bool asDock = true);
     void onLogActionTriggered();
     void onLoggingConfigTriggered();
     void updateLoggingUiState();
@@ -84,6 +87,8 @@ private:
     QLabel* m_statusSessionLabel = nullptr;
     QLabel* m_statusDimensionsLabel = nullptr;
     QLabel* m_statusLoggingLabel = nullptr;
+
+    QMap<QString, SftpDockWidget*> m_sftpDocks;
 };
 
 } // namespace NiceTerm

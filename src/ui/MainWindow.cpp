@@ -1,9 +1,13 @@
 #include "MainWindow.h"
 #include "Theme.h"
+#include "ThemeSettingsDialog.h"
 #include "IconHelper.h"
 #include "LoggingConfigDialog.h"
 #include "SessionUnlockDialog.h"
 #include "SessionSetupDialog.h"
+#include "SftpBrowserDialog.h"
+#include "SshConfigImportDialog.h"
+#include "WelcomeWidget.h"
 #include "../core/ConfigManager.h"
 #include "../core/AppConfig.h"
 #include "../backend/LocalBackend.h"
@@ -13,6 +17,7 @@
 #include <QStatusBar>
 #include <QMessageBox>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QApplication>
 #include <QAction>
 #include <QKeySequence>
@@ -38,20 +43,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     initSessionConfig();
 
-    auto sessions = ConfigManager::instance().sessions();
-    if (!sessions.isEmpty()) {
-        m_tabManager->createTabWithSession(sessions.first());
-    } else {
-        SessionConfig defaultCfg;
-        defaultCfg.name = "Local Terminal";
-        defaultCfg.protocol = "Local";
-        defaultCfg.localShell = LocalBackend::defaultShell();
-        defaultCfg.workingDirectory = QDir::homePath();
-        defaultCfg.fontFamily = AppConfig::instance().font.terminalFontFamily;
-        defaultCfg.fontSize = AppConfig::instance().font.terminalFontSize;
-        defaultCfg.colorScheme = AppConfig::instance().theme;
-        m_tabManager->createTabWithSession(defaultCfg);
-    }
+    m_tabManager->showWelcomeTab();
 }
 
 void MainWindow::setupUi() {
@@ -60,6 +52,35 @@ void MainWindow::setupUi() {
     setCentralWidget(m_tabManager);
     connect(m_tabManager, &TabManager::activePaneChanged, this, &MainWindow::onActivePaneChanged);
     connect(m_tabManager, &TabManager::loggingStateChanged, this, &MainWindow::updateLoggingUiState);
+    connect(m_tabManager, &TabManager::textCopied, this, [this](const QString& summary) {
+        statusBar()->showMessage(summary, 3500);
+    });
+    connect(m_tabManager, &TabManager::newSessionDialogRequested, this, &MainWindow::onNewTabTriggered);
+    connect(m_tabManager, &TabManager::openSftpRequested, this, [this](const SessionConfig& cfg) {
+        if (!cfg.host.isEmpty() || cfg.protocol == "SSH" || cfg.protocol == "SFTP") {
+            openSftpSession(cfg);
+        } else {
+            auto sessions = ConfigManager::instance().sessions();
+            for (const auto& s : sessions) {
+                if (s.protocol == "SSH" || s.protocol == "SFTP" || !s.host.isEmpty()) {
+                    openSftpSession(s);
+                    return;
+                }
+            }
+            openSftpSession(SessionConfig());
+        }
+    });
+    connect(m_tabManager, &TabManager::importSshConfigRequested, this, [this]() {
+        SshConfigImportDialog dlg(QString(), this);
+        dlg.exec();
+    });
+
+    // Docking Options
+    setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowTabbedDocks | QMainWindow::AllowNestedDocks);
+    setCorner(Qt::TopLeftCorner, Qt::LeftDockWidgetArea);
+    setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+    setCorner(Qt::TopRightCorner, Qt::RightDockWidgetArea);
+    setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
 
     // Left Navigator Dock
     m_navigatorDock = new QDockWidget("SESSIONS", this);
@@ -93,6 +114,13 @@ void MainWindow::setupMenuBar() {
     m_newLocalTabAct->setToolTip("Open New Local Terminal (Ctrl+Alt+T)");
     connect(m_newLocalTabAct, &QAction::triggered, this, &MainWindow::onNewLocalTerminalTriggered);
     fileMenu->addAction(m_newLocalTabAct);
+
+    auto welcomeAct = new QAction(IconHelper::appIcon(), "&Welcome Screen", this);
+    welcomeAct->setToolTip("Open Welcome Screen");
+    connect(welcomeAct, &QAction::triggered, this, [this]() {
+        m_tabManager->showWelcomeTab();
+    });
+    fileMenu->addAction(welcomeAct);
 
     m_closeAct = new QAction(IconHelper::closeIcon(), "&Close Pane / Tab", this);
     m_closeAct->setShortcuts({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W), QKeySequence(Qt::CTRL | Qt::Key_W)});
@@ -164,6 +192,17 @@ void MainWindow::setupMenuBar() {
     addThemeAction("Arc Light", ThemePreset::ArcLight);
     addThemeAction("Nord Dark", ThemePreset::NordDark);
     addThemeAction("Nord Light", ThemePreset::NordLight);
+    addThemeAction("Solarized Dark", ThemePreset::SolarizedDark);
+    addThemeAction("Dracula", ThemePreset::Dracula);
+    themeMenu->addSeparator();
+    auto customizeThemeAct = themeMenu->addAction("Customize Theme & Fonts...", this, [this]() {
+        ThemeSettingsDialog dlg(this);
+        connect(&dlg, &ThemeSettingsDialog::themeApplied, this, &MainWindow::applyCurrentTheme);
+        if (dlg.exec() == QDialog::Accepted) {
+            applyCurrentTheme();
+        }
+    });
+    customizeThemeAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
     themeMenu->addSeparator();
     themeMenu->addAction("Load Custom Theme JSON...", this, [this]() {
         QString file = QFileDialog::getOpenFileName(this, "Select Theme JSON", QString(), "JSON Files (*.json)");
@@ -256,8 +295,51 @@ void MainWindow::setupMenuBar() {
         if (pane) pane->connectSession();
     });
 
+    // Tools Menu
+    auto toolsMenu = menuBar->addMenu("&Tools");
+    toolsMenu->addAction(IconHelper::sftpIcon(), "Open &SFTP File Browser...", this, [this]() {
+        auto pane = m_tabManager ? m_tabManager->activePane() : nullptr;
+        if (pane && (pane->config().protocol == "SSH" || pane->config().protocol == "SFTP" || !pane->config().host.isEmpty())) {
+            openSftpSession(pane->config());
+        } else {
+            auto sessions = ConfigManager::instance().sessions();
+            QStringList sshNames;
+            QList<SessionConfig> sshConfigs;
+            for (const auto& s : sessions) {
+                if (s.protocol == "SSH" || s.protocol == "SFTP" || !s.host.isEmpty()) {
+                    sshNames.append(s.name + " (" + s.host + ")");
+                    sshConfigs.append(s);
+                }
+            }
+            if (!sshConfigs.isEmpty()) {
+                bool ok = false;
+                QString choice = QInputDialog::getItem(this, "Open SFTP File Browser", "Select Remote Session:", sshNames, 0, false, &ok);
+                if (ok && !choice.isEmpty()) {
+                    int idx = sshNames.indexOf(choice);
+                    if (idx >= 0 && idx < sshConfigs.size()) {
+                        openSftpSession(sshConfigs[idx]);
+                    }
+                }
+            } else {
+                QMessageBox::information(this, "SFTP File Browser", "No active or saved SSH sessions available. Please configure an SSH session first.");
+            }
+        }
+    }, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S));
+
+    toolsMenu->addSeparator();
+    toolsMenu->addAction(IconHelper::settingsIcon(), "Theme && Font &Customizer...", this, [this]() {
+        ThemeSettingsDialog dlg(this);
+        connect(&dlg, &ThemeSettingsDialog::themeApplied, this, &MainWindow::applyCurrentTheme);
+        if (dlg.exec() == QDialog::Accepted) {
+            applyCurrentTheme();
+        }
+    }, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
+
     // Help Menu
     auto helpMenu = menuBar->addMenu("&Help");
+    helpMenu->addAction(IconHelper::appIcon(), "&Welcome Screen", this, [this]() {
+        m_tabManager->showWelcomeTab();
+    });
     helpMenu->addAction("&About NiceTerm...", this, &MainWindow::onAboutTriggered);
 }
 
@@ -309,6 +391,25 @@ void MainWindow::setupToolBar() {
 
     // Toggle Navigator
     toolBar->addAction(m_navAct);
+
+    toolBar->addSeparator();
+
+    // SFTP Browser Toolbar Action
+    toolBar->addAction(IconHelper::sftpIcon(), "Open SFTP File Browser (Ctrl+Alt+S)", this, [this]() {
+        auto pane = m_tabManager ? m_tabManager->activePane() : nullptr;
+        if (pane && (pane->config().protocol == "SSH" || pane->config().protocol == "SFTP" || !pane->config().host.isEmpty())) {
+            openSftpSession(pane->config());
+        } else {
+            auto sessions = ConfigManager::instance().sessions();
+            for (const auto& s : sessions) {
+                if (s.protocol == "SSH" || s.protocol == "SFTP" || !s.host.isEmpty()) {
+                    openSftpSession(s);
+                    return;
+                }
+            }
+            QMessageBox::information(this, "SFTP File Browser", "No active or saved SSH sessions available.");
+        }
+    });
 }
 
 void MainWindow::setupStatusBar() {
@@ -368,7 +469,36 @@ void MainWindow::onSplitHorizontalTriggered() {
     m_tabManager->splitActivePane(Qt::Vertical);
 }
 
+SftpDockWidget* MainWindow::openSftpSession(const SessionConfig& config, bool asDock) {
+    Q_UNUSED(asDock);
+    QString key = !config.id.isEmpty() ? config.id : (config.host + ":" + QString::number(config.port > 0 ? config.port : 22));
+    if (m_sftpDocks.contains(key) && m_sftpDocks[key]) {
+        auto dock = m_sftpDocks[key];
+        dock->show();
+        dock->raise();
+        dock->activateWindow();
+        return dock;
+    }
+
+    auto dock = new SftpDockWidget(config, this);
+    m_sftpDocks[key] = dock;
+    connect(dock, &QObject::destroyed, this, [this, key]() {
+        m_sftpDocks.remove(key);
+    });
+
+    addDockWidget(Qt::RightDockWidgetArea, dock);
+    dock->show();
+    dock->raise();
+    dock->activateWindow();
+    return dock;
+}
+
 void MainWindow::onSessionConnectRequested(const SessionConfig& config, ConnectMode mode) {
+    if (config.protocol == "SFTP") {
+        openSftpSession(config);
+        return;
+    }
+
     if (mode == ConnectMode::NewTab || m_tabManager->count() == 0) {
         m_tabManager->createTabWithSession(config);
     } else if (mode == ConnectMode::SplitVertical) {
@@ -503,6 +633,11 @@ void MainWindow::applyCurrentTheme() {
     if (m_saveSessionFileAsAct) m_saveSessionFileAsAct->setIcon(IconHelper::editIcon());
     if (m_sessionSecurityAct) m_sessionSecurityAct->setIcon(IconHelper::sshIcon());
     if (m_navAct) m_navAct->setIcon(IconHelper::sidebarIcon());
+    for (auto dock : m_sftpDocks.values()) {
+        if (dock) {
+            dock->applyTheme();
+        }
+    }
     updateLoggingUiState();
 }
 
