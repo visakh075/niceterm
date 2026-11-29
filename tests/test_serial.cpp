@@ -40,11 +40,11 @@ private slots:
 
 void TestSerial::testVersionMacros() {
     QCOMPARE(NICETERM_VERSION_MAJOR, 1);
-    QCOMPARE(NICETERM_VERSION_MINOR, 1);
+    QCOMPARE(NICETERM_VERSION_MINOR, 2);
     QCOMPARE(NICETERM_VERSION_PATCH, 0);
-    QCOMPARE(QString(NICETERM_VERSION_STRING), QString("1.1.0"));
+    QCOMPARE(QString(NICETERM_VERSION_STRING), QString("1.2.0"));
     QVERIFY(!QString(NICETERM_GIT_HASH).isEmpty());
-    QVERIFY(QString(NICETERM_FULL_VERSION_STRING).startsWith("1.1.0"));
+    QVERIFY(QString(NICETERM_FULL_VERSION_STRING).startsWith("1.2.0"));
 }
 
 void TestSerial::testSessionConfigSerialSerialization() {

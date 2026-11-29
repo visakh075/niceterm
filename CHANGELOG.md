@@ -2,6 +2,29 @@
 
 All notable changes to NiceTerm are documented in this file.
 
+## [1.2.0] - 2026-11-29
+
+### Added
+- **Dockable SFTP File Manager**:
+  - Integrated SFTP browser dock with directory navigation, uploads, downloads, and remote file operations.
+  - Built-in transfer queue with pause/resume support.
+- **Welcome Screen**:
+  - Added Welcome Screen widget on startup instead of auto-connecting, displaying quick actions and saved sessions.
+  - Full dynamic theme support across Welcome Screen cards, headers, and action buttons.
+- **UI & Terminal Theming System**:
+  - Complete UI and terminal theme customization with built-in dark/light presets (`niceterm-dark`, `arc-dark`, `arc-light`, `nord-dark`, `nord-light`, `solarized-dark`).
+  - Full 16-color ANSI palette customization and unified Preferences dialog consolidating application and theme settings.
+  - Automatic discovery and migration of legacy theme paths to `~/.niceterm`.
+- **Cross-Platform Packaging (`qt-buildkit`)**:
+  - Added `qt-buildkit` CMake presets, packaging scripts, and CI pipeline configuration.
+
+### Fixed
+- Ensured theme and preferences persistence across restarts.
+- Removed SFTP actions from Serial sessions where SFTP is not applicable.
+- Scaled and constrained tooltip fonts to a compact 11px size.
+
+---
+
 ## [1.1.0] - 2026-11-03
 
 ### Added
