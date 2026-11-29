@@ -8,6 +8,7 @@
 #include "../src/ui/IconHelper.h"
 #include "../src/ui/SessionNavigator.h"
 #include "../src/ui/TabManager.h"
+#include "../src/ui/WelcomeWidget.h"
 
 using namespace NiceTerm;
 
@@ -416,6 +417,34 @@ private slots:
         QCOMPARE(Theme::terminalBgColor(), QColor("#282a36"));
         QCOMPARE(Theme::terminalFgColor(), QColor("#f8f8f2"));
         QCOMPARE(Theme::ansiColorHex(1), QString("#ff5555"));
+    }
+
+    void testWelcomeWidgetTheming() {
+        Theme::resetToDefault();
+        WelcomeWidget welcome;
+        // Verify default dark background is applied
+        QVERIFY(welcome.styleSheet().contains(Theme::colors().bgBase));
+
+        // Switch to Arc Light theme
+        Theme::applyPreset("arc-light");
+        QVERIFY(!Theme::isDarkTheme());
+
+        welcome.applyTheme();
+        // Verify WelcomeWidget updated to light theme background and textPrimary
+        QVERIFY(welcome.styleSheet().contains(Theme::colors().bgBase));
+        QCOMPARE(Theme::colors().bgBase, QString("#f5f6f7"));
+
+        // Switch to Nord Dark theme and verify TabManager propagates theme to WelcomeWidget
+        Theme::applyPreset("nord-dark");
+        TabManager tm;
+        auto w = tm.showWelcomeTab();
+        QVERIFY(w != nullptr);
+        QVERIFY(w->styleSheet().contains(Theme::colors().bgBase));
+
+        Theme::applyPreset("solarized-dark");
+        tm.applyTheme();
+        QVERIFY(w->styleSheet().contains(Theme::colors().bgBase));
+        QCOMPARE(Theme::colors().bgBase, QString("#002b36"));
     }
 };
 

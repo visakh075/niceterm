@@ -11,6 +11,9 @@ class QLabel;
 class QVBoxLayout;
 class QHBoxLayout;
 class QGridLayout;
+class QScrollArea;
+class QToolButton;
+class QFrame;
 
 namespace NiceTerm {
 
@@ -22,6 +25,7 @@ public:
 
 public slots:
     void reloadSessions();
+    void applyTheme();
 
 signals:
     void connectLocalRequested();
@@ -40,13 +44,41 @@ private:
     QWidget* createSavedSessionsSection();
     QWidget* createShortcutsSection();
 
-    QWidget* createActionCard(const QIcon& icon, const QString& title, const QString& desc,
-                             const QString& shortcut, std::function<void()> onClick);
+    struct ActionCardItem {
+        QFrame* card = nullptr;
+        QLabel* iconLabel = nullptr;
+        QLabel* titleLabel = nullptr;
+        QLabel* descLabel = nullptr;
+        QLabel* shortcutBadge = nullptr;
+        std::function<QIcon()> iconGetter;
+    };
+
+    ActionCardItem createActionCard(std::function<QIcon()> iconGetter, const QString& title, const QString& desc,
+                                   const QString& shortcut, std::function<void()> onClick);
 
     QWidget* createSessionCard(const SessionConfig& config);
 
-    QVBoxLayout* m_sessionsLayout = nullptr;
+    QScrollArea* m_scrollArea = nullptr;
+    QWidget* m_scrollContent = nullptr;
+    QLabel* m_appIconLabel = nullptr;
+    QLabel* m_titleLabel = nullptr;
+    QLabel* m_subLabel = nullptr;
+
+    QLabel* m_quickStartLabel = nullptr;
+    QList<ActionCardItem> m_actionCards;
+
+    QLabel* m_savedSessionsLabel = nullptr;
     QLabel* m_sessionCountLabel = nullptr;
+    QToolButton* m_newSessionBtn = nullptr;
+    QVBoxLayout* m_sessionsLayout = nullptr;
+
+    QFrame* m_shortcutsSection = nullptr;
+    struct ShortcutHint {
+        QWidget* container = nullptr;
+        QLabel* keyLabel = nullptr;
+        QLabel* actionLabel = nullptr;
+    };
+    QList<ShortcutHint> m_shortcutHints;
 };
 
 } // namespace NiceTerm

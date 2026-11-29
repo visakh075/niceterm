@@ -460,6 +460,10 @@ void TabManager::applyTheme() {
             container->applyTheme();
             updateTabHeader(i);
         }
+        auto welcome = qobject_cast<WelcomeWidget*>(widget(i));
+        if (welcome) {
+            welcome->applyTheme();
+        }
     }
     tabBar()->style()->unpolish(tabBar());
     tabBar()->style()->polish(tabBar());
