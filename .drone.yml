@@ -1,5 +1,5 @@
 # Drone CI Pipeline for NiceTerm (Qt 6)
-# Generated using qt-buildkit
+# Uses stock public base images so no custom registry or local image cache is required.
 
 kind: pipeline
 type: docker
@@ -8,17 +8,30 @@ name: niceterm-build-test-release
 steps:
   # 1. Linux Qt 6 build, test suite execution, and tarball packaging
   - name: linux-build-test-package
-    image: visakh/qt6-linux-builder:latest
-    pull: if-not-exists
+    image: debian:trixie-slim
+    environment:
+      DEBIAN_FRONTEND: noninteractive
+      QT_QPA_PLATFORM: offscreen
     commands:
+      - apt-get update && apt-get install -y --no-install-recommends
+          build-essential cmake ninja-build git python3 python3-minimal pkg-config
+          libssl-dev qt6-base-dev qt6-base-dev-tools qt6-svg-dev qt6-serialport-dev
+          qt6-tools-dev libqt6core5compat6-dev xvfb desktop-file-utils
+      - python3 buildkit/scripts/qtbuild.py build --preset linux-release
       - python3 buildkit/scripts/qtbuild.py test --preset linux-release
       - python3 buildkit/scripts/qtbuild.py package --preset linux-release
 
   # 2. Windows MinGW-w64 Qt 6 cross-compilation, DLL isolation, and NSIS installer
   - name: windows-cross-package
-    image: visakh/qt6-win-mingw-builder:latest
-    pull: if-not-exists
+    image: fedora:42
+    environment:
+      MINGW_PREFIX: /usr/x86_64-w64-mingw32/sys-root/mingw
     commands:
+      - dnf install -y
+          cmake make ninja-build git python3
+          mingw64-gcc-c++ mingw64-binutils mingw64-cmake
+          mingw64-qt6-qtbase mingw64-qt6-qtsvg mingw64-qt6-qtserialport
+          mingw64-qt6-qttools mingw64-openssl mingw64-nsis mingw32-nsis
       - python3 buildkit/scripts/qtbuild.py package --preset win-cross-release
 
   # 3. Generate SHA-256 checksums for all release artifacts
@@ -34,7 +47,7 @@ steps:
   - name: publish-release
     image: plugins/gitea-release
     settings:
-      base_url: https://git.visakh075.com
+      base_url: https://gitea.visakh075.com
       api_key:
         from_secret: gitea_token
       files:
