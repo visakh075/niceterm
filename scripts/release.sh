@@ -22,6 +22,8 @@ echo "================================================================="
 echo " NiceTerm Full Release Builder (Linux + Windows)"
 echo "================================================================="
 
+rm -rf releases/NiceTerm-* releases/SHA256SUMS.txt releases/*.sha256
+
 echo "=== 1. Building, Testing, and Packaging Linux Release ==="
 if [[ "$NATIVE_LINUX" == "false" ]] && command -v docker >/dev/null 2>&1; then
     if [[ "$BUILD_IMAGES" == "true" || -z "$(docker images -q "$LINUX_IMAGE" 2>/dev/null)" ]]; then

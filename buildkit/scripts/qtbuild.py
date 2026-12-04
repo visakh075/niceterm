@@ -47,6 +47,23 @@ def load_qtapp_metadata(root_dir):
     meta.setdefault("qt_plugins", ["platforms/qwindows.dll"])
     meta.setdefault("desktop_categories", "Utility;")
     meta.setdefault("desktop_keywords", "")
+
+    # Prefer exact Git / Drone tag version when building a tagged release (e.g. v1.2.1 -> 1.2.1)
+    tag = os.environ.get("DRONE_TAG", "").strip()
+    if not tag:
+        try:
+            tag = subprocess.check_output(
+                ["git", "describe", "--tags", "--exact-match", "HEAD"],
+                cwd=root_dir, stderr=subprocess.DEVNULL, text=True
+            ).strip()
+        except Exception:
+            tag = ""
+    if tag:
+        import re
+        m = re.match(r"^v?(\d+\.\d+\.\d+)$", tag)
+        if m:
+            meta["version"] = m.group(1)
+
     return meta
 
 def render_template(template_path, substitutions, output_path):

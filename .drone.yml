@@ -52,8 +52,6 @@ steps:
         from_secret: gitea_token
       files:
         - releases/*
-      checksum:
-        - sha256
     when:
       event:
         - tag
