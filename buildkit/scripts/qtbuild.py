@@ -118,7 +118,7 @@ def cmd_configure(args, meta, root_dir):
     """Run cmake --preset."""
     preset = args.preset or detect_default_preset(args.target)
     cmd = ["cmake", "--preset", preset]
-    if args.cmake_args:
+    if getattr(args, "cmake_args", None):
         cmd.extend(args.cmake_args)
     run_command(cmd, cwd=root_dir)
 
@@ -299,7 +299,11 @@ def cmd_package(args, meta, root_dir):
             print(f"[qtbuild] Compiling NSIS Installer: {app_name}-Setup-{version}.exe...")
             nsis_cmd = [makensis, f"-DPRODUCT_VERSION={version}", nsi_script]
             run_command(nsis_cmd, cwd=releases_dir)
-            installer_path = os.path.join(releases_dir, f"{app_name}-Setup-{version}.exe")
+            installer_name = f"{app_name}-Setup-{version}.exe"
+            installer_path = os.path.join(releases_dir, installer_name)
+            nsi_dir_installer = os.path.join(os.path.dirname(nsi_script), installer_name)
+            if not os.path.exists(installer_path) and os.path.exists(nsi_dir_installer):
+                shutil.move(nsi_dir_installer, installer_path)
             if os.path.exists(installer_path):
                 ins_size = os.path.getsize(installer_path) / (1024 * 1024)
                 print(f"[qtbuild] Created: {os.path.basename(installer_path)} ({ins_size:.2f} MB)")

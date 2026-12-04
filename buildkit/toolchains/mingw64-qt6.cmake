@@ -23,7 +23,6 @@ elseif(IS_DIRECTORY "/usr/x86_64-w64-mingw32")
 endif()
 
 if(DEFINED MINGW_SYSROOT)
-    set(CMAKE_SYSROOT "${MINGW_SYSROOT}")
     set(CMAKE_FIND_ROOT_PATH "${MINGW_SYSROOT}")
     
     # Help CMake locate Qt6 and OpenSSL within the MinGW sysroot

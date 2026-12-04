@@ -1,5 +1,6 @@
 #include <QCoreApplication>
 #include <QTest>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include "../src/terminal/VtParser.h"
 

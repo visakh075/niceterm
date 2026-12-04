@@ -231,7 +231,7 @@ void TilingContainer::detachPane(TerminalPane* pane) {
     if (m_activePane == pane) {
         m_activePane = nullptr;
         if (!m_panes.isEmpty()) {
-            int newIdx = std::clamp(idx, 0, m_panes.size() - 1);
+            int newIdx = std::clamp(idx, 0, static_cast<int>(m_panes.size()) - 1);
             setActivePane(m_panes[newIdx]);
         }
     }
@@ -259,7 +259,7 @@ void TilingContainer::removePane(TerminalPane* pane) {
     if (m_activePane == pane) {
         m_activePane = nullptr;
         if (!m_panes.isEmpty()) {
-            int newIdx = std::clamp(idx, 0, m_panes.size() - 1);
+            int newIdx = std::clamp(idx, 0, static_cast<int>(m_panes.size()) - 1);
             setActivePane(m_panes[newIdx]);
         }
     }
