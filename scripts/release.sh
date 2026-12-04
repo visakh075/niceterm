@@ -4,23 +4,43 @@ set -e
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+LINUX_IMAGE="niceterm-linux-builder"
+LINUX_DOCKERFILE="buildkit/docker/Dockerfile.linux-qt6"
 WIN_IMAGE="niceterm-win-builder"
 WIN_DOCKERFILE="buildkit/docker/Dockerfile.win-mingw-qt6"
-LINUX_PRESET="${LINUX_PRESET:-linux-make-release}"
+
+BUILD_IMAGES=false
+NATIVE_LINUX=false
+for arg in "$@"; do
+    case "$arg" in
+        --build-image|--build-images) BUILD_IMAGES=true ;;
+        --native-linux) NATIVE_LINUX=true ;;
+    esac
+done
 
 echo "================================================================="
 echo " NiceTerm Full Release Builder (Linux + Windows)"
 echo "================================================================="
 
-echo "=== 1. Building and Testing Linux Release (${LINUX_PRESET}) ==="
-python3 buildkit/scripts/qtbuild.py test --preset "$LINUX_PRESET"
-python3 buildkit/scripts/qtbuild.py package --preset "$LINUX_PRESET"
+echo "=== 1. Building, Testing, and Packaging Linux Release ==="
+if [[ "$NATIVE_LINUX" == "false" ]] && command -v docker >/dev/null 2>&1; then
+    if [[ "$BUILD_IMAGES" == "true" || -z "$(docker images -q "$LINUX_IMAGE" 2>/dev/null)" ]]; then
+        echo "Building Linux Qt 6 Docker image ($LINUX_IMAGE)..."
+        docker build -t "$LINUX_IMAGE" -f "$LINUX_DOCKERFILE" "$ROOT_DIR"
+    fi
+    docker run --rm -u "$(id -u):$(id -g)" -v "${ROOT_DIR}:/workspace" "$LINUX_IMAGE" \
+        bash -c "python3 buildkit/scripts/qtbuild.py build --preset linux-release && python3 buildkit/scripts/qtbuild.py test --preset linux-release && python3 buildkit/scripts/qtbuild.py package --preset linux-release"
+else
+    LINUX_PRESET="${LINUX_PRESET:-linux-make-release}"
+    python3 buildkit/scripts/qtbuild.py test --preset "$LINUX_PRESET"
+    python3 buildkit/scripts/qtbuild.py package --preset "$LINUX_PRESET"
+fi
 
-echo "=== 2. Building Windows Release (MinGW-w64 Qt 6) ==="
+echo "=== 2. Cross-Compiling and Packaging Windows Release (MinGW-w64 Qt 6) ==="
 if command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
     python3 buildkit/scripts/qtbuild.py package --preset win-cross-release
 elif command -v docker >/dev/null 2>&1; then
-    if [[ "$1" == "--build-image" || -z "$(docker images -q "$WIN_IMAGE" 2>/dev/null)" ]]; then
+    if [[ "$BUILD_IMAGES" == "true" || -z "$(docker images -q "$WIN_IMAGE" 2>/dev/null)" ]]; then
         echo "Building Windows cross-compile Docker image ($WIN_IMAGE)..."
         docker build -t "$WIN_IMAGE" -f "$WIN_DOCKERFILE" "$ROOT_DIR"
     fi

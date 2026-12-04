@@ -364,7 +364,11 @@ private slots:
     }
 
     void testThemeExampleFileWithFontConfig() {
-        QString examplePath = "/home/hermit/codebase/niceterm/theme.json.example";
+        QString examplePath = QFINDTESTDATA("theme.json.example");
+        if (examplePath.isEmpty()) {
+            examplePath = QFINDTESTDATA("../theme.json.example");
+        }
+        QVERIFY(!examplePath.isEmpty());
         QVERIFY(QFile::exists(examplePath));
 
         Theme::resetToDefault();

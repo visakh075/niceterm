@@ -6,39 +6,31 @@ type: docker
 name: niceterm-build-test-release
 
 steps:
-  # 1. Initialize submodules if not cloned automatically by runner
-  - name: submodules
-    image: alpine/git:latest
-    commands:
-      - git submodule update --init --recursive
-
-  # 2. Linux native build, test suite execution, and tarball packaging
+  # 1. Linux Qt 6 build, test suite execution, and tarball packaging
   - name: linux-build-test-package
     image: visakh/qt6-linux-builder:latest
     pull: if-not-exists
     commands:
-      - python3 buildkit/scripts/qtbuild.py build --preset linux-release
       - python3 buildkit/scripts/qtbuild.py test --preset linux-release
-      - python3 buildkit/scripts/qtbuild.py package --target linux
+      - python3 buildkit/scripts/qtbuild.py package --preset linux-release
 
-  # 3. Windows cross-compilation, minimal DLL isolation, and NSIS installer
+  # 2. Windows MinGW-w64 Qt 6 cross-compilation, DLL isolation, and NSIS installer
   - name: windows-cross-package
     image: visakh/qt6-win-mingw-builder:latest
     pull: if-not-exists
     commands:
-      - python3 buildkit/scripts/qtbuild.py build --preset win-cross-release
-      - python3 buildkit/scripts/qtbuild.py package --target windows-cross
+      - python3 buildkit/scripts/qtbuild.py package --preset win-cross-release
 
-  # 4. Generate SHA-256 checksums for all release artifacts
+  # 3. Generate SHA-256 checksums for all release artifacts
   - name: checksums
     image: alpine:latest
     commands:
       - mkdir -p releases
       - cd releases
-      - sha256sum *.* | grep -v "SHA256SUMS.txt" > SHA256SUMS.txt || true
+      - sha256sum NiceTerm-* > SHA256SUMS.txt
       - cat SHA256SUMS.txt
 
-  # 5. Publish release artifacts to Forgejo / Gitea Releases upon Git tag
+  # 4. Publish release artifacts to Forgejo / Gitea Releases upon Git tag
   - name: publish-release
     image: plugins/gitea-release
     settings:

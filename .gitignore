@@ -1,7 +1,13 @@
 .niceterm
-build
-build-win
-dist
+build/
+build-win/
+dist/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
 *.exe
+*.zip
+*.tar.gz
+*.nsi
 release-*/
 releases/
