@@ -172,7 +172,12 @@ SftpDockTitleBar::SftpDockTitleBar(QDockWidget* dock, const QString& title, QWid
     m_floatBtn->setCursor(Qt::PointingHandCursor);
     connect(m_floatBtn, &QToolButton::clicked, this, [this]() {
         if (m_dock) {
-            m_dock->setFloating(!m_dock->isFloating());
+            QPointer<QDockWidget> dock = m_dock;
+            QTimer::singleShot(0, dock.data(), [dock]() {
+                if (dock) {
+                    dock->setFloating(!dock->isFloating());
+                }
+            });
         }
     });
     layout->addWidget(m_floatBtn);
@@ -186,7 +191,12 @@ SftpDockTitleBar::SftpDockTitleBar(QDockWidget* dock, const QString& title, QWid
     m_closeBtn->setCursor(Qt::PointingHandCursor);
     connect(m_closeBtn, &QToolButton::clicked, this, [this]() {
         if (m_dock) {
-            m_dock->close();
+            QPointer<QDockWidget> dock = m_dock;
+            QTimer::singleShot(0, dock.data(), [dock]() {
+                if (dock) {
+                    dock->close();
+                }
+            });
         }
     });
     layout->addWidget(m_closeBtn);
@@ -209,7 +219,12 @@ void SftpDockTitleBar::mousePressEvent(QMouseEvent* event) {
 
 void SftpDockTitleBar::mouseDoubleClickEvent(QMouseEvent* event) {
     if (m_dock) {
-        m_dock->setFloating(!m_dock->isFloating());
+        QPointer<QDockWidget> dock = m_dock;
+        QTimer::singleShot(0, dock.data(), [dock]() {
+            if (dock) {
+                dock->setFloating(!dock->isFloating());
+            }
+        });
     }
     event->accept();
 }

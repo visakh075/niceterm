@@ -5,6 +5,7 @@
 #include "ui/Theme.h"
 #include "ui/IconHelper.h"
 #include "core/AppConfig.h"
+#include "core/AppLogger.h"
 #include "Version.h"
 
 int main(int argc, char* argv[]) {
@@ -27,6 +28,7 @@ int main(int argc, char* argv[]) {
 
     // Initialize central AppConfig from ~/.niceterm/app_config.json
     NiceTerm::AppConfig::instance().load();
+    NiceTerm::AppLogger::install();
 
     // 1. Try loading persistent theme settings from theme.json (contains user-customized palette, geometry, and fonts)
     bool themeLoaded = NiceTerm::Theme::loadTheme();

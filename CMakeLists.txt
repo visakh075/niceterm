@@ -17,6 +17,8 @@ find_package(OpenSSL REQUIRED)
 set(NICETERM_SOURCES
     src/core/AppConfig.h
     src/core/AppConfig.cpp
+    src/core/AppLogger.h
+    src/core/AppLogger.cpp
     src/core/CryptoHelper.h
     src/core/CryptoHelper.cpp
     src/core/SessionConfig.h

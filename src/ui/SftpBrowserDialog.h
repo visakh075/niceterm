@@ -3,6 +3,7 @@
 
 #include <QDialog>
 #include <QDockWidget>
+#include <QPointer>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QLineEdit>
@@ -180,7 +181,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
-    QDockWidget* m_dock = nullptr;
+    QPointer<QDockWidget> m_dock;
     QLabel* m_titleLabel = nullptr;
     QToolButton* m_floatBtn = nullptr;
     QToolButton* m_closeBtn = nullptr;
@@ -191,13 +192,13 @@ class SftpDockWidget : public QDockWidget {
 public:
     explicit SftpDockWidget(const SessionConfig& config, QWidget* parent = nullptr);
 
-    SftpBrowserWidget* browserWidget() const { return m_browserWidget; }
+    SftpBrowserWidget* browserWidget() const { return m_browserWidget.data(); }
     const SessionConfig& config() const { return m_config; }
     void applyTheme();
 
 private:
     SessionConfig m_config;
-    SftpBrowserWidget* m_browserWidget = nullptr;
+    QPointer<SftpBrowserWidget> m_browserWidget;
 };
 
 class SftpBrowserDialog : public QDialog {

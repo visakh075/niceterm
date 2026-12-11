@@ -3,6 +3,7 @@
 
 #include <QMainWindow>
 #include <QDockWidget>
+#include <QPointer>
 #include <QLabel>
 #include <QToolButton>
 #include "TabManager.h"
@@ -91,7 +92,7 @@ private:
     QLabel* m_statusDimensionsLabel = nullptr;
     QLabel* m_statusLoggingLabel = nullptr;
 
-    QMap<QString, SftpDockWidget*> m_sftpDocks;
+    QMap<QString, QPointer<SftpDockWidget>> m_sftpDocks;
 };
 
 } // namespace NiceTerm
