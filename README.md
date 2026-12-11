@@ -97,3 +97,7 @@ cmake --build build --config Release
 ctest --test-dir build --output-on-failure
 ```
 
+## License
+
+NiceTerm is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for the full license text.
+
