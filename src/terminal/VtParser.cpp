@@ -24,13 +24,37 @@ TerminalLine VtParser::createEmptyLine() const {
 }
 
 void VtParser::setColorScheme(const QString& schemeName) {
+    QRgb oldDefaultFg = m_defaultCell.fgColor;
+    QRgb oldDefaultBg = m_defaultCell.bgColor;
+
     m_colorScheme = schemeName;
     m_defaultCell.codepoint = ' ';
     m_defaultCell.fgColor = AnsiPalette::getDefaultFg(schemeName);
     m_defaultCell.bgColor = AnsiPalette::getDefaultBg(schemeName);
     m_defaultCell.attributes = Attr_None;
 
-    m_currentCell = m_defaultCell;
+    if (m_currentCell.fgColor == oldDefaultFg) {
+        m_currentCell.fgColor = m_defaultCell.fgColor;
+    }
+    if (m_currentCell.bgColor == oldDefaultBg) {
+        m_currentCell.bgColor = m_defaultCell.bgColor;
+    }
+
+    auto remapLines = [&](auto& lines) {
+        for (auto& line : lines) {
+            for (auto& cell : line) {
+                if (cell.fgColor == oldDefaultFg) {
+                    cell.fgColor = m_defaultCell.fgColor;
+                }
+                if (cell.bgColor == oldDefaultBg) {
+                    cell.bgColor = m_defaultCell.bgColor;
+                }
+            }
+        }
+    };
+    remapLines(m_screen);
+    remapLines(m_altScreen);
+    remapLines(m_scrollback);
 }
 
 void VtParser::resize(int rows, int cols) {
