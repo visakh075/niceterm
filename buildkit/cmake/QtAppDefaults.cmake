@@ -80,7 +80,7 @@ macro(qtapp_init)
 
     string(TOUPPER "${QTAPP_ID}" QTAPP_ID_UPPER)
 
-    # Prefer exact Git / Drone tag version when building a tagged release (e.g. v1.2.1 -> 1.2.1)
+    # Prefer exact Git / Drone tag version, falling back to latest reachable tag (e.g. v1.2.3 -> 1.2.3)
     set(_QTAPP_TAG_VERSION "")
     if(DEFINED ENV{DRONE_TAG} AND NOT "$ENV{DRONE_TAG}" STREQUAL "")
         set(_QTAPP_TAG_VERSION "$ENV{DRONE_TAG}")
@@ -92,6 +92,15 @@ macro(qtapp_init)
             OUTPUT_STRIP_TRAILING_WHITESPACE
             ERROR_QUIET
         )
+        if(NOT _QTAPP_TAG_VERSION)
+            execute_process(
+                COMMAND git describe --tags --abbrev=0
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                OUTPUT_VARIABLE _QTAPP_TAG_VERSION
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET
+            )
+        endif()
     endif()
     if(_QTAPP_TAG_VERSION MATCHES "^v?([0-9]+\\.[0-9]+\\.[0-9]+)$")
         set(QTAPP_VERSION "${CMAKE_MATCH_1}")

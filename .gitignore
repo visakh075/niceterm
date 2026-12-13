@@ -11,3 +11,5 @@ cmake_install.cmake
 *.nsi
 release-*/
 releases/
+__pycache__/
+*.pyc

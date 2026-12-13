@@ -48,16 +48,21 @@ def load_qtapp_metadata(root_dir):
     meta.setdefault("desktop_categories", "Utility;")
     meta.setdefault("desktop_keywords", "")
 
-    # Prefer exact Git / Drone tag version when building a tagged release (e.g. v1.2.1 -> 1.2.1)
+    # Prefer exact Git / Drone tag version, falling back to latest reachable tag (e.g. v1.2.3 -> 1.2.3)
     tag = os.environ.get("DRONE_TAG", "").strip()
     if not tag:
-        try:
-            tag = subprocess.check_output(
-                ["git", "describe", "--tags", "--exact-match", "HEAD"],
-                cwd=root_dir, stderr=subprocess.DEVNULL, text=True
-            ).strip()
-        except Exception:
-            tag = ""
+        for git_cmd in (
+            ["git", "describe", "--tags", "--exact-match", "HEAD"],
+            ["git", "describe", "--tags", "--abbrev=0"],
+        ):
+            try:
+                tag = subprocess.check_output(
+                    git_cmd, cwd=root_dir, stderr=subprocess.DEVNULL, text=True
+                ).strip()
+                if tag:
+                    break
+            except Exception:
+                tag = ""
     if tag:
         import re
         m = re.match(r"^v?(\d+\.\d+\.\d+)$", tag)

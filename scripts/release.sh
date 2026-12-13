@@ -18,8 +18,14 @@ for arg in "$@"; do
     esac
 done
 
+LATEST_TAG="${DRONE_TAG:-$(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null || git tag -l "v*" --sort=-v:refname | head -n 1)}"
+if [ -n "$LATEST_TAG" ]; then
+    export DRONE_TAG="$LATEST_TAG"
+fi
+
 echo "================================================================="
 echo " NiceTerm Full Release Builder (Linux + Windows)"
+echo " Release Tag: ${DRONE_TAG:-<from qtapp.json>}"
 echo "================================================================="
 
 rm -rf releases/NiceTerm-* releases/SHA256SUMS.txt releases/*.sha256
@@ -30,24 +36,26 @@ if [[ "$NATIVE_LINUX" == "false" ]] && command -v docker >/dev/null 2>&1; then
         echo "Building Linux Qt 6 Docker image ($LINUX_IMAGE)..."
         docker build -t "$LINUX_IMAGE" -f "$LINUX_DOCKERFILE" "$ROOT_DIR"
     fi
-    docker run --rm -u "$(id -u):$(id -g)" -v "${ROOT_DIR}:/workspace" "$LINUX_IMAGE" \
-        bash -c "python3 buildkit/scripts/qtbuild.py build --preset linux-release && python3 buildkit/scripts/qtbuild.py test --preset linux-release && python3 buildkit/scripts/qtbuild.py package --preset linux-release"
+    docker run --rm -u "$(id -u):$(id -g)" -e DRONE_TAG="${DRONE_TAG}" -v "${ROOT_DIR}:/workspace" "$LINUX_IMAGE" \
+        bash -c "python3 buildkit/scripts/qtbuild.py configure --preset linux-release && python3 buildkit/scripts/qtbuild.py build --preset linux-release && python3 buildkit/scripts/qtbuild.py test --preset linux-release && python3 buildkit/scripts/qtbuild.py package --preset linux-release"
 else
     LINUX_PRESET="${LINUX_PRESET:-linux-make-release}"
+    python3 buildkit/scripts/qtbuild.py configure --preset "$LINUX_PRESET"
     python3 buildkit/scripts/qtbuild.py test --preset "$LINUX_PRESET"
     python3 buildkit/scripts/qtbuild.py package --preset "$LINUX_PRESET"
 fi
 
 echo "=== 2. Cross-Compiling and Packaging Windows Release (MinGW-w64 Qt 6) ==="
 if command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
+    python3 buildkit/scripts/qtbuild.py configure --preset win-cross-release
     python3 buildkit/scripts/qtbuild.py package --preset win-cross-release
 elif command -v docker >/dev/null 2>&1; then
     if [[ "$BUILD_IMAGES" == "true" || -z "$(docker images -q "$WIN_IMAGE" 2>/dev/null)" ]]; then
         echo "Building Windows cross-compile Docker image ($WIN_IMAGE)..."
         docker build -t "$WIN_IMAGE" -f "$WIN_DOCKERFILE" "$ROOT_DIR"
     fi
-    docker run --rm -u "$(id -u):$(id -g)" -v "${ROOT_DIR}:/workspace" "$WIN_IMAGE" \
-        python3 buildkit/scripts/qtbuild.py package --preset win-cross-release
+    docker run --rm -u "$(id -u):$(id -g)" -e DRONE_TAG="${DRONE_TAG}" -v "${ROOT_DIR}:/workspace" "$WIN_IMAGE" \
+        bash -c "python3 buildkit/scripts/qtbuild.py configure --preset win-cross-release && python3 buildkit/scripts/qtbuild.py package --preset win-cross-release"
 else
     echo "Error: Neither x86_64-w64-mingw32-g++ nor docker is available to build Windows executables." >&2
     exit 1
