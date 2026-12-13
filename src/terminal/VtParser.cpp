@@ -67,14 +67,14 @@ void VtParser::resize(int rows, int cols) {
     m_bottomMargin = m_rows - 1;
 
     auto resizeBuffer = [this](QVector<TerminalLine>& buffer) {
+        int oldRows = buffer.size();
         buffer.resize(m_rows);
         for (int i = 0; i < m_rows; ++i) {
-            if (buffer[i].size() != m_cols) {
+            int oldCols = (i < oldRows) ? buffer[i].size() : 0;
+            if (oldCols != m_cols) {
                 buffer[i].resize(m_cols);
-                for (int c = 0; c < m_cols; ++c) {
-                    if (buffer[i][c].codepoint == 0) {
-                        buffer[i][c] = m_defaultCell;
-                    }
+                for (int c = oldCols; c < m_cols; ++c) {
+                    buffer[i][c] = m_defaultCell;
                 }
             }
         }
