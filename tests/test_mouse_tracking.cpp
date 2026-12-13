@@ -282,6 +282,37 @@ private slots:
         QCOMPARE(spy.count(), 1);
         QCOMPARE(spy.at(0).at(0).toByteArray(), QByteArray("\x1B[O"));
     }
+
+    void testTouchpadFractionalScroll() {
+        TerminalWidget widget;
+        widget.resize(800, 480);
+
+        // Populate scrollback with 100 lines
+        for (int i = 0; i < 100; ++i) {
+            widget.appendData(QByteArray("Line ") + QByteArray::number(i) + "\r\n");
+        }
+        QVERIFY(widget.parser()->scrollbackCount() > 10);
+
+        QPoint pos(50, 50);
+        // Send two small touchpad deltas (20 + 20 = 40 -> 1 line)
+        QWheelEvent smallUp1(QPointF(pos), QPointF(pos), QPoint(0, 0), QPoint(0, 20),
+                             Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QWheelEvent smallUp2(QPointF(pos), QPointF(pos), QPoint(0, 0), QPoint(0, 20),
+                             Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&widget, &smallUp1);
+        QApplication::sendEvent(&widget, &smallUp2);
+
+        // Verify scrollbar moved up by 1 line from bottom
+        int maxVal = widget.findChild<QScrollBar*>()->maximum();
+        int curVal = widget.findChild<QScrollBar*>()->value();
+        QCOMPARE(maxVal - curVal, 1);
+
+        // Send a pixelDelta-only event (when angleDelta is 0)
+        QWheelEvent pixelUp(QPointF(pos), QPointF(pos), QPoint(0, 32), QPoint(0, 0),
+                            Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&widget, &pixelUp);
+        QVERIFY(widget.findChild<QScrollBar*>()->value() < curVal);
+    }
 };
 
 QTEST_MAIN(TestMouseTracking)

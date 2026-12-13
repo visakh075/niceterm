@@ -144,6 +144,9 @@ private:
     QPoint m_lastClickPos;
 
     int m_scrollOffset = 0; // 0 = at bottom (live screen)
+    int m_scrollRemainder = 0;
+    int m_mouseWheelRemainder = 0;
+    int m_zoomRemainder = 0;
 
     // Mouse Tracking state
     QPoint m_lastReportedCell = QPoint(-1, -1);

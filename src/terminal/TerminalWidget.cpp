@@ -930,14 +930,31 @@ QByteArray TerminalWidget::encodeMouseEvent(int button, bool isRelease, bool isM
     return data;
 }
 
+static int consumeAccumulatedSteps(int& remainder, int delta, int threshold) {
+    if (delta == 0 || threshold <= 0) return 0;
+    if ((remainder > 0 && delta < 0) || (remainder < 0 && delta > 0)) {
+        remainder = 0;
+    }
+    remainder += delta;
+    int steps = remainder / threshold;
+    remainder %= threshold;
+    return steps;
+}
+
 void TerminalWidget::wheelEvent(QWheelEvent* event) {
+    int deltaY = event->angleDelta().y();
+    if (deltaY == 0 && event->pixelDelta().y() != 0 && m_cellHeight > 0) {
+        // Convert pixelDelta to angleDelta-equivalent (40 angle units = 1 line)
+        deltaY = static_cast<int>((event->pixelDelta().y() / m_cellHeight) * 40.0);
+    }
+
     // Ctrl + Mouse Wheel for font zoom
     if (event->modifiers() & Qt::ControlModifier) {
-        int delta = event->angleDelta().y();
-        if (delta > 0) {
-            zoomIn();
-        } else if (delta < 0) {
-            zoomOut();
+        int steps = consumeAccumulatedSteps(m_zoomRemainder, deltaY, 120);
+        if (steps > 0) {
+            for (int i = 0; i < steps; ++i) zoomIn();
+        } else if (steps < 0) {
+            for (int i = 0; i < -steps; ++i) zoomOut();
         }
         event->accept();
         return;
@@ -945,12 +962,17 @@ void TerminalWidget::wheelEvent(QWheelEvent* event) {
 
     // Universal Shift-bypass: Shift+Wheel always scrolls local scrollback buffer
     if (event->modifiers() & Qt::ShiftModifier) {
-        int numDegrees = event->angleDelta().y() / 8;
-        int numSteps = numDegrees / 15;
-        int scrollback = m_parser.scrollbackCount();
-        m_scrollOffset = std::clamp(m_scrollOffset + numSteps * 3, 0, scrollback);
-        m_scrollBar->setValue(scrollback - m_scrollOffset);
-        update();
+        int lines = consumeAccumulatedSteps(m_scrollRemainder, deltaY, 40);
+        if (lines != 0) {
+            int scrollback = m_parser.scrollbackCount();
+            m_scrollOffset = std::clamp(m_scrollOffset + lines, 0, scrollback);
+            if (m_scrollBar->maximum() != scrollback) {
+                m_scrollBar->setRange(0, scrollback);
+            }
+            m_scrollBar->setValue(scrollback - m_scrollOffset);
+            update();
+        }
+        event->accept();
         return;
     }
 
@@ -958,52 +980,62 @@ void TerminalWidget::wheelEvent(QWheelEvent* event) {
 
     if (tracking != MouseTrackingMode::None) {
         // Report mouse wheel events to the application (htop, vim, tmux, mc)
-        int delta = event->angleDelta().y();
-        if (delta == 0) delta = event->angleDelta().x();
-        if (delta == 0) return;
-
-        bool wheelUp = delta > 0;
-        int button = wheelUp ? 64 : 65;
-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-        QPoint cell = pixelToCell(event->position().toPoint());
-#else
-        QPoint cell = pixelToCell(event->pos());
-#endif
-
-        int count = std::max(1, qAbs(delta) / 120);
-        for (int i = 0; i < count; ++i) {
-            QByteArray seq = encodeMouseEvent(button, false, false, cell, event->modifiers());
-            emit sendData(seq);
+        int delta = deltaY != 0 ? deltaY : event->angleDelta().x();
+        if (delta == 0) {
+            event->accept();
+            return;
         }
+
+        int clicks = consumeAccumulatedSteps(m_mouseWheelRemainder, delta, 120);
+        if (clicks != 0) {
+            bool wheelUp = clicks > 0;
+            int button = wheelUp ? 64 : 65;
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+            QPoint cell = pixelToCell(event->position().toPoint());
+#else
+            QPoint cell = pixelToCell(event->pos());
+#endif
+            int count = qAbs(clicks);
+            for (int i = 0; i < count; ++i) {
+                QByteArray seq = encodeMouseEvent(button, false, false, cell, event->modifiers());
+                emit sendData(seq);
+            }
+        }
+        event->accept();
         return;
     }
 
     // If mouse tracking is disabled, check if Alternate Scroll (mode 1007) in Alt Screen is active
     if (m_parser.isUsingAltScreen() && m_parser.isAlternateScroll()) {
-        int delta = event->angleDelta().y();
-        if (delta != 0) {
-            bool wheelUp = delta > 0;
+        int lines = consumeAccumulatedSteps(m_scrollRemainder, deltaY, 40);
+        if (lines != 0) {
+            bool wheelUp = lines > 0;
             bool appCursor = m_parser.isCursorKeysApplicationMode();
             QByteArray arrowSeq = wheelUp ? (appCursor ? "\x1BOA" : "\x1B[A")
                                           : (appCursor ? "\x1BOB" : "\x1B[B");
-            int lines = 3 * std::max(1, qAbs(delta) / 120);
             QByteArray fullSeq;
-            for (int i = 0; i < lines; ++i) {
+            int count = qAbs(lines);
+            for (int i = 0; i < count; ++i) {
                 fullSeq.append(arrowSeq);
             }
             emit sendData(fullSeq);
-            return;
         }
+        event->accept();
+        return;
     }
 
-    // Default: scroll local scrollback buffer
-    int numDegrees = event->angleDelta().y() / 8;
-    int numSteps = numDegrees / 15;
-    int scrollback = m_parser.scrollbackCount();
-
-    m_scrollOffset = std::clamp(m_scrollOffset + numSteps * 3, 0, scrollback);
-    m_scrollBar->setValue(scrollback - m_scrollOffset);
-    update();
+    // Default: scroll local scrollback buffer (accumulates fractional touchpad deltas; 40 units = 1 line, 120 = 3 lines)
+    int lines = consumeAccumulatedSteps(m_scrollRemainder, deltaY, 40);
+    if (lines != 0) {
+        int scrollback = m_parser.scrollbackCount();
+        m_scrollOffset = std::clamp(m_scrollOffset + lines, 0, scrollback);
+        if (m_scrollBar->maximum() != scrollback) {
+            m_scrollBar->setRange(0, scrollback);
+        }
+        m_scrollBar->setValue(scrollback - m_scrollOffset);
+        update();
+    }
+    event->accept();
 }
 
 QPoint TerminalWidget::pixelToCell(const QPoint& pt) const {
