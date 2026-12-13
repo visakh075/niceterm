@@ -9,6 +9,14 @@
 #include "../src/ui/SessionNavigator.h"
 #include "../src/ui/TabManager.h"
 #include "../src/ui/WelcomeWidget.h"
+#include "../src/ui/PreferencesDialog.h"
+#include "../src/ui/MainWindow.h"
+#include "../src/terminal/TerminalWidget.h"
+#include <QScrollArea>
+#include <QDoubleSpinBox>
+#include <QGroupBox>
+#include <QMenuBar>
+#include <QPushButton>
 
 using namespace NiceTerm;
 
@@ -449,6 +457,157 @@ private slots:
         tm.applyTheme();
         QVERIFY(w->styleSheet().contains(Theme::colors().bgBase));
         QCOMPARE(Theme::colors().bgBase, QString("#002b36"));
+
+        // Verify appearance fontFamily and fontSize propagate into WelcomeWidget
+        QJsonObject customFont;
+        customFont["fontFamily"] = "Inter";
+        customFont["fontSize"] = "14px";
+        customFont["borderRadius"] = "8px";
+        Theme::loadFromJson(customFont);
+        w->applyTheme();
+        QVERIFY(w->styleSheet().contains("Inter"));
+        QCOMPARE(w->font().family(), QString("Inter"));
+    }
+
+    void testWelcomeShortcutsNotClipped() {
+        Theme::applyPreset("arc-dark");
+        WelcomeWidget welcome;
+        welcome.resize(1200, 800);
+        welcome.show();
+        QApplication::processEvents();
+
+        auto shortcutsSection = welcome.findChild<QFrame*>("shortcutsSection");
+        QVERIFY(shortcutsSection != nullptr);
+        const auto labels = shortcutsSection->findChildren<QLabel*>();
+        QVERIFY(!labels.isEmpty());
+        for (QLabel* lbl : labels) {
+            QVERIFY2(lbl->width() >= lbl->sizeHint().width(),
+                     qPrintable(QString("Label '%1' clipped: width=%2 < sizeHint=%3")
+                                    .arg(lbl->text())
+                                    .arg(lbl->width())
+                                    .arg(lbl->sizeHint().width())));
+        }
+    }
+
+    void testTerminalBackgroundConsistency() {
+        Theme::applyPreset("arc-dark");
+        TerminalWidget term;
+        SessionConfig cfg;
+        term.applyConfig(cfg);
+        term.resize(1200, 750);
+        QApplication::processEvents();
+        term.appendData("Connecting to test...\r\n");
+
+        QImage img = term.grab().toImage();
+        // Sample background pixel in empty area below text (rows > 24) and in space after text (cols > 80)
+        QColor emptyBg = img.pixelColor(900, 600);
+        QColor rowBg = img.pixelColor(900, 5);
+        QColor expected = Theme::terminalBgColor();
+        qDebug() << "expected:" << expected << "emptyBg:" << emptyBg << "rowBg:" << rowBg;
+        QCOMPARE(emptyBg, expected);
+        QCOMPARE(rowBg, expected);
+    }
+
+    void testPreferencesDialogTheming() {
+        Theme::applyPreset("arc-dark");
+        qApp->setStyleSheet(Theme::getStyleSheet());
+        PreferencesDialog dlg(nullptr, PreferencesTab::Terminal);
+        dlg.show();
+        QApplication::processEvents();
+
+        auto tabWidget = dlg.findChild<QTabWidget*>();
+        QVERIFY(tabWidget != nullptr);
+        QWidget* currentTab = tabWidget->currentWidget();
+        QVERIFY(currentTab != nullptr);
+
+        // Verify UI Preview lives inside Appearance tab (1) and Terminal Preview inside Terminal tab (2)
+        QWidget* generalTab = tabWidget->widget(0);
+        QWidget* appearanceTab = tabWidget->widget(1);
+        QWidget* terminalTab = tabWidget->widget(2);
+        QWidget* loggingTab = tabWidget->widget(3);
+        auto hasGroupTitled = [](QWidget* root, const QString& title) {
+            for (QGroupBox* gb : root->findChildren<QGroupBox*>()) {
+                if (gb->title() == title) return true;
+            }
+            return false;
+        };
+        QVERIFY(!hasGroupTitled(generalTab, "Real-Time UI Preview"));
+        QVERIFY(!hasGroupTitled(generalTab, "Real-Time Terminal Viewport Preview"));
+        QVERIFY(hasGroupTitled(appearanceTab, "Real-Time UI Preview"));
+        QVERIFY(!hasGroupTitled(appearanceTab, "Real-Time Terminal Viewport Preview"));
+        QVERIFY(hasGroupTitled(terminalTab, "Real-Time Terminal Viewport Preview"));
+        QVERIFY(!hasGroupTitled(terminalTab, "Real-Time UI Preview"));
+        QVERIFY(!hasGroupTitled(loggingTab, "Real-Time UI Preview"));
+        QVERIFY(!hasGroupTitled(loggingTab, "Real-Time Terminal Viewport Preview"));
+
+        // Sample the rendered tab pane background behind the scroll area
+        auto scroll = currentTab->findChild<QScrollArea*>();
+        QVERIFY(scroll != nullptr);
+        QImage tabImg = tabWidget->grab().toImage();
+        QPoint samplePt = scroll->mapTo(tabWidget, QPoint(4, 4));
+        QColor bgPixel = tabImg.pixelColor(samplePt);
+        QColor expectedTabBg(Theme::colors().bgActive);
+        QCOMPARE(bgPixel, expectedTabBg);
+
+        // Verify QDoubleSpinBox has dark surface background rather than white
+        auto doubleSpin = currentTab->findChild<QDoubleSpinBox*>();
+        QVERIFY(doubleSpin != nullptr);
+        QImage spinImg = doubleSpin->grab().toImage();
+        QColor spinPixel = spinImg.pixelColor(4, 4);
+        QVERIFY2(spinPixel.lightness() < 100,
+                 qPrintable(QString("QDoubleSpinBox background too light: %1").arg(spinPixel.name())));
+
+        // Verify OK primaryButton uses current theme's accentBlueDark
+        auto okBtn = dlg.findChild<QPushButton*>("primaryButton");
+        QVERIFY(okBtn != nullptr);
+        QImage okImg = okBtn->grab().toImage();
+        QColor okPixel = okImg.pixelColor(4, 4);
+        QCOMPARE(okPixel, QColor(Theme::colors().accentBlueDark));
+    }
+
+    void testMainWindowPreferencesCancelAndMenu() {
+        Theme::applyPreset("arc-dark");
+        qApp->setStyleSheet(Theme::getStyleSheet());
+
+        MainWindow win;
+        win.show();
+        QApplication::processEvents();
+
+        // Verify Preferences... appears only once in the menu bar
+        int prefCount = 0;
+        for (QAction* menuAct : win.menuBar()->actions()) {
+            if (QMenu* m = menuAct->menu()) {
+                for (QAction* act : m->actions()) {
+                    if (act->text().contains("Preferences")) {
+                        ++prefCount;
+                    }
+                }
+            }
+        }
+        QCOMPARE(prefCount, 1);
+
+        // Open Preferences, Apply Live, then Cancel, destroy dialog, and flush queued applyCurrentTheme()
+        {
+            PreferencesDialog dlg(&win, PreferencesTab::Appearance);
+            QObject::connect(&dlg, SIGNAL(preferencesApplied()),
+                             &win, SLOT(applyCurrentTheme()), Qt::QueuedConnection);
+            dlg.show();
+            QApplication::processEvents();
+
+            QPushButton* applyLiveBtn = nullptr;
+            QPushButton* cancelBtn = nullptr;
+            for (QPushButton* btn : dlg.findChildren<QPushButton*>()) {
+                if (btn->text() == "Apply Live") applyLiveBtn = btn;
+                if (btn->text() == "Cancel") cancelBtn = btn;
+            }
+            QVERIFY(applyLiveBtn != nullptr);
+            QVERIFY(cancelBtn != nullptr);
+
+            applyLiveBtn->click();
+            QApplication::processEvents();
+            cancelBtn->click();
+        }
+        QApplication::processEvents();
     }
 };
 

@@ -54,9 +54,9 @@ void SshConfigImportDialog::setupUi() {
 
     // Controls below table
     auto selectActionLayout = new QHBoxLayout();
-    auto selectAllBtn = new QPushButton("Select All", this);
+    auto selectAllBtn = new QPushButton(IconHelper::checkIcon(), "Select All", this);
     connect(selectAllBtn, &QPushButton::clicked, this, [this]() { selectAll(true); });
-    auto deselectAllBtn = new QPushButton("Deselect All", this);
+    auto deselectAllBtn = new QPushButton(IconHelper::closeIcon(), "Deselect All", this);
     connect(deselectAllBtn, &QPushButton::clicked, this, [this]() { selectAll(false); });
 
     m_statusLabel = new QLabel(this);

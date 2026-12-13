@@ -254,10 +254,11 @@ QWidget* WelcomeWidget::createSavedSessionsSection() {
 
 QWidget* WelcomeWidget::createShortcutsSection() {
     m_shortcutsSection = new QFrame(this);
+    m_shortcutsSection->setObjectName("shortcutsSection");
 
     auto layout = new QHBoxLayout(m_shortcutsSection);
     layout->setContentsMargins(4, 4, 4, 4);
-    layout->setSpacing(18);
+    layout->setSpacing(10);
 
     m_shortcutHints.clear();
     auto makeHint = [this, layout](const QString& key, const QString& action) {
@@ -288,9 +289,26 @@ QWidget* WelcomeWidget::createShortcutsSection() {
 
 void WelcomeWidget::applyTheme() {
     const auto& c = Theme::colors();
-    setFont(Theme::defaultGuiFont());
+    QFont guiFont = Theme::defaultGuiFont();
+    setFont(guiFont);
 
-    setStyleSheet(QString("WelcomeWidget { background-color: %1; }").arg(c.bgBase));
+    QString guiFamily = guiFont.family();
+    auto parseFontPx = [](const QString& s, int fallback) {
+        QString num = s;
+        num.remove("px", Qt::CaseInsensitive).remove("pt", Qt::CaseInsensitive);
+        bool ok = false;
+        int v = num.trimmed().toInt(&ok);
+        return (ok && v > 0) ? v : fallback;
+    };
+    int basePx = parseFontPx(c.fontSize, 11);
+    int titlePx = basePx + 15;
+    int cardTitlePx = basePx + 2;
+    int smallPx = qMax(9, basePx - 2);
+    QString monoFamily = c.terminalFontFamily.trimmed().isEmpty() ? QString("monospace") : c.terminalFontFamily;
+    QString radius = c.borderRadius.isEmpty() ? "6px" : c.borderRadius;
+
+    setStyleSheet(QString("WelcomeWidget, WelcomeWidget QWidget { font-family: \"%1\"; } WelcomeWidget { background-color: %2; }")
+                      .arg(guiFamily, c.bgBase));
 
     // 1. ScrollArea & ScrollContent backgrounds
     if (m_scrollArea) {
@@ -306,18 +324,16 @@ void WelcomeWidget::applyTheme() {
         m_appIconLabel->setPixmap(IconHelper::appIcon().pixmap(52, 52));
     }
     if (m_titleLabel) {
-        m_titleLabel->setStyleSheet(QString("background: transparent; font-size: 26px; font-weight: bold; color: %1; letter-spacing: 0.5px;").arg(c.textPrimary));
+        m_titleLabel->setStyleSheet(QString("background: transparent; font-size: %1px; font-weight: bold; color: %2; letter-spacing: 0.5px;").arg(titlePx).arg(c.textPrimary));
     }
     if (m_subLabel) {
-        m_subLabel->setStyleSheet(QString("background: transparent; font-size: 13px; color: %1;").arg(c.textMuted));
+        m_subLabel->setStyleSheet(QString("background: transparent; font-size: %1px; color: %2;").arg(cardTitlePx).arg(c.textMuted));
     }
 
     // 3. Quick Actions Section
     if (m_quickStartLabel) {
-        m_quickStartLabel->setStyleSheet(QString("background: transparent; font-size: 11px; font-weight: bold; color: %1; letter-spacing: 0.5px;").arg(c.textDim));
+        m_quickStartLabel->setStyleSheet(QString("background: transparent; font-size: %1px; font-weight: bold; color: %2; letter-spacing: 0.5px;").arg(basePx).arg(c.textDim));
     }
-
-    QString radius = c.borderRadius.isEmpty() ? "6px" : c.borderRadius;
 
     for (const auto& item : m_actionCards) {
         if (item.card) {
@@ -345,30 +361,30 @@ void WelcomeWidget::applyTheme() {
             }
         }
         if (item.titleLabel) {
-            item.titleLabel->setStyleSheet(QString("background: transparent; font-size: 13px; font-weight: 600; color: %1;").arg(c.textPrimary));
+            item.titleLabel->setStyleSheet(QString("background: transparent; font-size: %1px; font-weight: 600; color: %2;").arg(cardTitlePx).arg(c.textPrimary));
         }
         if (item.descLabel) {
-            item.descLabel->setStyleSheet(QString("background: transparent; font-size: 11px; color: %1;").arg(c.textMuted));
+            item.descLabel->setStyleSheet(QString("background: transparent; font-size: %1px; color: %2;").arg(basePx).arg(c.textMuted));
         }
         if (item.shortcutBadge) {
             item.shortcutBadge->setStyleSheet(QString(
                 "background-color: %1;"
                 "color: %2;"
                 "border: 1px solid %3;"
-                "border-radius: 4px;"
+                "border-radius: %4;"
                 "padding: 2px 6px;"
-                "font-size: 10px;"
+                "font-size: %5px;"
                 "font-weight: 500;"
-            ).arg(c.bgBase, c.textDim, c.borderDefault));
+            ).arg(c.bgBase, c.textDim, c.borderDefault, radius).arg(smallPx));
         }
     }
 
     // 4. Saved Sessions Section Header
     if (m_savedSessionsLabel) {
-        m_savedSessionsLabel->setStyleSheet(QString("background: transparent; font-size: 11px; font-weight: bold; color: %1; letter-spacing: 0.5px;").arg(c.textDim));
+        m_savedSessionsLabel->setStyleSheet(QString("background: transparent; font-size: %1px; font-weight: bold; color: %2; letter-spacing: 0.5px;").arg(basePx).arg(c.textDim));
     }
     if (m_sessionCountLabel) {
-        m_sessionCountLabel->setStyleSheet(QString("background: transparent; font-size: 11px; color: %1;").arg(c.textDim));
+        m_sessionCountLabel->setStyleSheet(QString("background: transparent; font-size: %1px; color: %2;").arg(basePx).arg(c.textDim));
     }
     if (m_newSessionBtn) {
         QColor hoverBg(c.accentBlue);
@@ -380,20 +396,20 @@ void WelcomeWidget::applyTheme() {
             "  color: %2;"
             "  border-radius: %3;"
             "  padding: 3px 8px;"
-            "  font-size: 11px;"
+            "  font-size: %4px;"
             "}"
             "QToolButton:hover {"
-            "  background-color: rgba(%4, %5, %6, 0.1);"
+            "  background-color: rgba(%5, %6, %7, 0.1);"
             "  border-color: %2;"
             "}"
-        ).arg(c.borderSubtle, c.accentBlue, radius)
+        ).arg(c.borderSubtle, c.accentBlue, radius).arg(basePx)
          .arg(hoverBg.red()).arg(hoverBg.green()).arg(hoverBg.blue()));
     }
 
     // 5. Shortcuts Reference Section
     if (m_shortcutsSection) {
         m_shortcutsSection->setStyleSheet(QString(
-            "QFrame {"
+            "QFrame#shortcutsSection {"
             "  background-color: %1;"
             "  border: 1px solid %2;"
             "  border-radius: %3;"
@@ -407,14 +423,20 @@ void WelcomeWidget::applyTheme() {
                 "background-color: %1;"
                 "color: %2;"
                 "border: 1px solid %3;"
-                "border-radius: 3px;"
+                "border-radius: %4;"
                 "padding: 1px 5px;"
-                "font-size: 10px;"
-                "font-family: monospace;"
-            ).arg(c.bgElevated, c.textSecondary, c.borderSubtle));
+                "font-size: %5px;"
+                "font-family: \"%6\";"
+            ).arg(c.bgElevated, c.textSecondary, c.borderSubtle, radius).arg(smallPx).arg(monoFamily));
         }
         if (hint.actionLabel) {
-            hint.actionLabel->setStyleSheet(QString("color: %1; font-size: 11px;").arg(c.textDim));
+            hint.actionLabel->setStyleSheet(QString(
+                "background: transparent;"
+                "border: none;"
+                "padding: 0px;"
+                "color: %1;"
+                "font-size: %2px;"
+            ).arg(c.textDim).arg(basePx));
         }
     }
 
@@ -484,6 +506,14 @@ void WelcomeWidget::reloadSessions() {
 QWidget* WelcomeWidget::createSessionCard(const SessionConfig& config) {
     const auto& c = Theme::colors();
     QString radius = c.borderRadius.isEmpty() ? "6px" : c.borderRadius;
+    QString num = c.fontSize;
+    num.remove("px", Qt::CaseInsensitive).remove("pt", Qt::CaseInsensitive);
+    bool ok = false;
+    int parsedPx = num.trimmed().toInt(&ok);
+    int basePx = (ok && parsedPx > 0) ? parsedPx : 11;
+    int cardTitlePx = basePx + 2;
+    int smallPx = qMax(9, basePx - 2);
+    bool dark = Theme::isDarkTheme();
 
     auto card = new ClickableCard([this, config]() {
         emit connectSessionRequested(config);
@@ -516,17 +546,20 @@ QWidget* WelcomeWidget::createSessionCard(const SessionConfig& config) {
     QString badgeColor;
     QString badgeBorder;
     if (config.protocol == "SSH") {
-        badgeBg = "rgba(59, 130, 246, 0.15)";
-        badgeColor = "#60a5fa";
-        badgeBorder = "rgba(59, 130, 246, 0.3)";
+        QColor col(c.accentBlue);
+        badgeBg = QString("rgba(%1, %2, %3, 0.15)").arg(col.red()).arg(col.green()).arg(col.blue());
+        badgeColor = dark ? c.accentBlueLight : c.accentBlueDark;
+        badgeBorder = QString("rgba(%1, %2, %3, 0.3)").arg(col.red()).arg(col.green()).arg(col.blue());
     } else if (config.protocol == "SFTP") {
-        badgeBg = "rgba(20, 184, 166, 0.15)";
-        badgeColor = "#2dd4bf";
-        badgeBorder = "rgba(20, 184, 166, 0.3)";
+        QColor col(c.statusGreen);
+        badgeBg = QString("rgba(%1, %2, %3, 0.15)").arg(col.red()).arg(col.green()).arg(col.blue());
+        badgeColor = c.statusGreen;
+        badgeBorder = QString("rgba(%1, %2, %3, 0.3)").arg(col.red()).arg(col.green()).arg(col.blue());
     } else if (config.protocol == "Serial") {
-        badgeBg = "rgba(234, 179, 8, 0.15)";
-        badgeColor = "#facc15";
-        badgeBorder = "rgba(234, 179, 8, 0.3)";
+        QColor col(c.statusYellow);
+        badgeBg = QString("rgba(%1, %2, %3, 0.15)").arg(col.red()).arg(col.green()).arg(col.blue());
+        badgeColor = dark ? c.statusYellow : QColor("#b45309").name();
+        badgeBorder = QString("rgba(%1, %2, %3, 0.3)").arg(col.red()).arg(col.green()).arg(col.blue());
     } else {
         QColor defBg(c.textSecondary);
         badgeBg = QString("rgba(%1, %2, %3, 0.08)").arg(defBg.red()).arg(defBg.green()).arg(defBg.blue());
@@ -534,9 +567,9 @@ QWidget* WelcomeWidget::createSessionCard(const SessionConfig& config) {
         badgeBorder = QString("rgba(%1, %2, %3, 0.15)").arg(defBg.red()).arg(defBg.green()).arg(defBg.blue());
     }
     badge->setStyleSheet(QString(
-        "border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: bold;"
+        "border-radius: %4; padding: 2px 6px; font-size: %5px; font-weight: bold;"
         "background-color: %1; color: %2; border: 1px solid %3;"
-    ).arg(badgeBg, badgeColor, badgeBorder));
+    ).arg(badgeBg, badgeColor, badgeBorder, radius).arg(smallPx));
     layout->addWidget(badge);
 
     // Session Info (Name & Target)
@@ -544,7 +577,7 @@ QWidget* WelcomeWidget::createSessionCard(const SessionConfig& config) {
     infoLayout->setSpacing(2);
 
     auto nameLabel = new QLabel(config.name, card);
-    nameLabel->setStyleSheet(QString("background: transparent; font-size: 13px; font-weight: 600; color: %1;").arg(c.textPrimary));
+    nameLabel->setStyleSheet(QString("background: transparent; font-size: %1px; font-weight: 600; color: %2;").arg(cardTitlePx).arg(c.textPrimary));
     infoLayout->addWidget(nameLabel);
 
     QString details;
@@ -560,7 +593,7 @@ QWidget* WelcomeWidget::createSessionCard(const SessionConfig& config) {
     }
 
     auto detailsLabel = new QLabel(details, card);
-    detailsLabel->setStyleSheet(QString("background: transparent; font-size: 11px; color: %1;").arg(c.textMuted));
+    detailsLabel->setStyleSheet(QString("background: transparent; font-size: %1px; color: %2;").arg(basePx).arg(c.textMuted));
     infoLayout->addWidget(detailsLabel);
 
     layout->addLayout(infoLayout, 1);
@@ -575,16 +608,16 @@ QWidget* WelcomeWidget::createSessionCard(const SessionConfig& config) {
             "  background-color: %1;"
             "  color: %2;"
             "  border: 1px solid %3;"
-            "  border-radius: 4px;"
+            "  border-radius: %7;"
             "  padding: 4px 10px;"
-            "  font-size: 11px;"
+            "  font-size: %8px;"
             "}"
             "QPushButton:hover {"
             "  background-color: %4;"
             "  color: %5;"
             "  border-color: %6;"
             "}"
-        ).arg(c.bgElevated, c.textMuted, c.borderSubtle, c.bgSurface, c.textPrimary, c.borderActive));
+        ).arg(c.bgElevated, c.textMuted, c.borderSubtle, c.bgSurface, c.textPrimary, c.borderActive, radius).arg(basePx));
         connect(sftpBtn, &QPushButton::clicked, this, [this, config]() {
             emit openSftpRequested(config);
         });
@@ -592,22 +625,22 @@ QWidget* WelcomeWidget::createSessionCard(const SessionConfig& config) {
     }
 
     // Connect Button
-    auto connectBtn = new QPushButton("Connect", card);
+    auto connectBtn = new QPushButton(IconHelper::linkIcon(QColor("#ffffff")), "Connect", card);
     connectBtn->setCursor(Qt::PointingHandCursor);
     connectBtn->setStyleSheet(QString(
         "QPushButton {"
         "  background-color: %1;"
         "  color: #ffffff;"
         "  border: none;"
-        "  border-radius: 4px;"
+        "  border-radius: %3;"
         "  padding: 5px 14px;"
-        "  font-size: 11px;"
+        "  font-size: %4px;"
         "  font-weight: 600;"
         "}"
         "QPushButton:hover {"
         "  background-color: %2;"
         "}"
-    ).arg(c.accentBlueDark, c.accentBlueHover));
+    ).arg(c.accentBlueDark, c.accentBlueHover, radius).arg(basePx));
     connectBtn->setEnabled(true);
     connect(connectBtn, &QPushButton::clicked, this, [this, config]() {
         emit connectSessionRequested(config);

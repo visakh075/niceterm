@@ -46,6 +46,9 @@ public:
     static QIcon trashIcon(const QColor& color = QColor());
     static QIcon moreIcon(const QColor& color = QColor());
     static QIcon settingsIcon(const QColor& color = QColor());
+    static QIcon lockIcon(const QColor& color = QColor());
+    static QIcon eyeIcon(const QColor& color = QColor());
+    static QIcon checkIcon(const QColor& color = QColor());
 };
 
 } // namespace NiceTerm

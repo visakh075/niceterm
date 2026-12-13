@@ -16,8 +16,9 @@ SessionUnlockDialog::SessionUnlockDialog(const QString& filePath, QWidget* paren
     : QDialog(parent), m_filePath(filePath)
 {
     setWindowTitle("Unlock Session File");
+    setWindowIcon(IconHelper::lockIcon());
     setModal(true);
-    setMinimumWidth(440);
+    setMinimumWidth(520);
     setupUi();
 }
 
@@ -31,19 +32,18 @@ void SessionUnlockDialog::setupUi() {
     headerLayout->setSpacing(12);
 
     auto iconLabel = new QLabel(this);
-    iconLabel->setPixmap(IconHelper::sshIcon().pixmap(32, 32));
-    headerLayout->addWidget(iconLabel, 0, Qt::AlignTop);
+    iconLabel->setPixmap(IconHelper::lockIcon(Theme::defaultIconColorAccent()).pixmap(32, 32));
+    headerLayout->addWidget(iconLabel, 0, Qt::AlignVCenter);
 
     auto headerTextLayout = new QVBoxLayout();
+    headerTextLayout->setSpacing(2);
     auto titleLabel = new QLabel("Session Configuration File Locked", this);
     QFont titleFont = titleLabel->font();
     titleFont.setPointSize(titleFont.pointSize() + 2);
     titleFont.setBold(true);
     titleLabel->setFont(titleFont);
 
-    QFileInfo fi(m_filePath);
-    auto descLabel = new QLabel(QString("Enter the passphrase to unlock and load sessions from:<br><b>%1</b>").arg(fi.fileName()), this);
-    descLabel->setTextFormat(Qt::RichText);
+    auto descLabel = new QLabel("Enter your passphrase to unlock and load your saved sessions.", this);
     descLabel->setWordWrap(true);
     descLabel->setStyleSheet(Theme::statusBarMutedStyle());
 
@@ -54,21 +54,23 @@ void SessionUnlockDialog::setupUi() {
 
     // Full path display
     auto pathLabel = new QLabel(m_filePath, this);
-    pathLabel->setStyleSheet(QString("font-family: monospace; font-size: 11px; padding: 4px; background: %1; border-radius: 4px; color: %2;")
+    pathLabel->setStyleSheet(QString("font-family: monospace; font-size: 11px; padding: 6px 10px; background: %1; border: 1px solid %2; border-radius: 4px; color: %3;")
         .arg(Theme::colors().bgSurface)
+        .arg(Theme::colors().borderDefault)
         .arg(Theme::colors().textMuted));
     pathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     mainLayout->addWidget(pathLabel);
 
     // Password input row
     auto passLayout = new QHBoxLayout();
+    passLayout->setSpacing(8);
     m_passwordEdit = new QLineEdit(this);
     m_passwordEdit->setEchoMode(QLineEdit::Password);
     m_passwordEdit->setPlaceholderText("Enter file passphrase");
     connect(m_passwordEdit, &QLineEdit::returnPressed, this, &SessionUnlockDialog::onUnlockClicked);
 
-    m_showPassBtn = new QPushButton("Show", this);
-    m_showPassBtn->setFixedWidth(60);
+    m_showPassBtn = new QPushButton(IconHelper::eyeIcon(), "Show", this);
+    m_showPassBtn->setMinimumWidth(82);
     connect(m_showPassBtn, &QPushButton::clicked, this, &SessionUnlockDialog::toggleShowPassword);
 
     passLayout->addWidget(m_passwordEdit, 1);
@@ -81,35 +83,29 @@ void SessionUnlockDialog::setupUi() {
     m_errorLabel->hide();
     mainLayout->addWidget(m_errorLabel);
 
-    // Secondary actions (Open Another / Create New)
-    auto secondaryLayout = new QHBoxLayout();
-    auto openAnotherBtn = new QPushButton("Open Another File...", this);
-    openAnotherBtn->setFlat(true);
+    // Unified bottom action bar (file actions on left, Cancel/Unlock on right)
+    auto btnLayout = new QHBoxLayout();
+    btnLayout->setSpacing(8);
+
+    auto openAnotherBtn = new QPushButton(IconHelper::folderOpenIcon(), "Open Another...", this);
     connect(openAnotherBtn, &QPushButton::clicked, this, &SessionUnlockDialog::onOpenAnotherClicked);
 
-    auto createNewBtn = new QPushButton("Create New File...", this);
-    createNewBtn->setFlat(true);
+    auto createNewBtn = new QPushButton(IconHelper::plusIcon(), "Create New...", this);
     connect(createNewBtn, &QPushButton::clicked, this, &SessionUnlockDialog::onCreateNewClicked);
 
-    secondaryLayout->addWidget(openAnotherBtn);
-    secondaryLayout->addWidget(createNewBtn);
-    secondaryLayout->addStretch(1);
-    mainLayout->addLayout(secondaryLayout);
-
-    // Main buttons (Unlock / Cancel)
-    auto btnLayout = new QHBoxLayout();
+    btnLayout->addWidget(openAnotherBtn);
+    btnLayout->addWidget(createNewBtn);
     btnLayout->addStretch(1);
 
-    auto cancelBtn = new QPushButton("Cancel", this);
+    auto cancelBtn = new QPushButton(IconHelper::closeIcon(), "Cancel", this);
     connect(cancelBtn, &QPushButton::clicked, this, [this]() {
         m_action = Cancelled;
         reject();
     });
 
-    auto unlockBtn = new QPushButton("Unlock", this);
+    auto unlockBtn = new QPushButton(IconHelper::lockIcon(QColor("#ffffff")), "Unlock", this);
+    unlockBtn->setObjectName("primaryButton");
     unlockBtn->setDefault(true);
-    unlockBtn->setStyleSheet(QString("background-color: %1; color: white; font-weight: bold; padding: 6px 16px;")
-        .arg(Theme::colors().accentBlueDark));
     connect(unlockBtn, &QPushButton::clicked, this, &SessionUnlockDialog::onUnlockClicked);
 
     btnLayout->addWidget(cancelBtn);

@@ -57,7 +57,7 @@ void SessionDialog::setupUi() {
     m_sshGroup = new QGroupBox("SSH Host & Authentication", connTab);
     auto sshForm = new QFormLayout(m_sshGroup);
 
-    auto importBtn = new QPushButton("Import from SSH Config...", m_sshGroup);
+    auto importBtn = new QPushButton(IconHelper::sshIcon(), "Import from SSH Config...", m_sshGroup);
     importBtn->setIcon(IconHelper::sshIcon());
     importBtn->setToolTip("Import host parameters from ~/.ssh/config or a custom OpenSSH configuration file");
     connect(importBtn, &QPushButton::clicked, this, &SessionDialog::onImportSshConfigClicked);
@@ -81,7 +81,7 @@ void SessionDialog::setupUi() {
 
     auto keyLayout = new QHBoxLayout();
     m_keyPathEdit = new QLineEdit(m_config.keyPath, m_sshGroup);
-    auto keyBrowseBtn = new QPushButton("Browse...", m_sshGroup);
+    auto keyBrowseBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse...", m_sshGroup);
     connect(keyBrowseBtn, &QPushButton::clicked, this, &SessionDialog::browseKeyFile);
     keyLayout->addWidget(m_keyPathEdit);
     keyLayout->addWidget(keyBrowseBtn);
@@ -144,7 +144,7 @@ void SessionDialog::setupUi() {
     m_serialPortCombo = new QComboBox(m_serialGroup);
     m_serialPortCombo->setObjectName("serialPortCombo");
     m_serialPortCombo->setEditable(true);
-    auto refreshPortsBtn = new QPushButton("Refresh", m_serialGroup);
+    auto refreshPortsBtn = new QPushButton(IconHelper::refreshIcon(), "Refresh", m_serialGroup);
     connect(refreshPortsBtn, &QPushButton::clicked, this, &SessionDialog::refreshSerialPorts);
     connect(m_serialPortCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &SessionDialog::onSerialPortSelected);
     portLayout->addWidget(m_serialPortCombo, 1);
@@ -256,7 +256,7 @@ void SessionDialog::setupUi() {
     auto workDirLayout = new QHBoxLayout();
     m_localWorkDirEdit = new QLineEdit(m_config.workingDirectory.isEmpty() ? QDir::homePath() : m_config.workingDirectory, m_localGroup);
     m_localWorkDirEdit->setPlaceholderText("Default: User Home Directory");
-    auto workDirBrowseBtn = new QPushButton("Browse...", m_localGroup);
+    auto workDirBrowseBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse...", m_localGroup);
     connect(workDirBrowseBtn, &QPushButton::clicked, this, &SessionDialog::browseWorkingDirectory);
     workDirLayout->addWidget(m_localWorkDirEdit);
     workDirLayout->addWidget(workDirBrowseBtn);
@@ -280,9 +280,9 @@ void SessionDialog::setupUi() {
     auto cfgFileLayout = new QHBoxLayout();
     m_customConfigFileEdit = new QLineEdit(m_config.customConfigFile, configGroup);
     m_customConfigFileEdit->setPlaceholderText("Default: ~/.ssh/config");
-    auto cfgBrowseBtn = new QPushButton("Browse...", configGroup);
+    auto cfgBrowseBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse...", configGroup);
     connect(cfgBrowseBtn, &QPushButton::clicked, this, &SessionDialog::browseConfigFile);
-    auto importCfgBtn = new QPushButton("Import Host...", configGroup);
+    auto importCfgBtn = new QPushButton(IconHelper::sshIcon(), "Import Host...", configGroup);
     importCfgBtn->setToolTip("Import host parameters from this config file into respective fields");
     connect(importCfgBtn, &QPushButton::clicked, this, &SessionDialog::onImportSshConfigClicked);
     cfgFileLayout->addWidget(m_customConfigFileEdit);
@@ -298,7 +298,7 @@ void SessionDialog::setupUi() {
     auto sshBinLayout = new QHBoxLayout();
     m_sshBinaryEdit = new QLineEdit(m_config.sshBinary, configGroup);
     m_sshBinaryEdit->setPlaceholderText("Default: App Preference (System OpenSSH)");
-    auto sshBinBrowseBtn = new QPushButton("Browse...", configGroup);
+    auto sshBinBrowseBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse...", configGroup);
     connect(sshBinBrowseBtn, &QPushButton::clicked, this, [this]() {
         QString filter = "Executables (*.exe);;All Files (*)";
 #ifndef Q_OS_WIN
@@ -363,7 +363,7 @@ void SessionDialog::setupUi() {
     });
 
     auto testLayout = new QHBoxLayout();
-    auto testBtn = new QPushButton("Test 2FA Secret", totpGroup);
+    auto testBtn = new QPushButton(IconHelper::lockIcon(), "Test 2FA Secret", totpGroup);
     connect(testBtn, &QPushButton::clicked, this, &SessionDialog::onTestTotpClicked);
     m_totpPreviewLabel = new QLabel(totpGroup);
     m_totpPreviewLabel->setStyleSheet(Theme::sessionDialogTotpPreviewStyle(true));
@@ -461,7 +461,7 @@ void SessionDialog::setupUi() {
     auto dirLayout = new QHBoxLayout();
     m_logDirEdit = new QLineEdit(m_config.logDirectory, logGroup);
     m_logDirEdit->setPlaceholderText("Default: User Home / Logs");
-    auto dirBrowseBtn = new QPushButton("Browse...", logGroup);
+    auto dirBrowseBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse...", logGroup);
     connect(dirBrowseBtn, &QPushButton::clicked, this, &SessionDialog::browseLogDirectory);
     dirLayout->addWidget(m_logDirEdit);
     dirLayout->addWidget(dirBrowseBtn);

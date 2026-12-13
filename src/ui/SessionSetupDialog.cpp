@@ -61,7 +61,7 @@ void SessionSetupDialog::setupUi() {
     // Option 1: Open Existing File
     auto openGroup = new QGroupBox("Option 1: Open an Existing Session File", this);
     auto openLayout = new QVBoxLayout(openGroup);
-    auto openBtn = new QPushButton("Browse & Open Existing Session File...", openGroup);
+    auto openBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse && Open Existing Session File...", openGroup);
     openBtn->setIcon(IconHelper::folderIcon());
     openBtn->setStyleSheet(QString("padding: 8px 16px; font-weight: bold;"));
     connect(openBtn, &QPushButton::clicked, this, &SessionSetupDialog::onOpenExistingClicked);
@@ -76,7 +76,7 @@ void SessionSetupDialog::setupUi() {
     auto pathRowLayout = new QHBoxLayout();
     QString defaultPath = AppConfig::defaultSessionsPath();
     m_createPathEdit = new QLineEdit(defaultPath, createGroup);
-    auto browseBtn = new QPushButton("Browse...", createGroup);
+    auto browseBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse...", createGroup);
     connect(browseBtn, &QPushButton::clicked, this, &SessionSetupDialog::onBrowseCreatePath);
     pathRowLayout->addWidget(m_createPathEdit, 1);
     pathRowLayout->addWidget(browseBtn);
@@ -103,10 +103,9 @@ void SessionSetupDialog::setupUi() {
     passForm->addRow("Confirm:", m_confirmPasswordEdit);
     createLayout->addLayout(passForm);
 
-    m_createBtn = new QPushButton("Create & Open Session File", createGroup);
-    m_createBtn->setIcon(IconHelper::plusIcon());
-    m_createBtn->setStyleSheet(QString("background-color: %1; color: white; font-weight: bold; padding: 8px 16px;")
-        .arg(Theme::colors().accentBlueDark));
+    m_createBtn = new QPushButton(IconHelper::plusIcon(QColor("#ffffff")), "Create && Open Session File", createGroup);
+    m_createBtn->setObjectName("primaryButton");
+    m_createBtn->setDefault(true);
     connect(m_createBtn, &QPushButton::clicked, this, &SessionSetupDialog::onCreateClicked);
     createLayout->addWidget(m_createBtn);
 
@@ -121,7 +120,7 @@ void SessionSetupDialog::setupUi() {
     // Cancel Button
     auto cancelLayout = new QHBoxLayout();
     cancelLayout->addStretch(1);
-    auto cancelBtn = new QPushButton("Cancel", this);
+    auto cancelBtn = new QPushButton(IconHelper::closeIcon(), "Cancel", this);
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
     cancelLayout->addWidget(cancelBtn);
     mainLayout->addLayout(cancelLayout);

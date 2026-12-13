@@ -68,7 +68,7 @@ void AuthPromptDialog::setupUi() {
     // Optional Quick Fill button from TOTP Secret
     if (!m_config.totpSecret.isEmpty() && m_isTwoFactor) {
         auto totpLayout = new QHBoxLayout();
-        m_totpBtn = new QPushButton("Fill with Generated Code", this);
+        m_totpBtn = new QPushButton(IconHelper::lockIcon(), "Fill with Generated Code", this);
         m_totpBtn->setIcon(IconHelper::sshIcon());
         m_totpBtn->setStyleSheet(Theme::authDialogTotpButtonStyle());
         connect(m_totpBtn, &QPushButton::clicked, this, &AuthPromptDialog::onUseTotpClicked);
