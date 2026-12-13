@@ -61,22 +61,28 @@ void ColorButton::updateAppearance() {
     setIcon(QIcon(pixmap));
     setIconSize(QSize(18, 18));
     setText(m_colorHex.toUpper());
-    setStyleSheet(
+    const auto& tc = Theme::colors();
+    setStyleSheet(QString(
         "QPushButton {"
         "  text-align: left;"
         "  padding: 4px 8px;"
-        "  border: 1px solid #3f3f46;"
-        "  border-radius: 4px;"
-        "  background-color: #27272a;"
-        "  color: #e4e4e7;"
+        "  border: 1px solid %1;"
+        "  border-radius: %2;"
+        "  background-color: %3;"
+        "  color: %4;"
         "  font-family: monospace;"
         "  font-size: 11px;"
         "}"
         "QPushButton:hover {"
-        "  border-color: #3b82f6;"
-        "  background-color: #323238;"
+        "  border-color: %5;"
+        "  background-color: %6;"
         "}"
-    );
+    ).arg(tc.borderSubtle,
+          tc.borderRadius.isEmpty() ? QString("4px") : tc.borderRadius,
+          tc.bgElevated,
+          tc.textSecondary,
+          tc.borderActive,
+          tc.bgSurface));
 }
 
 void ColorButton::onClicked() {
@@ -163,45 +169,38 @@ void PreferencesDialog::setupUi() {
 
     mainLayout->addWidget(headerBox);
 
-    // 2. Tab Widget & Live Preview Splitter
-    auto contentSplitter = new QHBoxLayout();
-    contentSplitter->setSpacing(14);
-
+    // 2. Tab Widget (previews live inside Appearance & Terminal tabs)
     m_tabWidget = new QTabWidget(this);
     m_tabWidget->addTab(createGeneralTab(), IconHelper::folderIcon(), "General");
-    m_tabWidget->addTab(createAppearanceTab(), IconHelper::layoutIcon(), "Appearance & Theme");
+    m_tabWidget->addTab(createAppearanceTab(), IconHelper::layoutIcon(), "Appearance");
     m_tabWidget->addTab(createTerminalTab(), IconHelper::sshIcon(), "Terminal");
     m_tabWidget->addTab(createLoggingTab(), IconHelper::logIcon(), "Logging");
-    contentSplitter->addWidget(m_tabWidget, 6);
 
-    auto previewPanel = createPreviewPanel();
-    contentSplitter->addWidget(previewPanel, 4);
-
-    mainLayout->addLayout(contentSplitter, 1);
+    mainLayout->addWidget(m_tabWidget, 1);
 
     // 3. Bottom Action Bar
     auto bottomBar = new QHBoxLayout();
     bottomBar->setSpacing(8);
 
-    auto applyLiveBtn = new QPushButton("Apply Live", this);
+    auto applyLiveBtn = new QPushButton(IconHelper::refreshIcon(), "Apply Live", this);
     applyLiveBtn->setToolTip("Apply changes immediately to running application and open terminals without closing");
     connect(applyLiveBtn, &QPushButton::clicked, this, &PreferencesDialog::onApplyLive);
     bottomBar->addWidget(applyLiveBtn);
 
-    auto saveDefaultBtn = new QPushButton("Save as Default", this);
+    auto saveDefaultBtn = new QPushButton(IconHelper::checkIcon(), "Save as Default", this);
     saveDefaultBtn->setToolTip("Save as default configuration to persist across future application launches");
     connect(saveDefaultBtn, &QPushButton::clicked, this, &PreferencesDialog::onSaveAsDefault);
     bottomBar->addWidget(saveDefaultBtn);
 
     bottomBar->addStretch(1);
 
-    auto okBtn = new QPushButton("OK", this);
+    auto okBtn = new QPushButton(IconHelper::checkIcon(QColor("#ffffff")), "OK", this);
+    okBtn->setObjectName("primaryButton");
     okBtn->setDefault(true);
-    okBtn->setStyleSheet("background-color: #2563eb; color: #ffffff; font-weight: bold; padding: 6px 18px; border-radius: 4px;");
     connect(okBtn, &QPushButton::clicked, this, &PreferencesDialog::onOk);
     bottomBar->addWidget(okBtn);
 
-    auto cancelBtn = new QPushButton("Cancel", this);
+    auto cancelBtn = new QPushButton(IconHelper::closeIcon(), "Cancel", this);
     connect(cancelBtn, &QPushButton::clicked, this, &PreferencesDialog::onCancel);
     bottomBar->addWidget(cancelBtn);
 
@@ -247,7 +246,7 @@ QWidget* PreferencesDialog::createGeneralTab() {
     layout->addWidget(sessionGroup);
 
     // SSH Client Executable Group
-    auto sshGroup = new QGroupBox("SSH & SFTP Client Executable", container);
+    auto sshGroup = new QGroupBox("SSH && SFTP Client Executable", container);
     auto sshLayout = new QVBoxLayout(sshGroup);
     sshLayout->setSpacing(8);
 
@@ -296,40 +295,47 @@ QWidget* PreferencesDialog::createGeneralTab() {
 // ============================================================================
 
 QWidget* PreferencesDialog::createAppearanceTab() {
-    auto scroll = new QScrollArea();
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-
-    auto container = new QWidget();
-    auto layout = new QVBoxLayout(container);
-    layout->setContentsMargins(8, 8, 8, 8);
-    layout->setSpacing(12);
+    auto tabWidget = new QWidget();
+    auto tabLayout = new QVBoxLayout(tabWidget);
+    tabLayout->setContentsMargins(8, 8, 8, 8);
+    tabLayout->setSpacing(10);
 
     // Top Preset Bar inside Appearance Tab
     auto presetBar = new QHBoxLayout();
-    presetBar->addWidget(new QLabel("Theme Preset:"));
-    m_presetCombo = new QComboBox(container);
+    presetBar->addWidget(new QLabel("Theme Preset:", tabWidget));
+    m_presetCombo = new QComboBox(tabWidget);
     m_presetCombo->setMinimumWidth(180);
     populatePresets();
     connect(m_presetCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &PreferencesDialog::onPresetChanged);
     presetBar->addWidget(m_presetCombo);
 
-    m_resetPresetBtn = new QPushButton("Reset to Preset", container);
+    m_resetPresetBtn = new QPushButton(IconHelper::refreshIcon(), "Reset to Preset", tabWidget);
     connect(m_resetPresetBtn, &QPushButton::clicked, this, &PreferencesDialog::onResetToPreset);
     presetBar->addWidget(m_resetPresetBtn);
     presetBar->addStretch(1);
 
-    m_importThemeBtn = new QPushButton("Import JSON...", container);
+    m_importThemeBtn = new QPushButton(IconHelper::folderOpenIcon(), "Import JSON...", tabWidget);
     connect(m_importThemeBtn, &QPushButton::clicked, this, &PreferencesDialog::onImportThemeJson);
     presetBar->addWidget(m_importThemeBtn);
 
-    m_exportThemeBtn = new QPushButton("Export JSON...", container);
+    m_exportThemeBtn = new QPushButton(IconHelper::uploadIcon(), "Export JSON...", tabWidget);
     connect(m_exportThemeBtn, &QPushButton::clicked, this, &PreferencesDialog::onExportThemeJson);
     presetBar->addWidget(m_exportThemeBtn);
-    layout->addLayout(presetBar);
+    tabLayout->addLayout(presetBar);
+
+    tabLayout->addWidget(createUiPreviewGroup(tabWidget));
+
+    auto scroll = new QScrollArea(tabWidget);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+
+    auto container = new QWidget();
+    auto layout = new QVBoxLayout(container);
+    layout->setContentsMargins(0, 0, 4, 0);
+    layout->setSpacing(12);
 
     // Typography Group
-    auto fontGroup = new QGroupBox("UI Typography & Geometry", container);
+    auto fontGroup = new QGroupBox("UI Typography && Geometry", container);
     auto fontLayout = new QGridLayout(fontGroup);
 
     fontLayout->addWidget(new QLabel("GUI Font Family:"), 0, 0);
@@ -386,7 +392,7 @@ QWidget* PreferencesDialog::createAppearanceTab() {
     layout->addWidget(fontGroup);
 
     // Surfaces & Backgrounds Group
-    auto surfGroup = new QGroupBox("Surfaces & Backgrounds", container);
+    auto surfGroup = new QGroupBox("Surfaces && Backgrounds", container);
     auto surfLayout = new QGridLayout(surfGroup);
 
     auto addColorRow = [this](QGridLayout* gl, int row, const QString& label, const QString& key, const QString& defaultHex) {
@@ -431,7 +437,7 @@ QWidget* PreferencesDialog::createAppearanceTab() {
     layout->addWidget(surfGroup);
 
     // Text & Accents Group
-    auto textGroup = new QGroupBox("Typography & Accents", container);
+    auto textGroup = new QGroupBox("Typography && Accents", container);
     auto textLayout = new QGridLayout(textGroup);
     addColorRow(textLayout, 0, "Primary Text:", "textPrimary", m_workingThemeColors.textPrimary);
     addColorRow(textLayout, 1, "Secondary Text:", "textSecondary", m_workingThemeColors.textSecondary);
@@ -442,7 +448,7 @@ QWidget* PreferencesDialog::createAppearanceTab() {
     layout->addWidget(textGroup);
 
     // Borders & Status
-    auto statusGroup = new QGroupBox("Borders & Status Indicators", container);
+    auto statusGroup = new QGroupBox("Borders && Status Indicators", container);
     auto statusLayout = new QGridLayout(statusGroup);
     addColorRow(statusLayout, 0, "Default Border:", "borderDefault", m_workingThemeColors.borderDefault);
     addColorRow(statusLayout, 1, "Active/Focus Border:", "borderActive", m_workingThemeColors.borderActive);
@@ -454,7 +460,8 @@ QWidget* PreferencesDialog::createAppearanceTab() {
 
     layout->addStretch(1);
     scroll->setWidget(container);
-    return scroll;
+    tabLayout->addWidget(scroll, 1);
+    return tabWidget;
 }
 
 // ============================================================================
@@ -462,17 +469,24 @@ QWidget* PreferencesDialog::createAppearanceTab() {
 // ============================================================================
 
 QWidget* PreferencesDialog::createTerminalTab() {
-    auto scroll = new QScrollArea();
+    auto tabWidget = new QWidget();
+    auto tabLayout = new QVBoxLayout(tabWidget);
+    tabLayout->setContentsMargins(8, 8, 8, 8);
+    tabLayout->setSpacing(10);
+
+    tabLayout->addWidget(createTerminalPreviewGroup(tabWidget));
+
+    auto scroll = new QScrollArea(tabWidget);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
 
     auto container = new QWidget();
     auto layout = new QVBoxLayout(container);
-    layout->setContentsMargins(8, 8, 8, 8);
+    layout->setContentsMargins(0, 0, 4, 0);
     layout->setSpacing(12);
 
     // Terminal Font Group
-    auto fontGroup = new QGroupBox("Terminal Font & Metrics", container);
+    auto fontGroup = new QGroupBox("Terminal Font && Metrics", container);
     auto fontLayout = new QGridLayout(fontGroup);
 
     fontLayout->addWidget(new QLabel("Monospace Font:"), 0, 0);
@@ -520,7 +534,7 @@ QWidget* PreferencesDialog::createTerminalTab() {
     layout->addWidget(fontGroup);
 
     // Terminal Viewport Colors Group
-    auto colorGroup = new QGroupBox("Terminal Viewport & Text Colors", container);
+    auto colorGroup = new QGroupBox("Terminal Viewport && Text Colors", container);
     auto colorLayout = new QGridLayout(colorGroup);
 
     colorLayout->addWidget(new QLabel("Default Background:"), 0, 0);
@@ -624,7 +638,8 @@ QWidget* PreferencesDialog::createTerminalTab() {
 
     layout->addStretch(1);
     scroll->setWidget(container);
-    return scroll;
+    tabLayout->addWidget(scroll, 1);
+    return tabWidget;
 }
 
 // ============================================================================
@@ -666,7 +681,7 @@ QWidget* PreferencesDialog::createLoggingTab() {
     layout->addWidget(dirGroup);
 
     // Log Output Mode Group
-    auto modeGroup = new QGroupBox("Log File Format & Timestamps", container);
+    auto modeGroup = new QGroupBox("Log File Format && Timestamps", container);
     auto modeLayout = new QFormLayout(modeGroup);
     modeLayout->setLabelAlignment(Qt::AlignRight);
     modeLayout->setSpacing(10);
@@ -717,50 +732,38 @@ QWidget* PreferencesDialog::createLoggingTab() {
 // Live Preview Panel
 // ============================================================================
 
-QWidget* PreferencesDialog::createPreviewPanel() {
-    auto panel = new QWidget(this);
-    auto layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(10);
-
-    auto prevTitle = new QLabel("Real-Time Preview", panel);
-    prevTitle->setStyleSheet("font-weight: bold; font-size: 13px; color: #a1a1aa;");
-    layout->addWidget(prevTitle);
-
-    // UI Preview
-    m_uiPreviewWidget = new QGroupBox("UI Preview", panel);
-    auto uiPrevLayout = new QVBoxLayout(m_uiPreviewWidget);
+QWidget* PreferencesDialog::createUiPreviewGroup(QWidget* parent) {
+    m_uiPreviewWidget = new QGroupBox("Real-Time UI Preview", parent);
+    auto uiPrevLayout = new QHBoxLayout(m_uiPreviewWidget);
+    uiPrevLayout->setSpacing(12);
 
     m_previewTabLabel = new QLabel("  SSH: production-server  x  ", m_uiPreviewWidget);
     uiPrevLayout->addWidget(m_previewTabLabel);
 
-    auto btnRow = new QHBoxLayout();
     m_previewButton = new QPushButton("Action Button", m_uiPreviewWidget);
-    btnRow->addWidget(m_previewButton);
+    uiPrevLayout->addWidget(m_previewButton);
 
     m_previewStatusDot = new QLabel(m_uiPreviewWidget);
     m_previewStatusDot->setFixedSize(10, 10);
-    btnRow->addWidget(m_previewStatusDot);
-    btnRow->addWidget(new QLabel("Connected", m_uiPreviewWidget));
-    btnRow->addStretch(1);
-    uiPrevLayout->addLayout(btnRow);
-    layout->addWidget(m_uiPreviewWidget);
+    uiPrevLayout->addWidget(m_previewStatusDot);
+    uiPrevLayout->addWidget(new QLabel("Connected", m_uiPreviewWidget));
+    uiPrevLayout->addStretch(1);
 
-    // Terminal Preview
-    auto termGroup = new QGroupBox("Terminal Viewport Preview", panel);
+    return m_uiPreviewWidget;
+}
+
+QWidget* PreferencesDialog::createTerminalPreviewGroup(QWidget* parent) {
+    auto termGroup = new QGroupBox("Real-Time Terminal Viewport Preview", parent);
     auto termLayout = new QVBoxLayout(termGroup);
 
     m_terminalPreviewLabel = new QLabel(termGroup);
     m_terminalPreviewLabel->setWordWrap(true);
     m_terminalPreviewLabel->setTextFormat(Qt::RichText);
-    m_terminalPreviewLabel->setMinimumHeight(190);
+    m_terminalPreviewLabel->setMinimumHeight(145);
     m_terminalPreviewLabel->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     termLayout->addWidget(m_terminalPreviewLabel);
 
-    layout->addWidget(termGroup);
-    layout->addStretch(1);
-
-    return panel;
+    return termGroup;
 }
 
 // ============================================================================
@@ -1180,6 +1183,7 @@ void PreferencesDialog::onTimestampFormatChanged(const QString& format) {
 
 // Action slots
 void PreferencesDialog::onApplyLive() {
+    m_appliedLive = true;
     syncWorkingConfigFromUi();
 
     // 1. Synchronize Theme
@@ -1286,6 +1290,10 @@ void PreferencesDialog::onOk() {
 }
 
 void PreferencesDialog::onCancel() {
+    if (!m_appliedLive) {
+        reject();
+        return;
+    }
     // Revert Theme to original snapshot
     Theme::resetToDefault();
     QJsonObject origJson;

@@ -1026,7 +1026,7 @@ QString Theme::getDarkStyleSheet() {
         }
 
         /* SpinBoxes */
-        QSpinBox {
+        QSpinBox, QDoubleSpinBox {
             background-color: %bgSurface%;
             color: %textSecondary%;
             border: 1px solid %borderSubtle%;
@@ -1035,18 +1035,20 @@ QString Theme::getDarkStyleSheet() {
             font-size: 11px;
             min-height: 18px;
         }
-        QSpinBox:hover {
+        QSpinBox:hover, QDoubleSpinBox:hover {
             border-color: %borderActive%;
         }
-        QSpinBox:focus {
+        QSpinBox:focus, QDoubleSpinBox:focus {
             border-color: %borderFocus%;
         }
-        QSpinBox::up-button, QSpinBox::down-button {
+        QSpinBox::up-button, QSpinBox::down-button,
+        QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
             background-color: %bgElevated%;
             border: none;
             width: 16px;
         }
-        QSpinBox::up-button:hover, QSpinBox::down-button:hover {
+        QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+        QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
             background-color: %borderSubtle%;
         }
 
@@ -1157,6 +1159,15 @@ QString Theme::getDarkStyleSheet() {
         }
         QToolButton::menu-indicator {
             image: none;
+        }
+
+        /* Scroll Areas */
+        QScrollArea {
+            background-color: transparent;
+            border: none;
+        }
+        QScrollArea > QWidget, QScrollArea > QWidget > QWidget {
+            background-color: transparent;
         }
 
         /* QTabWidget & QTabBar Styling */

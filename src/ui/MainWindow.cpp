@@ -36,7 +36,6 @@ MainWindow::MainWindow(QWidget* parent)
 {
     setWindowTitle("NiceTerm");
     resize(1200, 750);
-    setStyleSheet(Theme::getDarkStyleSheet());
 
     installEventFilter(this);
 
@@ -173,10 +172,6 @@ void MainWindow::setupMenuBar() {
         auto pane = m_tabManager->activePane();
         if (pane) pane->terminalWidget()->clearScreen();
     });
-    editMenu->addSeparator();
-    editMenu->addAction(IconHelper::settingsIcon(), "&Preferences...", this, [this]() {
-        onPreferencesTriggered(PreferencesTab::General);
-    }, QKeySequence::Preferences);
 
     // View Menu
     auto viewMenu = menuBar->addMenu("&View");
@@ -331,11 +326,6 @@ void MainWindow::setupMenuBar() {
             }
         }
     }, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S));
-
-    toolsMenu->addSeparator();
-    toolsMenu->addAction(IconHelper::settingsIcon(), "&Preferences...", this, [this]() {
-        onPreferencesTriggered(PreferencesTab::General);
-    });
 
     // Help Menu
     auto helpMenu = menuBar->addMenu("&Help");
@@ -604,9 +594,13 @@ void MainWindow::applyCurrentTheme() {
         QToolTip::setFont(tipFont);
     }
     QString qss = Theme::getDarkStyleSheet();
-    setStyleSheet(qss);
     if (qApp) {
+        if (!styleSheet().isEmpty()) {
+            setStyleSheet(QString());
+        }
         qApp->setStyleSheet(qss);
+    } else {
+        setStyleSheet(qss);
     }
     if (m_statusDot) {
         m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Idle));
@@ -714,10 +708,8 @@ void MainWindow::updateLoggingUiState() {
 
 void MainWindow::onPreferencesTriggered(PreferencesTab tab) {
     PreferencesDialog dlg(this, tab);
-    connect(&dlg, &PreferencesDialog::preferencesApplied, this, &MainWindow::applyCurrentTheme);
-    if (dlg.exec() == QDialog::Accepted) {
-        applyCurrentTheme();
-    }
+    connect(&dlg, &PreferencesDialog::preferencesApplied, this, &MainWindow::applyCurrentTheme, Qt::QueuedConnection);
+    dlg.exec();
 }
 
 void MainWindow::onLoggingConfigTriggered() {

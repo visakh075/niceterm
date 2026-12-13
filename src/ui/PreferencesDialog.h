@@ -88,13 +88,15 @@ private:
     QWidget* createAppearanceTab();
     QWidget* createTerminalTab();
     QWidget* createLoggingTab();
-    QWidget* createPreviewPanel();
+    QWidget* createUiPreviewGroup(QWidget* parent);
+    QWidget* createTerminalPreviewGroup(QWidget* parent);
 
     QTabWidget* m_tabWidget = nullptr;
 
     // Working copies for non-destructive editing & cancel
     ThemeColors m_originalThemeColors;
     ThemeColors m_workingThemeColors;
+    bool m_appliedLive = false;
 
     LoggingConfig m_workingLogging;
     QString m_workingSessionConfigPath;
