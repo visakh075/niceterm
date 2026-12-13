@@ -11,10 +11,14 @@ WIN_DOCKERFILE="buildkit/docker/Dockerfile.win-mingw-qt6"
 
 BUILD_IMAGES=false
 NATIVE_LINUX=false
+BUILD_LINUX=true
+BUILD_WINDOWS=true
 for arg in "$@"; do
     case "$arg" in
         --build-image|--build-images) BUILD_IMAGES=true ;;
         --native-linux) NATIVE_LINUX=true ;;
+        --linux-only) BUILD_LINUX=true; BUILD_WINDOWS=false ;;
+        --win-only|--windows-only) BUILD_LINUX=false; BUILD_WINDOWS=true ;;
     esac
 done
 
@@ -30,6 +34,7 @@ echo "================================================================="
 
 rm -rf releases/NiceTerm-* releases/SHA256SUMS.txt releases/*.sha256
 
+if [[ "$BUILD_LINUX" == "true" ]]; then
 echo "=== 1. Building, Testing, and Packaging Linux Release ==="
 if [[ "$NATIVE_LINUX" == "false" ]] && command -v docker >/dev/null 2>&1; then
     if [[ "$BUILD_IMAGES" == "true" || -z "$(docker images -q "$LINUX_IMAGE" 2>/dev/null)" ]]; then
@@ -44,7 +49,9 @@ else
     python3 buildkit/scripts/qtbuild.py test --preset "$LINUX_PRESET"
     python3 buildkit/scripts/qtbuild.py package --preset "$LINUX_PRESET"
 fi
+fi
 
+if [[ "$BUILD_WINDOWS" == "true" ]]; then
 echo "=== 2. Cross-Compiling and Packaging Windows Release (MinGW-w64 Qt 6) ==="
 if command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then
     python3 buildkit/scripts/qtbuild.py configure --preset win-cross-release
@@ -59,6 +66,7 @@ elif command -v docker >/dev/null 2>&1; then
 else
     echo "Error: Neither x86_64-w64-mingw32-g++ nor docker is available to build Windows executables." >&2
     exit 1
+fi
 fi
 
 echo "=== 3. Generating SHA256SUMS.txt ==="
