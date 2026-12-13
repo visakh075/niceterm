@@ -35,6 +35,8 @@ constexpr qint64 kMaxLogSizeBytes = 5 * 1024 * 1024; // 5 MB
 QMutex s_logMutex;
 QString s_logFilePath;
 QByteArray s_logPathUtf8;
+QString s_crashLogFilePath;
+QByteArray s_crashLogPathUtf8;
 
 const char* levelLabel(QtMsgType type) {
     switch (type) {
@@ -62,10 +64,11 @@ void writeLogLine(const QString& line) {
 
     rotateIfNeeded(s_logFilePath);
     QFile f(s_logFilePath);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+    if (f.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text | QIODevice::Unbuffered)) {
         QTextStream ts(&f);
         ts << line << '\n';
         ts.flush();
+        f.flush();
     }
 }
 
@@ -100,27 +103,38 @@ void writeRaw(int fd, const char* s) {
     }
 }
 
-void crashSignalHandler(int sig) {
-    int fd = -1;
-    if (!s_logPathUtf8.isEmpty()) {
-        fd = ::open(s_logPathUtf8.constData(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+void writeCrashDetailsToFd(int fd, int sig) {
+    if (fd < 0) return;
+    writeRaw(fd, "\n=== CRASH SIGNAL RECEIVED ===\nSignal: ");
+    char buf[32];
+    int n = snprintf(buf, sizeof(buf), "%d\n", sig);
+    if (n > 0) {
+        ssize_t unused = ::write(fd, buf, static_cast<size_t>(n));
+        (void)unused;
     }
-    if (fd >= 0) {
-        writeRaw(fd, "\n=== CRASH SIGNAL RECEIVED ===\nSignal: ");
-        char buf[32];
-        int n = snprintf(buf, sizeof(buf), "%d\n", sig);
-        if (n > 0) {
-            ssize_t unused = ::write(fd, buf, static_cast<size_t>(n));
-            (void)unused;
-        }
 #ifdef __GLIBC__
-        void* frames[64];
-        int count = ::backtrace(frames, 64);
-        writeRaw(fd, "Backtrace:\n");
-        ::backtrace_symbols_fd(frames, count, fd);
+    void* frames[64];
+    int count = ::backtrace(frames, 64);
+    writeRaw(fd, "Backtrace:\n");
+    ::backtrace_symbols_fd(frames, count, fd);
 #endif
-        writeRaw(fd, "=== END CRASH ===\n");
-        ::close(fd);
+    writeRaw(fd, "=== END CRASH ===\n");
+}
+
+void crashSignalHandler(int sig) {
+    if (!s_logPathUtf8.isEmpty()) {
+        int fd = ::open(s_logPathUtf8.constData(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (fd >= 0) {
+            writeCrashDetailsToFd(fd, sig);
+            ::close(fd);
+        }
+    }
+    if (!s_crashLogPathUtf8.isEmpty()) {
+        int cfd = ::open(s_crashLogPathUtf8.constData(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (cfd >= 0) {
+            writeCrashDetailsToFd(cfd, sig);
+            ::close(cfd);
+        }
     }
 
     // Re-raise with default handler so OS exit code / core dump behaves normally
@@ -128,22 +142,26 @@ void crashSignalHandler(int sig) {
     std::raise(sig);
 }
 #else
-LONG WINAPI windowsExceptionHandler(EXCEPTION_POINTERS* info) {
-    if (!s_logPathUtf8.isEmpty()) {
-        int fd = ::_open(s_logPathUtf8.constData(), _O_WRONLY | _O_CREAT | _O_APPEND, 0644);
-        if (fd >= 0) {
-            char buf[256];
-            DWORD code = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0;
-            void* addr = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionAddress : nullptr;
-            int n = snprintf(buf, sizeof(buf),
-                             "\n=== CRASH EXCEPTION ===\nCode: 0x%08lX Address: %p\n=== END CRASH ===\n",
-                             static_cast<unsigned long>(code), addr);
-            if (n > 0) {
-                ::_write(fd, buf, static_cast<unsigned int>(n));
-            }
-            ::_close(fd);
+void writeWinCrashToPath(const QByteArray& path, DWORD code, void* addr) {
+    if (path.isEmpty()) return;
+    int fd = ::_open(path.constData(), _O_WRONLY | _O_CREAT | _O_APPEND, 0644);
+    if (fd >= 0) {
+        char buf[256];
+        int n = snprintf(buf, sizeof(buf),
+                         "\n=== CRASH EXCEPTION ===\nCode: 0x%08lX Address: %p\n=== END CRASH ===\n",
+                         static_cast<unsigned long>(code), addr);
+        if (n > 0) {
+            ::_write(fd, buf, static_cast<unsigned int>(n));
         }
+        ::_close(fd);
     }
+}
+
+LONG WINAPI windowsExceptionHandler(EXCEPTION_POINTERS* info) {
+    DWORD code = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0;
+    void* addr = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionAddress : nullptr;
+    writeWinCrashToPath(s_logPathUtf8, code, addr);
+    writeWinCrashToPath(s_crashLogPathUtf8, code, addr);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 #endif
@@ -160,8 +178,20 @@ void terminateHandler() {
     } catch (...) {
         msg = "Uncaught unknown C++ exception";
     }
-    writeLogLine(QString("[%1] [FATAL] %2")
-        .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz"), msg));
+    QString line = QString("[%1] [FATAL] %2")
+        .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz"), msg);
+    writeLogLine(line);
+
+    QMutexLocker locker(&s_logMutex);
+    if (!s_crashLogFilePath.isEmpty()) {
+        QFile cf(s_crashLogFilePath);
+        if (cf.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text | QIODevice::Unbuffered)) {
+            QTextStream ts(&cf);
+            ts << line << '\n';
+            ts.flush();
+            cf.flush();
+        }
+    }
     std::abort();
 }
 
@@ -177,10 +207,14 @@ void AppLogger::install(const QString& logFilePath) {
         QDir().mkpath(QFileInfo(path).absolutePath());
     }
 
+    QString crashPath = QFileInfo(path).absolutePath() + "/niceterm-crashes.log";
+
     {
         QMutexLocker locker(&s_logMutex);
         s_logFilePath = path;
         s_logPathUtf8 = path.toUtf8();
+        s_crashLogFilePath = crashPath;
+        s_crashLogPathUtf8 = crashPath.toUtf8();
     }
 
     qInstallMessageHandler(qtMessageHandler);
