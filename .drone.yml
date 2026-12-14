@@ -55,3 +55,22 @@ steps:
     when:
       event:
         - tag
+
+  # 5. Mirror release artifacts to GitHub Releases upon Git tag
+  - name: publish-github-release
+    image: alpine:latest
+    environment:
+      GITHUB_TOKEN:
+        from_secret: github_token
+    commands:
+      - apk add --no-cache github-cli
+      - gh release create "${DRONE_TAG}" releases/*
+          --repo visakh075/niceterm
+          --title "${DRONE_TAG}"
+          --generate-notes
+        || gh release upload "${DRONE_TAG}" releases/*
+          --repo visakh075/niceterm
+          --clobber
+    when:
+      event:
+        - tag
