@@ -1,0 +1,89 @@
+#include "crypto_totp.hpp"
+#include "json_min.hpp"
+#include "session_store.hpp"
+
+#include <cassert>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <string>
+
+using namespace niceterm_cli;
+
+int main() {
+    // 1. TOTP RFC 6238 test vectors
+    const std::string rfcSecret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    assert(generateTotp(rfcSecret, 59) == "287082");
+    assert(generateTotp(rfcSecret, 1111111109) == "081804");
+    assert(generateTotp(rfcSecret, 1234567890) == "005924");
+
+    // 2. JSON & SessionConfig parsing
+    const std::string sampleJson = R"({
+        "sessions": [
+            {
+                "id": "ssh-1",
+                "name": "Prod Bastion",
+                "folder": "Production",
+                "protocol": "SSH",
+                "host": "bastion.example.com",
+                "port": 2222,
+                "username": "ops",
+                "authType": "key",
+                "keyPath": "/home/ops/.ssh/id_ed25519",
+                "totpSecret": "JBSWY3DPEHPK3PXP",
+                "autoLog": true
+            },
+            {
+                "id": "uart-1",
+                "name": "Board UART",
+                "protocol": "Serial",
+                "portName": "/dev/ttyUSB0",
+                "baudRate": 115200
+            }
+        ]
+    })";
+
+    const std::string tmpSessions = "/tmp/niceterm_cli_test_sessions.json";
+    {
+        std::ofstream f(tmpSessions);
+        f << sampleJson;
+    }
+
+    std::vector<SessionConfig> sessions;
+    assert(loadSavedSessions(tmpSessions, "", sessions));
+    assert(sessions.size() == 2);
+    assert(sessions[0].name == "Prod Bastion");
+    assert(sessions[0].port == 2222);
+    assert(sessions[0].keyPath == "/home/ops/.ssh/id_ed25519");
+    assert(sessions[0].totpSecret == "JBSWY3DPEHPK3PXP");
+    assert(sessions[0].autoLog == true);
+    assert(sessions[1].protocol == "Serial");
+    assert(sessions[1].portName == "/dev/ttyUSB0");
+    assert(sessions[1].baudRate == 115200);
+    std::remove(tmpSessions.c_str());
+
+    // 3. SessionLogger Plain ANSI stripping + pause/resume
+    const std::string tmpLog = "/tmp/niceterm_cli_test.log";
+    std::remove(tmpLog.c_str());
+    SessionLogger logger;
+    assert(logger.start(tmpLog, LogMode::Plain, false));
+    const std::string line1 = "\x1b[32mZero-Qt OK\x1b[0m\n";
+    logger.log(line1.data(), line1.size());
+    logger.pause();
+    const std::string line2 = "Paused\n";
+    logger.log(line2.data(), line2.size());
+    logger.resume();
+    const std::string line3 = "Resumed\n";
+    logger.log(line3.data(), line3.size());
+    logger.stop();
+
+    std::string logged = readFileString(tmpLog);
+    assert(logged.find("Zero-Qt OK") != std::string::npos);
+    assert(logged.find("\x1b[32m") == std::string::npos);
+    assert(logged.find("Paused") == std::string::npos);
+    assert(logged.find("Resumed") != std::string::npos);
+    std::remove(tmpLog.c_str());
+
+    std::cout << "All zero-Qt standalone tests passed.\n";
+    return 0;
+}

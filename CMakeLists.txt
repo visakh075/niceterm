@@ -55,6 +55,8 @@ set(NICETERM_SOURCES
     src/ui/DropOverlayWidget.cpp
     src/ui/NiceTabBar.h
     src/ui/NiceTabBar.cpp
+    src/ui/TerminalComponent.h
+    src/ui/TerminalComponent.cpp
     src/ui/TerminalPane.h
     src/ui/TerminalPane.cpp
     src/ui/TilingContainer.h
@@ -94,6 +96,7 @@ set(NICETERM_SOURCES
 
 # Core Library (OBJECT library so all object files link without static archive ordering issues on MinGW)
 add_library(niceterm_core OBJECT ${NICETERM_SOURCES})
+target_compile_definitions(niceterm_core PUBLIC NICETERM_ENABLE_SERIAL)
 target_include_directories(niceterm_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/resources
@@ -145,3 +148,4 @@ qtapp_add_test(test_escape_filtering SOURCES tests/test_escape_filtering.cpp LIN
 qtapp_add_test(test_mouse_tracking SOURCES tests/test_mouse_tracking.cpp LINKS niceterm_core)
 qtapp_add_test(test_theme SOURCES tests/test_theme.cpp LINKS niceterm_core DEFS SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 qtapp_add_test(test_serial SOURCES tests/test_serial.cpp LINKS niceterm_core)
+qtapp_add_test(test_terminal_component SOURCES tests/test_terminal_component.cpp LINKS niceterm_core)

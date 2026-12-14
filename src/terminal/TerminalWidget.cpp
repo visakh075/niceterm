@@ -1,7 +1,6 @@
 #include "TerminalWidget.h"
 #include "ui/Theme.h"
 #include "ui/IconHelper.h"
-#include "ui/TerminalPane.h"
 #include "../core/AppConfig.h"
 #include <QPainter>
 #include <QKeyEvent>
@@ -1416,12 +1415,8 @@ void TerminalWidget::contextMenuEvent(QContextMenuEvent* event) {
     menu.addAction("Clear Screen", this, &TerminalWidget::clearScreen);
     menu.addAction("Clear Scrollback", this, &TerminalWidget::clearScrollback);
 
-    // Forward to parent TerminalPane for pane layout controls
-    auto pane = qobject_cast<TerminalPane*>(parentWidget());
-    if (pane) {
-        menu.addSeparator();
-        pane->populatePaneMenu(&menu);
-    }
+    // Allow parent component/pane to append actions before showing
+    emit contextMenuRequested(&menu);
 
     menu.exec(event->globalPos());
 }

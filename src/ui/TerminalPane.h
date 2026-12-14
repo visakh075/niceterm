@@ -4,10 +4,7 @@
 #include <QWidget>
 #include <QLabel>
 #include <QToolButton>
-#include "../terminal/TerminalWidget.h"
-#include "../backend/ITerminalBackend.h"
-#include "../logging/SessionLogger.h"
-#include "../core/SessionConfig.h"
+#include "TerminalComponent.h"
 
 namespace NiceTerm {
 
@@ -17,10 +14,11 @@ public:
     explicit TerminalPane(const SessionConfig& config, QWidget* parent = nullptr);
     ~TerminalPane() override;
 
-    TerminalWidget* terminalWidget() const { return m_terminalWidget; }
-    ITerminalBackend* backend() const { return m_backend; }
-    SessionLogger* logger() const { return m_logger; }
-    SessionConfig config() const { return m_config; }
+    TerminalComponent* component() const { return m_component; }
+    TerminalWidget* terminalWidget() const { return m_component ? m_component->terminalWidget() : nullptr; }
+    ITerminalBackend* backend() const { return m_component ? m_component->backend() : nullptr; }
+    SessionLogger* logger() const { return m_component ? m_component->logger() : nullptr; }
+    SessionConfig config() const { return m_component ? m_component->config() : m_config; }
     QToolButton* reconnectButton() const { return m_reconnectBtn; }
     QToolButton* closeButton() const { return m_closeBtn; }
 
@@ -64,24 +62,18 @@ protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
 
 private slots:
-    void onBackendDataReceived(const QByteArray& data);
-    void onTerminalSendData(const QByteArray& data);
-    void onTerminalResized(int rows, int cols);
     void onBackendConnected();
     void onBackendDisconnected(const QString& reason);
     void onBackendError(const QString& error);
 
     void onLoggingStarted(const QString& filePath);
     void onLoggingStopped();
-    void onAuthPromptDetected(const QString& prompt, bool isTwoFactor);
 
 private:
     void setupUi();
 
     SessionConfig m_config;
-    TerminalWidget* m_terminalWidget = nullptr;
-    ITerminalBackend* m_backend = nullptr;
-    SessionLogger* m_logger = nullptr;
+    TerminalComponent* m_component = nullptr;
 
     // Header controls
     QWidget* m_headerWidget = nullptr;
