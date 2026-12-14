@@ -83,7 +83,19 @@ public:
     }
 
     void stop() {
-        if (file_.is_open()) file_.close();
+        if (file_.is_open()) {
+            if (active_ && mode_ == LogMode::Timestamped && !lineBuf_.empty()) {
+                std::time_t t = std::time(nullptr);
+                std::tm tmBuf {};
+                localtime_r(&t, &tmBuf);
+                char ts[32];
+                std::strftime(ts, sizeof(ts), "[%Y-%m-%d %H:%M:%S] ", &tmBuf);
+                file_.write(ts, static_cast<std::streamsize>(std::strlen(ts)));
+                file_.write(lineBuf_.data(), static_cast<std::streamsize>(lineBuf_.size()));
+                file_.flush();
+            }
+            file_.close();
+        }
         active_ = false;
         paused_ = false;
         lineBuf_.clear();
@@ -97,7 +109,7 @@ public:
 
     static std::string stripAnsi(const std::string& in) {
         static const std::regex ansiRe(
-            "\x1B\\[[0-9;?]*[ -/]*[@-~]|\x1B\\][^\x07\x1B]*(?:\x07|\x1B\\\\)|\x1B[@-Z\\\\-_]");
+            "\x1B\\[[0-9;?]*[ -/]*[@-~]|\x1B\\][^\x07\x1B]*(?:\x07|\x1B\\\\)|\x1B[()*+][0-9A-Za-z]|\x1B[@-Z\\\\-_]");
         return std::regex_replace(in, ansiRe, "");
     }
 
@@ -164,11 +176,15 @@ public:
         };
         replaceAll("%Y", y);
         replaceAll("%m", m);
+        replaceAll("%M", m);
         replaceAll("%d", d);
+        replaceAll("%D", d);
         replaceAll("%H", H);
-        replaceAll("%M", M);
+        replaceAll("%h", H);
+        replaceAll("%s", S);
         replaceAll("%S", S);
         replaceAll("{session}", sanitize(sessionName));
+        replaceAll("%n", sanitize(sessionName));
         replaceAll("{host}", sanitize(target));
         return out;
     }

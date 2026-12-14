@@ -259,16 +259,33 @@ std::string promptPassphrase() {
     return pass;
 }
 
+void mkdirP(const std::string& dir) {
+    if (dir.empty()) return;
+    std::string cur;
+    for (size_t i = 0; i < dir.size(); ++i) {
+        cur.push_back(dir[i]);
+        if (dir[i] == '/' && cur.size() > 1) {
+            mkdir(cur.c_str(), 0755);
+        }
+    }
+    mkdir(cur.c_str(), 0755);
+}
+
 std::string resolveAutoLogPath(const SessionConfig& cfg) {
     std::string dir = cfg.logDirectory;
     if (dir.empty()) {
         const char* home = std::getenv("HOME");
-        dir = (home ? std::string(home) : ".") + "/NiceTermLogs";
+        dir = (home ? std::string(home) : ".") + "/.niceterm/logs";
     }
-    mkdir(dir.c_str(), 0755);
+    mkdirP(dir);
     std::string target = (cfg.protocol == "Serial") ? (cfg.portName.empty() ? "uart" : cfg.portName) :
                          (cfg.protocol == "Local") ? "localhost" : cfg.host;
-    return dir + "/" + SessionLogger::generateFilename(cfg.logFileNamePattern, cfg.name, target);
+    std::string fname = SessionLogger::generateFilename(cfg.logFileNamePattern, cfg.name, target);
+    if (access(dir.c_str(), W_OK) != 0) {
+        const char* tmp = std::getenv("TMPDIR");
+        dir = (tmp && tmp[0]) ? std::string(tmp) : "/tmp";
+    }
+    return dir + "/" + fname;
 }
 
 LogMode parseLogModeStr(const std::string& m) {
@@ -558,8 +575,13 @@ int main(int argc, char* argv[]) {
                             if (logger.isActive()) {
                                 logger.stop();
                             } else {
-                                if (activeLogPath.empty()) activeLogPath = resolveAutoLogPath(cfg);
-                                logger.start(activeLogPath, activeLogMode, activeLogAppend);
+                                if (!hasLog) activeLogPath = resolveAutoLogPath(cfg);
+                                if (!logger.start(activeLogPath, activeLogMode, activeLogAppend)) {
+                                    std::string fallback = "/tmp/" + SessionLogger::generateFilename(cfg.logFileNamePattern, cfg.name, "session");
+                                    if (logger.start(fallback, activeLogMode, activeLogAppend)) {
+                                        activeLogPath = fallback;
+                                    }
+                                }
                             }
                         } else if (ch == 'p' || ch == 'P') {
                             if (logger.isActive()) {

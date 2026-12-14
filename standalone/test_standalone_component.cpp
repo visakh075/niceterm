@@ -67,7 +67,7 @@ int main() {
     std::remove(tmpLog.c_str());
     SessionLogger logger;
     assert(logger.start(tmpLog, LogMode::Plain, false));
-    const std::string line1 = "\x1b[32mZero-Qt OK\x1b[0m\n";
+    const std::string line1 = "\x1b(B\x1b[32mZero-Qt OK\x1b[0m\x1b(B\n";
     logger.log(line1.data(), line1.size());
     logger.pause();
     const std::string line2 = "Paused\n";
@@ -83,6 +83,23 @@ int main() {
     assert(logged.find("Paused") == std::string::npos);
     assert(logged.find("Resumed") != std::string::npos);
     std::remove(tmpLog.c_str());
+
+    // 4. Timestamped mode + partial-line flush + NiceTerm %n/%D/%h/%s pattern
+    const std::string tmpTsLog = "/tmp/niceterm_cli_ts_test.log";
+    std::remove(tmpTsLog.c_str());
+    assert(logger.start(tmpTsLog, LogMode::Timestamped, false));
+    const std::string tsLine1 = "First line\nPartial";
+    logger.log(tsLine1.data(), tsLine1.size());
+    logger.stop();
+
+    std::string tsLogged = readFileString(tmpTsLog);
+    assert(tsLogged.find("] First line\n") != std::string::npos);
+    assert(tsLogged.find("] Partial") != std::string::npos);
+    std::remove(tmpTsLog.c_str());
+
+    std::string fname = SessionLogger::generateFilename("%Y%M%D_%h%m%s_%n.log", "Prod Host", "10.0.0.1");
+    assert(fname.find("Prod_Host.log") != std::string::npos);
+    assert(fname.find('%') == std::string::npos);
 
     std::cout << "All zero-Qt standalone tests passed.\n";
     return 0;
