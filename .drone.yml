@@ -20,6 +20,10 @@ steps:
       - python3 buildkit/scripts/qtbuild.py build --preset linux-release
       - python3 buildkit/scripts/qtbuild.py test --preset linux-release
       - python3 buildkit/scripts/qtbuild.py package --preset linux-release
+      - cmake -S standalone -B build/standalone-linux -DCMAKE_BUILD_TYPE=Release
+      - cmake --build build/standalone-linux -j
+      - ctest --test-dir build/standalone-linux --output-on-failure
+      - VER="${DRONE_TAG#v}"; VER="${VER:-1.2.0}"; mkdir -p releases && tar -czf "releases/NiceTerm-CLI-${VER}-linux-x86_64.tar.gz" -C build/standalone-linux niceterm-cli
 
   # 2. Windows MinGW-w64 Qt 6 cross-compilation, DLL isolation, and NSIS installer
   - name: windows-cross-package
