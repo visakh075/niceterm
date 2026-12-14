@@ -28,7 +28,9 @@ void SshBackend::connectSession(const SessionConfig& config) {
     }
 
     // Resolve SSH client executable (System OpenSSH has 1st priority, or user/session selection)
-    QString sshExe = AppConfig::instance().resolveSshBinary(m_config.sshBinary);
+    QString sshExe = m_useGlobalConfig
+        ? AppConfig::instance().resolveSshBinary(m_config.sshBinary)
+        : (m_config.sshBinary.isEmpty() ? QStringLiteral("ssh") : m_config.sshBinary);
 
     QStringList args;
     args << "-tt"; // Force pseudo-terminal allocation
@@ -163,7 +165,7 @@ void SshBackend::connectSession(const SessionConfig& config) {
     emit dataReceived(QString("Connecting to %1 on port %2%3%4...\r\n").arg(target).arg(m_config.port).arg(proxyInfo).arg(cmdInfo).toUtf8());
 
     // Sync password and TOTP secret from ConfigManager if not yet populated in m_config
-    if (m_config.password.isEmpty() || m_config.totpSecret.isEmpty()) {
+    if (m_useGlobalConfig && (m_config.password.isEmpty() || m_config.totpSecret.isEmpty())) {
         auto& cfgMgr = ConfigManager::instance();
         if (!m_config.id.isEmpty() && cfgMgr.hasSession(m_config.id)) {
             auto s = cfgMgr.getSession(m_config.id);
@@ -182,8 +184,12 @@ void SshBackend::connectSession(const SessionConfig& config) {
 
     // Configure SSH_ASKPASS environment so OpenSSH routes password & 2FA prompts into NiceTerm
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    QString askpassPath = AppConfig::instance().resolveAskpassBinary();
-    env.insert("SSH_ASKPASS", askpassPath);
+    QString askpassPath = !m_askpassBinary.isEmpty()
+        ? m_askpassBinary
+        : (m_useGlobalConfig ? AppConfig::instance().resolveAskpassBinary() : QString());
+    if (!askpassPath.isEmpty()) {
+        env.insert("SSH_ASKPASS", askpassPath);
+    }
 
     // Force SSH_ASKPASS when saved password or 2FA secret is available
     bool hasSavedCredentials = !m_config.password.isEmpty() || !m_config.totpSecret.isEmpty();
@@ -207,13 +213,15 @@ void SshBackend::connectSession(const SessionConfig& config) {
         env.insert("NICETERM_TOTP_SECRET", m_config.totpSecret);
         env.insert("NICETERM_AUTO_2FA", "1");
     }
-    env.insert("NICETERM_THEME", AppConfig::instance().theme);
-    if (!AppConfig::instance().sessionConfigPath.isEmpty()) {
-        env.insert("NICETERM_SESSION_CONFIG", AppConfig::instance().sessionConfigPath);
-    }
-    QString filePass = ConfigManager::instance().filePassphrase();
-    if (!filePass.isEmpty()) {
-        env.insert("NICETERM_FILE_PASSPHRASE", filePass);
+    if (m_useGlobalConfig) {
+        env.insert("NICETERM_THEME", AppConfig::instance().theme);
+        if (!AppConfig::instance().sessionConfigPath.isEmpty()) {
+            env.insert("NICETERM_SESSION_CONFIG", AppConfig::instance().sessionConfigPath);
+        }
+        QString filePass = ConfigManager::instance().filePassphrase();
+        if (!filePass.isEmpty()) {
+            env.insert("NICETERM_FILE_PASSPHRASE", filePass);
+        }
     }
     m_pty->setProcessEnvironment(env);
 

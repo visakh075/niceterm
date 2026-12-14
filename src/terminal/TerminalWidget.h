@@ -75,6 +75,7 @@ signals:
     void titleChanged(const QString& title);
     void currentDirectoryChanged(const QString& path);
     void textCopied(const QString& summary);
+    void contextMenuRequested(QMenu* menu);
 
 protected:
     bool event(QEvent* event) override;

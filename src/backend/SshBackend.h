@@ -19,6 +19,9 @@ public:
     bool isConnected() const override;
     QString statusString() const override;
 
+    void setUseGlobalConfig(bool enabled) { m_useGlobalConfig = enabled; }
+    void setAskpassBinary(const QString& path) { m_askpassBinary = path; }
+
 private slots:
     void onPtyReadyRead(const QByteArray& data);
     void onPtyFinished(int exitCode);
@@ -32,6 +35,8 @@ private:
     bool m_connected = false;
     int m_rows = 24;
     int m_cols = 80;
+    bool m_useGlobalConfig = true;
+    QString m_askpassBinary;
 };
 
 } // namespace NiceTerm

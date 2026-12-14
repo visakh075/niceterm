@@ -26,6 +26,8 @@ LATEST_TAG="${DRONE_TAG:-$(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]
 if [ -n "$LATEST_TAG" ]; then
     export DRONE_TAG="$LATEST_TAG"
 fi
+RELEASE_VERSION="${DRONE_TAG#v}"
+RELEASE_VERSION="${RELEASE_VERSION:-1.2.0}"
 
 echo "================================================================="
 echo " NiceTerm Full Release Builder (Linux + Windows)"
@@ -42,13 +44,20 @@ if [[ "$NATIVE_LINUX" == "false" ]] && command -v docker >/dev/null 2>&1; then
         docker build -t "$LINUX_IMAGE" -f "$LINUX_DOCKERFILE" "$ROOT_DIR"
     fi
     docker run --rm -u "$(id -u):$(id -g)" -e DRONE_TAG="${DRONE_TAG}" -v "${ROOT_DIR}:/workspace" "$LINUX_IMAGE" \
-        bash -c "python3 buildkit/scripts/qtbuild.py configure --preset linux-release && python3 buildkit/scripts/qtbuild.py build --preset linux-release && python3 buildkit/scripts/qtbuild.py test --preset linux-release && python3 buildkit/scripts/qtbuild.py package --preset linux-release"
+        bash -c "python3 buildkit/scripts/qtbuild.py configure --preset linux-release && python3 buildkit/scripts/qtbuild.py build --preset linux-release && python3 buildkit/scripts/qtbuild.py test --preset linux-release && python3 buildkit/scripts/qtbuild.py package --preset linux-release && cmake -S standalone -B build/standalone-linux -DCMAKE_BUILD_TYPE=Release && cmake --build build/standalone-linux -j && QT_QPA_PLATFORM=offscreen ctest --test-dir build/standalone-linux --output-on-failure"
 else
     LINUX_PRESET="${LINUX_PRESET:-linux-make-release}"
     python3 buildkit/scripts/qtbuild.py configure --preset "$LINUX_PRESET"
     python3 buildkit/scripts/qtbuild.py test --preset "$LINUX_PRESET"
     python3 buildkit/scripts/qtbuild.py package --preset "$LINUX_PRESET"
+    cmake -S standalone -B build/standalone-linux -DCMAKE_BUILD_TYPE=Release
+    cmake --build build/standalone-linux -j
+    QT_QPA_PLATFORM=offscreen ctest --test-dir build/standalone-linux --output-on-failure
 fi
+echo "Packaging Linux standalone CLI release..."
+mkdir -p "${ROOT_DIR}/releases"
+tar -czf "${ROOT_DIR}/releases/NiceTerm-CLI-${RELEASE_VERSION}-linux-x86_64.tar.gz" \
+    -C "${ROOT_DIR}/build/standalone-linux" niceterm-cli
 fi
 
 if [[ "$BUILD_WINDOWS" == "true" ]]; then
