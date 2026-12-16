@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -142,7 +143,9 @@ inline int readTuiKey(const struct termios& rawMode) {
     if (seq[0] == '[') {
         if (seq[1] == 'A') return 1000;
         if (seq[1] == 'B') return 1001;
-        if (seq[1] == '3' && seq[2] == '~') return 1002;
+        if (seq[1] == '5' && seq[2] == '~') return 1003; // PgUp
+        if (seq[1] == '6' && seq[2] == '~') return 1004; // PgDn
+        if (seq[1] == '3' && seq[2] == '~') return 1002; // Delete
         if (seq[1] == '1' && seq[2] == '5' && seq[3] == '~') return 1014; // F5
     } else if (seq[0] == 'O') {
         if (seq[1] == 'P') return 1010; // F1
@@ -153,17 +156,161 @@ inline int readTuiKey(const struct termios& rawMode) {
     return 0;
 }
 
+inline void getTuiViewportSize(int& rows, int& cols) {
+    struct winsize ws {};
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row > 0 && ws.ws_col > 0) {
+        rows = ws.ws_row;
+        cols = ws.ws_col;
+    } else {
+        rows = 24;
+        cols = 80;
+    }
+}
+
+inline std::string runFileBrowserTui(const std::string& startDir,
+                                     const std::string& title,
+                                     const struct termios& rawMode,
+                                     bool pickDirectory = false) {
+    std::string curDir = startDir;
+    if (curDir.empty()) {
+        const char* home = std::getenv("HOME");
+        curDir = home ? std::string(home) : ".";
+    }
+    struct stat stCheck {};
+    if (stat(curDir.c_str(), &stCheck) != 0 || !S_ISDIR(stCheck.st_mode)) {
+        const char* home = std::getenv("HOME");
+        curDir = home ? std::string(home) : ".";
+    }
+
+    struct Entry {
+        std::string name;
+        std::string fullPath;
+        bool isDir;
+    };
+
+    size_t cursor = 0;
+    size_t scrollOff = 0;
+    bool showHidden = true;
+
+    while (true) {
+        std::vector<Entry> entries;
+        if (pickDirectory) {
+            entries.push_back({"[Select This Directory]", curDir, false});
+        }
+        if (curDir != "/") {
+            size_t slash = curDir.find_last_of('/');
+            std::string parent = (slash == std::string::npos || slash == 0) ? "/" : curDir.substr(0, slash);
+            entries.push_back({"..", parent, true});
+        }
+
+        std::vector<Entry> dirs, files;
+        if (DIR* d = opendir(curDir.c_str())) {
+            while (struct dirent* ent = readdir(d)) {
+                std::string name = ent->d_name;
+                if (name == "." || name == "..") continue;
+                if (!showHidden && name[0] == '.') continue;
+                std::string full = (curDir == "/" ? "" : curDir) + "/" + name;
+                struct stat st {};
+                bool isDir = (stat(full.c_str(), &st) == 0 && S_ISDIR(st.st_mode));
+                if (isDir) dirs.push_back({name + "/", full, true});
+                else if (!pickDirectory) files.push_back({name, full, false});
+            }
+            closedir(d);
+        }
+        auto byName = [](const Entry& a, const Entry& b) { return a.name < b.name; };
+        std::sort(dirs.begin(), dirs.end(), byName);
+        std::sort(files.begin(), files.end(), byName);
+        entries.insert(entries.end(), dirs.begin(), dirs.end());
+        entries.insert(entries.end(), files.begin(), files.end());
+
+        if (entries.empty()) cursor = 0;
+        else if (cursor >= entries.size()) cursor = entries.size() - 1;
+
+        int rows = 24, cols = 80;
+        getTuiViewportSize(rows, cols);
+        size_t maxVisible = static_cast<size_t>(std::max(5, rows - 7));
+        if (cursor < scrollOff) scrollOff = cursor;
+        if (cursor >= scrollOff + maxVisible) scrollOff = cursor - maxVisible + 1;
+
+        std::ostringstream oss;
+        oss << "\x1b[2J\x1b[H";
+        oss << "\x1b[1;36m=== " << title << " ===\x1b[0m\n";
+        oss << "  \x1b[33mDir:\x1b[0m " << curDir << "\n";
+        oss << "  \x1b[2mUp/Down: Move  |  Enter: Open/Select  |  .: Toggle Hidden  |  t: Type Path  |  Esc: Cancel\x1b[0m\n\n";
+
+        size_t endIdx = std::min(entries.size(), scrollOff + maxVisible);
+        for (size_t i = scrollOff; i < endIdx; ++i) {
+            bool active = (i == cursor);
+            if (active) oss << "  \x1b[1;44;97m > ";
+            else oss << "    ";
+            if (entries[i].isDir) oss << "\x1b[36m[DIR] ";
+            oss << entries[i].name;
+            if (active) oss << " \x1b[0m\n";
+            else oss << "\x1b[0m\n";
+        }
+        if (entries.size() > maxVisible) {
+            oss << "\n  \x1b[2m(" << (cursor + 1) << "/" << entries.size() << ")\x1b[0m\n";
+        }
+        tuiWrite(STDOUT_FILENO, oss.str());
+
+        int k = readTuiKey(rawMode);
+        if (k < 0 || k == 0x1b) return "";
+        if (k == 1000 && cursor > 0) --cursor;
+        else if (k == 1001 && cursor + 1 < entries.size()) ++cursor;
+        else if (k == 1003) { cursor = (cursor > maxVisible) ? (cursor - maxVisible) : 0; }
+        else if (k == 1004 && !entries.empty()) { cursor = std::min(entries.size() - 1, cursor + maxVisible); }
+        else if (k == '.') { showHidden = !showHidden; cursor = 0; scrollOff = 0; }
+        else if (k == 't' || k == 'T') {
+            std::string typed = promptLineTui("Enter path", curDir);
+            if (!typed.empty()) return typed;
+        } else if (k == '\r' || k == '\n') {
+            if (entries.empty()) continue;
+            const auto& chosen = entries[cursor];
+            if (chosen.isDir) {
+                curDir = chosen.fullPath;
+                cursor = 0;
+                scrollOff = 0;
+            } else {
+                return chosen.fullPath;
+            }
+        }
+    }
+}
+
+inline std::vector<std::string> splitCommaList(const std::string& s) {
+    std::vector<std::string> out;
+    std::istringstream iss(s);
+    std::string item;
+    while (std::getline(iss, item, ',')) {
+        std::string t = trimStr(item);
+        if (!t.empty()) out.push_back(t);
+    }
+    return out;
+}
+
+inline std::string joinCommaList(const std::vector<std::string>& v) {
+    std::string out;
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (i > 0) out += ", ";
+        out += v[i];
+    }
+    return out;
+}
+
 inline bool runSessionEditorTui(SessionConfig& cfg, bool isNew, const struct termios& rawMode) {
     if (isNew && cfg.id.empty()) cfg.id = generateSessionId();
 
     struct Field {
         std::string label;
         std::string value;
-        int action; // 0=edit, 1=cycle protocol, 2=cycle auth, 3=toggle autolog, 4=cycle logmode, 5=save, 6=cancel
-        bool secret = false;
+        int action; // 0=edit, 1=protocol, 2=auth, 3=autolog, 4=logmode, 5=save, 6=cancel, 7=proxyType, 8=forwardAgent, 9=compression, 10=auto2fa, 11=logAppend
     };
 
     size_t sel = 0;
+    size_t scrollOff = 0;
+    const char* homeEnv = std::getenv("HOME");
+    std::string homeStr = homeEnv ? std::string(homeEnv) : ".";
+
     while (true) {
         std::vector<Field> fields;
         fields.push_back({"Name", cfg.name, 0});
@@ -175,40 +322,67 @@ inline bool runSessionEditorTui(SessionConfig& cfg, bool isNew, const struct ter
             fields.push_back({"Port", std::to_string(cfg.port), 0});
             fields.push_back({"Username", cfg.username, 0});
             fields.push_back({"Auth Type (Enter to cycle)", cfg.authType, 2});
-            fields.push_back({"Private Key Path", cfg.keyPath, 0});
-            fields.push_back({"Password", cfg.password.empty() ? "" : "********", 0, true});
-            fields.push_back({"TOTP 2FA Secret", cfg.totpSecret.empty() ? "" : "********", 0, true});
-            fields.push_back({"ProxyJump", cfg.proxyJump, 0});
+            fields.push_back({"Private Key Path (Browse)", cfg.keyPath, 0});
+            fields.push_back({"Password", cfg.password.empty() ? "" : "********", 0});
+            fields.push_back({"TOTP 2FA Secret", cfg.totpSecret.empty() ? "" : "********", 0});
+            fields.push_back({"Auto Submit 2FA (toggle)", cfg.autoSubmit2Fa ? "true" : "false", 10});
+            fields.push_back({"Proxy Type (Enter to cycle)", cfg.proxyType, 7});
+            if (cfg.proxyType == "ProxyJump") {
+                fields.push_back({"ProxyJump", cfg.proxyJump, 0});
+            } else if (cfg.proxyType == "ProxyCommand") {
+                fields.push_back({"ProxyCommand", cfg.proxyCommand, 0});
+            }
+            fields.push_back({"Custom SSH Config -F (Browse)", cfg.customConfigFile, 0});
+            fields.push_back({"Forward Agent -A (toggle)", cfg.forwardAgent ? "true" : "false", 8});
+            fields.push_back({"Compression -C (toggle)", cfg.compression ? "true" : "false", 9});
+            fields.push_back({"Keepalive Interval (sec)", std::to_string(cfg.keepaliveInterval), 0});
+            fields.push_back({"Local Forwards (-L)", joinCommaList(cfg.localForwards), 0});
+            fields.push_back({"Remote Forwards (-R)", joinCommaList(cfg.remoteForwards), 0});
+            fields.push_back({"Dynamic SOCKS (-D)", cfg.dynamicForward, 0});
+            fields.push_back({"Extra -o Options", joinCommaList(cfg.extraOptions), 0});
+            fields.push_back({"Initial Command", cfg.initialCommand, 0});
         } else if (cfg.protocol == "Serial") {
-            fields.push_back({"UART Port", cfg.portName.empty() ? "/dev/ttyUSB0" : cfg.portName, 0});
+            fields.push_back({"UART Port (Browse /dev)", cfg.portName.empty() ? "/dev/ttyUSB0" : cfg.portName, 0});
             fields.push_back({"Baud Rate", std::to_string(cfg.baudRate), 0});
             fields.push_back({"Data Bits", std::to_string(cfg.dataBits), 0});
             fields.push_back({"Parity", cfg.parity, 0});
+            fields.push_back({"Stop Bits", cfg.stopBits, 0});
             fields.push_back({"Flow Control", cfg.flowControl, 0});
         }
 
-        fields.push_back({"Auto Log (Enter to toggle)", cfg.autoLog ? "true" : "false", 3});
+        fields.push_back({"Auto Log (toggle)", cfg.autoLog ? "true" : "false", 3});
         fields.push_back({"Log Mode (Enter to cycle)", cfg.logMode, 4});
-        fields.push_back({"Log Directory", cfg.logDirectory.empty() ? "~/.niceterm/logs" : cfg.logDirectory, 0});
+        fields.push_back({"Log Append (toggle)", cfg.logAppend ? "true" : "false", 11});
+        fields.push_back({"Log Directory (Browse)", cfg.logDirectory.empty() ? "~/.niceterm/logs" : cfg.logDirectory, 0});
+        fields.push_back({"Log Filename Pattern", cfg.logFileNamePattern, 0});
         fields.push_back({"[ Save Session ]", "", 5});
         fields.push_back({"[ Cancel ]", "", 6});
 
         if (sel >= fields.size()) sel = fields.size() - 1;
+        int rows = 24, cols = 80;
+        getTuiViewportSize(rows, cols);
+        size_t maxVisible = static_cast<size_t>(std::max(5, rows - 6));
+        if (sel < scrollOff) scrollOff = sel;
+        if (sel >= scrollOff + maxVisible) scrollOff = sel - maxVisible + 1;
 
         std::ostringstream oss;
         oss << "\x1b[2J\x1b[H";
         oss << "\x1b[1;36m=== " << (isNew ? "New Session" : "Edit Session: " + cfg.name) << " ===\x1b[0m\n";
-        oss << "  \x1b[2mUp/Down: Move  |  Enter: Edit/Toggle  |  Esc: Cancel\x1b[0m\n\n";
-        for (size_t i = 0; i < fields.size(); ++i) {
+        oss << "  \x1b[2mUp/Down/PgUp/PgDn: Move  |  Enter: Edit/Browse/Toggle  |  Esc: Cancel\x1b[0m\n\n";
+        size_t endIdx = std::min(fields.size(), scrollOff + maxVisible);
+        for (size_t i = scrollOff; i < endIdx; ++i) {
             bool active = (i == sel);
             if (active) oss << "  \x1b[1;44;97m > ";
             else oss << "    ";
             oss << fields[i].label;
-            if (fields[i].action < 5) {
+            if (fields[i].action != 5 && fields[i].action != 6) {
                 oss << ": \x1b[33m" << (fields[i].value.empty() ? "<empty>" : fields[i].value);
             }
             if (active) oss << " \x1b[0m\n";
             else oss << "\x1b[0m\n";
+        }
+        if (fields.size() > maxVisible) {
+            oss << "\n  \x1b[2m(" << (sel + 1) << "/" << fields.size() << ")\x1b[0m\n";
         }
         tuiWrite(STDOUT_FILENO, oss.str());
 
@@ -216,6 +390,8 @@ inline bool runSessionEditorTui(SessionConfig& cfg, bool isNew, const struct ter
         if (k < 0 || k == 0x1b) return false;
         if (k == 1000 && sel > 0) --sel;
         else if (k == 1001 && sel + 1 < fields.size()) ++sel;
+        else if (k == 1003) sel = (sel > maxVisible) ? (sel - maxVisible) : 0;
+        else if (k == 1004) sel = std::min(fields.size() - 1, sel + maxVisible);
         else if (k == '\r' || k == '\n') {
             const auto& f = fields[sel];
             if (f.action == 6) return false;
@@ -235,25 +411,60 @@ inline bool runSessionEditorTui(SessionConfig& cfg, bool isNew, const struct ter
                 if (cfg.logMode == "Plain") cfg.logMode = "Raw";
                 else if (cfg.logMode == "Raw") cfg.logMode = "Timestamped";
                 else cfg.logMode = "Plain";
+            } else if (f.action == 7) {
+                if (cfg.proxyType == "None") cfg.proxyType = "ProxyJump";
+                else if (cfg.proxyType == "ProxyJump") cfg.proxyType = "ProxyCommand";
+                else cfg.proxyType = "None";
+            } else if (f.action == 8) {
+                cfg.forwardAgent = !cfg.forwardAgent;
+            } else if (f.action == 9) {
+                cfg.compression = !cfg.compression;
+            } else if (f.action == 10) {
+                cfg.autoSubmit2Fa = !cfg.autoSubmit2Fa;
+            } else if (f.action == 11) {
+                cfg.logAppend = !cfg.logAppend;
             } else {
                 if (f.label == "Name") cfg.name = promptLineTui("Session Name", cfg.name);
                 else if (f.label == "Folder") cfg.folder = promptLineTui("Folder", cfg.folder);
                 else if (f.label == "Host") cfg.host = promptLineTui("SSH Host", cfg.host);
                 else if (f.label == "Port") cfg.port = std::atoi(promptLineTui("SSH Port", std::to_string(cfg.port)).c_str());
                 else if (f.label == "Username") cfg.username = promptLineTui("Username", cfg.username);
-                else if (f.label == "Private Key Path") cfg.keyPath = promptLineTui("Private Key Path", cfg.keyPath);
+                else if (f.label == "Private Key Path (Browse)") {
+                    std::string picked = runFileBrowserTui(homeStr + "/.ssh", "Select SSH Private Key", rawMode, false);
+                    if (!picked.empty()) {
+                        cfg.keyPath = picked;
+                        if (cfg.authType == "interactive") cfg.authType = "key";
+                    }
+                }
                 else if (f.label == "Password") cfg.password = promptLineTui("Password", cfg.password, true);
                 else if (f.label == "TOTP 2FA Secret") cfg.totpSecret = promptLineTui("Base32 TOTP Secret", cfg.totpSecret, true);
-                else if (f.label == "ProxyJump") {
-                    cfg.proxyJump = promptLineTui("ProxyJump", cfg.proxyJump);
-                    cfg.proxyType = cfg.proxyJump.empty() ? "None" : "ProxyJump";
+                else if (f.label == "ProxyJump") cfg.proxyJump = promptLineTui("ProxyJump (e.g. user@bastion)", cfg.proxyJump);
+                else if (f.label == "ProxyCommand") cfg.proxyCommand = promptLineTui("ProxyCommand (e.g. ssh -W %h:%p jump)", cfg.proxyCommand);
+                else if (f.label == "Custom SSH Config -F (Browse)") {
+                    std::string picked = runFileBrowserTui(homeStr + "/.ssh", "Select SSH Config File (-F)", rawMode, false);
+                    if (!picked.empty()) cfg.customConfigFile = picked;
                 }
-                else if (f.label == "UART Port") cfg.portName = promptLineTui("UART Port", cfg.portName);
+                else if (f.label == "Keepalive Interval (sec)") cfg.keepaliveInterval = std::atoi(promptLineTui("Keepalive Interval (sec)", std::to_string(cfg.keepaliveInterval)).c_str());
+                else if (f.label == "Local Forwards (-L)") cfg.localForwards = splitCommaList(promptLineTui("Local Forwards (-L, comma-separated)", joinCommaList(cfg.localForwards)));
+                else if (f.label == "Remote Forwards (-R)") cfg.remoteForwards = splitCommaList(promptLineTui("Remote Forwards (-R, comma-separated)", joinCommaList(cfg.remoteForwards)));
+                else if (f.label == "Dynamic SOCKS (-D)") cfg.dynamicForward = promptLineTui("Dynamic SOCKS Port/Bind (-D)", cfg.dynamicForward);
+                else if (f.label == "Extra -o Options") cfg.extraOptions = splitCommaList(promptLineTui("Extra -o Options (comma-separated)", joinCommaList(cfg.extraOptions)));
+                else if (f.label == "Initial Command") cfg.initialCommand = promptLineTui("Initial Command", cfg.initialCommand);
+                else if (f.label == "UART Port (Browse /dev)") {
+                    std::string picked = runFileBrowserTui("/dev", "Select UART/Serial Device", rawMode, false);
+                    if (!picked.empty()) cfg.portName = picked;
+                }
                 else if (f.label == "Baud Rate") cfg.baudRate = std::atoi(promptLineTui("Baud Rate", std::to_string(cfg.baudRate)).c_str());
                 else if (f.label == "Data Bits") cfg.dataBits = std::atoi(promptLineTui("Data Bits", std::to_string(cfg.dataBits)).c_str());
                 else if (f.label == "Parity") cfg.parity = promptLineTui("Parity (None/Even/Odd)", cfg.parity);
+                else if (f.label == "Stop Bits") cfg.stopBits = promptLineTui("Stop Bits (1/2)", cfg.stopBits);
                 else if (f.label == "Flow Control") cfg.flowControl = promptLineTui("Flow Control (None/Hardware/Software)", cfg.flowControl);
-                else if (f.label == "Log Directory") cfg.logDirectory = promptLineTui("Log Directory", cfg.logDirectory);
+                else if (f.label == "Log Directory (Browse)") {
+                    std::string start = cfg.logDirectory.empty() ? (homeStr + "/.niceterm/logs") : cfg.logDirectory;
+                    std::string picked = runFileBrowserTui(start, "Select Log Directory", rawMode, true);
+                    if (!picked.empty()) cfg.logDirectory = picked;
+                }
+                else if (f.label == "Log Filename Pattern") cfg.logFileNamePattern = promptLineTui("Log Filename Pattern", cfg.logFileNamePattern);
             }
         }
     }
@@ -261,8 +472,9 @@ inline bool runSessionEditorTui(SessionConfig& cfg, bool isNew, const struct ter
 
 inline int runSshImportTui(std::vector<SessionConfig>& savedSessions, const struct termios& rawMode) {
     const char* home = std::getenv("HOME");
-    std::string defPath = (home ? std::string(home) : ".") + "/.ssh/config";
-    std::string sshPath = promptLineTui("Path to SSH config file", defPath);
+    std::string startDir = (home ? std::string(home) : ".") + "/.ssh";
+    std::string sshPath = runFileBrowserTui(startDir, "Select SSH Config File to Import", rawMode, false);
+    if (sshPath.empty()) return 0;
     auto imported = parseSshConfigFile(sshPath);
     if (imported.empty()) {
         tuiWrite(STDOUT_FILENO, "\n  No hosts found in " + sshPath + ". Press Enter...");
@@ -272,13 +484,21 @@ inline int runSshImportTui(std::vector<SessionConfig>& savedSessions, const stru
 
     std::vector<bool> selected(imported.size(), true);
     size_t cursor = 0;
+    size_t scrollOff = 0;
 
     while (true) {
+        int rows = 24, cols = 80;
+        getTuiViewportSize(rows, cols);
+        size_t maxVisible = static_cast<size_t>(std::max(5, rows - 6));
+        if (cursor < scrollOff) scrollOff = cursor;
+        if (cursor >= scrollOff + maxVisible) scrollOff = cursor - maxVisible + 1;
+
         std::ostringstream oss;
         oss << "\x1b[2J\x1b[H";
         oss << "\x1b[1;36m=== Import from " << sshPath << " ===\x1b[0m\n";
         oss << "  \x1b[2mUp/Down: Move  |  Space: Toggle  |  a: All/None  |  Enter: Import Selected  |  Esc: Cancel\x1b[0m\n\n";
-        for (size_t i = 0; i < imported.size(); ++i) {
+        size_t endIdx = std::min(imported.size(), scrollOff + maxVisible);
+        for (size_t i = scrollOff; i < endIdx; ++i) {
             const auto& s = imported[i];
             std::string mark = selected[i] ? "[x]" : "[ ]";
             if (i == cursor) oss << "  \x1b[1;44;97m > " << mark << " ";
@@ -316,7 +536,9 @@ inline void runSwitchSessionsFileTui(std::string& sessionsPath,
                                      bool& isEncrypted,
                                      std::vector<SessionConfig>& savedSessions,
                                      const struct termios& rawMode) {
-    std::string newPath = promptLineTui("Sessions JSON path (existing or new)", sessionsPath);
+    size_t slash = sessionsPath.find_last_of('/');
+    std::string startDir = (slash != std::string::npos && slash > 0) ? sessionsPath.substr(0, slash) : ".";
+    std::string newPath = runFileBrowserTui(startDir, "Select Sessions JSON File (or press 't' to create new)", rawMode, false);
     if (newPath.empty()) return;
 
     struct stat st {};
@@ -422,6 +644,13 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         if (visible.empty()) selected = 0;
         else if (selected >= visible.size()) selected = visible.size() - 1;
 
+        static size_t scrollOff = 0;
+        int rows = 24, cols = 80;
+        getTuiViewportSize(rows, cols);
+        size_t maxVisible = static_cast<size_t>(std::max(5, rows - 8));
+        if (selected < scrollOff) scrollOff = selected;
+        if (selected >= scrollOff + maxVisible) scrollOff = selected - maxVisible + 1;
+
         std::ostringstream oss;
         oss << "\x1b[2J\x1b[H";
         oss << "\x1b[1;36m==========================================================================\x1b[0m\n";
@@ -433,13 +662,17 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         if (!statusMsg.empty()) oss << "  \x1b[32m" << statusMsg << "\x1b[0m\n";
         oss << "\n";
 
-        for (size_t i = 0; i < visible.size(); ++i) {
+        size_t endIdx = std::min(visible.size(), scrollOff + maxVisible);
+        for (size_t i = scrollOff; i < endIdx; ++i) {
             const auto& item = items[visible[i]];
             if (i == selected) {
                 oss << "  \x1b[1;44;97m > " << item.badge << " " << item.label << " \x1b[0m\n";
             } else {
                 oss << "    \x1b[36m" << item.badge << "\x1b[0m " << item.label << "\n";
             }
+        }
+        if (visible.size() > maxVisible) {
+            oss << "\n  \x1b[2m(" << (selected + 1) << "/" << visible.size() << ")\x1b[0m\n";
         }
         tuiWrite(STDOUT_FILENO, oss.str());
 
