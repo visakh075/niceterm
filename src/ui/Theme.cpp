@@ -924,6 +924,35 @@ QString Theme::getStyleSheet() {
     return getDarkStyleSheet();
 }
 
+QPalette Theme::buildPalette() {
+    QPalette pal;
+    QColor bgBase(s_colors.bgBase);
+    QColor bgSurface(s_colors.bgSurface);
+    QColor bgElevated(s_colors.bgElevated);
+    QColor textPrimary(s_colors.textPrimary);
+    QColor textMuted(s_colors.textMuted);
+    QColor textBright(Qt::white);
+    QColor accent(s_colors.accentBlue);
+
+    pal.setColor(QPalette::Window, bgBase);
+    pal.setColor(QPalette::WindowText, textPrimary);
+    pal.setColor(QPalette::Base, bgSurface);
+    pal.setColor(QPalette::AlternateBase, bgElevated);
+    pal.setColor(QPalette::ToolTipBase, bgElevated);
+    pal.setColor(QPalette::ToolTipText, textPrimary);
+    pal.setColor(QPalette::Text, textPrimary);
+    pal.setColor(QPalette::Button, bgElevated);
+    pal.setColor(QPalette::ButtonText, textPrimary);
+    pal.setColor(QPalette::BrightText, textBright);
+    pal.setColor(QPalette::Highlight, accent);
+    pal.setColor(QPalette::HighlightedText, textBright);
+    pal.setColor(QPalette::PlaceholderText, textMuted);
+    pal.setColor(QPalette::Disabled, QPalette::Text, textMuted);
+    pal.setColor(QPalette::Disabled, QPalette::WindowText, textMuted);
+    pal.setColor(QPalette::Disabled, QPalette::ButtonText, textMuted);
+    return pal;
+}
+
 QString Theme::getDarkStyleSheet() {
     const auto& c = s_colors;
     QString qss = QString::fromUtf8(R"(
@@ -1250,6 +1279,43 @@ QString Theme::getDarkStyleSheet() {
         }
         QToolButton#newTabButton:hover {
             background-color: %bgElevated%;
+        }
+
+        /* File Dialogs */
+        QFileDialog QAbstractItemView, QFileDialog QTreeView, QFileDialog QListView, QFileDialog QTableView {
+            background-color: %bgSurface%;
+            alternate-background-color: %bgElevated%;
+            color: %textPrimary%;
+            border: 1px solid %borderDefault%;
+            selection-background-color: %accentBlue%;
+            selection-color: #ffffff;
+            outline: none;
+        }
+        QFileDialog QAbstractItemView::item:hover, QFileDialog QTreeView::item:hover, QFileDialog QListView::item:hover {
+            background-color: %bgActive%;
+        }
+        QFileDialog QAbstractItemView::item:selected, QFileDialog QTreeView::item:selected, QFileDialog QListView::item:selected {
+            background-color: %accentBlue%;
+            color: #ffffff;
+        }
+        QFileDialog QHeaderView::section {
+            background-color: %bgElevated%;
+            color: %textSecondary%;
+            border: none;
+            border-right: 1px solid %borderDefault%;
+            border-bottom: 1px solid %borderDefault%;
+            padding: 4px 8px;
+            font-size: 11px;
+        }
+        QFileDialog QToolButton {
+            background-color: %bgElevated%;
+            border: 1px solid %borderSubtle%;
+            border-radius: %borderRadius%;
+            padding: 3px;
+        }
+        QFileDialog QToolButton:hover {
+            background-color: %bgActive%;
+            border-color: %borderActive%;
         }
 
         /* Splitters & Docks */

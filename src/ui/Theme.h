@@ -5,6 +5,7 @@
 #include <QStringList>
 #include <QColor>
 #include <QFont>
+#include <QPalette>
 #include <QJsonObject>
 
 namespace NiceTerm {
@@ -171,6 +172,7 @@ public:
     // Global Root Application Stylesheet
     static QString getDarkStyleSheet();
     static QString getStyleSheet(); // Alias for getDarkStyleSheet()
+    static QPalette buildPalette();
 
     // Specific GUI Element Stylesheets
     static QString statusDotStyle(StatusState state);

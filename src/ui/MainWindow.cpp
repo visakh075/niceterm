@@ -589,6 +589,7 @@ void MainWindow::applyThemePreset(ThemePreset preset) {
 void MainWindow::applyCurrentTheme() {
     if (qApp) {
         qApp->setFont(Theme::defaultGuiFont());
+        qApp->setPalette(Theme::buildPalette());
         QFont tipFont = Theme::defaultGuiFont();
         tipFont.setPointSize(qMax(8, tipFont.pointSize() > 0 ? tipFont.pointSize() - 1 : 9));
         QToolTip::setFont(tipFont);
