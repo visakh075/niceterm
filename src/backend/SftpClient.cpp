@@ -205,11 +205,11 @@ QList<SftpFileInfo> SftpClient::parseLsOutput(const QString& output) {
 }
 
 SftpClient::SftpClient(QObject* parent) : QObject(parent) {
-    m_process = new QProcess(this);
-    connect(m_process, &QProcess::readyReadStandardOutput, this, &SftpClient::onProcessReadyRead);
-    connect(m_process, &QProcess::readyReadStandardError, this, &SftpClient::onProcessReadyRead);
-    connect(m_process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-            this, &SftpClient::onProcessFinished);
+    m_browseProcess = new QProcess(this);
+    connect(m_browseProcess, &QProcess::readyReadStandardOutput, this, &SftpClient::onBrowseProcessReadyRead);
+    connect(m_browseProcess, &QProcess::readyReadStandardError, this, &SftpClient::onBrowseProcessReadyRead);
+    connect(m_browseProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, &SftpClient::onBrowseProcessFinished);
 
     m_progressTimer = new QTimer(this);
     m_progressTimer->setInterval(150);
@@ -224,39 +224,46 @@ void SftpClient::setConfig(const SessionConfig& config) {
     m_config = config;
 }
 
+void SftpClient::setMaxConcurrentTransfers(int count) {
+    m_maxConcurrentTransfers = qBound(1, count, 8);
+    if (!m_isPaused) {
+        dispatchTransferWorkers();
+    }
+}
+
 void SftpClient::cancelCurrentOperation() {
-    stopProgressTracking();
+    if (m_progressTimer && m_progressTimer->isActive()) {
+        m_progressTimer->stop();
+    }
     m_transferQueue.clear();
     m_failedTasks.clear();
-    m_isTransferring = false;
     m_isPaused = false;
-    m_isPausing = false;
     m_totalTasksInBatch = 0;
     m_completedTasksInBatch = 0;
 
-    if (m_process && m_process->state() != QProcess::NotRunning) {
-        m_process->kill();
-        m_process->waitForFinished(1000);
+    auto workers = m_activeWorkers;
+    m_activeWorkers.clear();
+    for (ActiveTransferWorker* w : workers) {
+        if (w->process) {
+            w->process->disconnect(this);
+            if (w->process->state() != QProcess::NotRunning) {
+                w->process->kill();
+                w->process->waitForFinished(500);
+            }
+            w->process->deleteLater();
+        }
+        delete w;
     }
-    m_isBusy = false;
-    m_onComplete = nullptr;
+
+    if (m_browseProcess && m_browseProcess->state() != QProcess::NotRunning) {
+        m_browseProcess->kill();
+        m_browseProcess->waitForFinished(1000);
+    }
+    m_isBrowsing = false;
+    m_onBrowseComplete = nullptr;
 }
 
-void SftpClient::executeBatchCommands(const QStringList& commands, const QString& opDescription,
-                                      std::function<void(bool, const QString&, const QString&)> onComplete) {
-    if (m_isBusy) {
-        emit operationFinished(opDescription, false, "SFTP client is currently busy with another operation.");
-        return;
-    }
-
-    m_isBusy = true;
-    m_currentOpDescription = opDescription;
-    m_onComplete = onComplete;
-    m_stdoutBuffer.clear();
-    m_stderrBuffer.clear();
-
-    emit operationStarted(opDescription);
-
+QProcess* SftpClient::launchSftpBatch(const QStringList& commands, QString& outError, QObject* processParent) {
     if (m_config.password.isEmpty() || m_config.totpSecret.isEmpty()) {
         auto& cfgMgr = ConfigManager::instance();
         if (!m_config.id.isEmpty() && cfgMgr.hasSession(m_config.id)) {
@@ -364,38 +371,64 @@ void SftpClient::executeBatchCommands(const QStringList& commands, const QString
         env.insert("NICETERM_FILE_PASSPHRASE", filePass);
     }
 
-    m_process->setProcessEnvironment(env);
-    m_process->start(sftpExe, args);
+    QProcess* proc = processParent ? m_browseProcess : new QProcess(this);
+    proc->setProcessEnvironment(env);
+    proc->start(sftpExe, args);
 
-    if (!m_process->waitForStarted(5000)) {
-        m_isBusy = false;
-        QString err = QString("Failed to start SFTP process (%1): %2").arg(sftpExe, m_process->errorString());
-        emit operationFinished(opDescription, false, err);
-        return;
+    if (!proc->waitForStarted(5000)) {
+        outError = QString("Failed to start SFTP process (%1): %2").arg(sftpExe, proc->errorString());
+        if (!processParent) {
+            proc->deleteLater();
+        }
+        return nullptr;
     }
 
     QByteArray batchData = (commands.join("\n") + "\n").toUtf8();
-    m_process->write(batchData);
-    m_process->closeWriteChannel();
+    proc->write(batchData);
+    proc->closeWriteChannel();
+    return proc;
 }
 
-void SftpClient::onProcessReadyRead() {
-    if (m_process) {
-        m_stdoutBuffer.append(m_process->readAllStandardOutput());
-        m_stderrBuffer.append(m_process->readAllStandardError());
+void SftpClient::executeBatchCommands(const QStringList& commands, const QString& opDescription,
+                                      std::function<void(bool, const QString&, const QString&)> onComplete) {
+    if (m_isBrowsing) {
+        emit operationFinished(opDescription, false, "SFTP browser is currently busy with another directory operation.");
+        return;
+    }
+
+    m_isBrowsing = true;
+    m_currentOpDescription = opDescription;
+    m_onBrowseComplete = onComplete;
+    m_browseStdoutBuffer.clear();
+    m_browseStderrBuffer.clear();
+
+    emit operationStarted(opDescription);
+
+    QString err;
+    if (!launchSftpBatch(commands, err, this)) {
+        m_isBrowsing = false;
+        m_onBrowseComplete = nullptr;
+        emit operationFinished(opDescription, false, err);
     }
 }
 
-void SftpClient::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
-    m_isBusy = false;
+void SftpClient::onBrowseProcessReadyRead() {
+    if (m_browseProcess) {
+        m_browseStdoutBuffer.append(m_browseProcess->readAllStandardOutput());
+        m_browseStderrBuffer.append(m_browseProcess->readAllStandardError());
+    }
+}
+
+void SftpClient::onBrowseProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
+    m_isBrowsing = false;
     bool success = (exitStatus == QProcess::NormalExit && exitCode == 0);
 
-    QString stdoutStr = QString::fromUtf8(m_stdoutBuffer);
-    QString stderrStr = QString::fromUtf8(m_stderrBuffer);
+    QString stdoutStr = QString::fromUtf8(m_browseStdoutBuffer);
+    QString stderrStr = QString::fromUtf8(m_browseStderrBuffer);
 
-    if (m_onComplete) {
-        auto cb = m_onComplete;
-        m_onComplete = nullptr;
+    if (m_onBrowseComplete) {
+        auto cb = m_onBrowseComplete;
+        m_onBrowseComplete = nullptr;
         cb(success, stdoutStr, stderrStr);
     }
 }
@@ -496,134 +529,261 @@ QString SftpClient::downloadFile(const QString& remoteFilePath, const QString& l
 
 void SftpClient::queueTransfer(const TransferTask& task) {
     m_transferQueue.append(task);
-    if (!m_isTransferring && !m_isPaused) {
-        m_totalTasksInBatch = m_transferQueue.size();
-        m_completedTasksInBatch = 0;
-        processNextTransferTask();
-    } else {
-        m_totalTasksInBatch = m_completedTasksInBatch + m_transferQueue.size() + (m_isTransferring ? 1 : 0);
+    m_totalTasksInBatch = m_completedTasksInBatch + m_transferQueue.size() + m_activeWorkers.size();
+    if (!m_isPaused) {
+        dispatchTransferWorkers();
     }
 }
 
-void SftpClient::processNextTransferTask() {
+void SftpClient::pauseTransfer(const QString& id) {
+    for (int i = 0; i < m_activeWorkers.size(); ++i) {
+        ActiveTransferWorker* w = m_activeWorkers[i];
+        if (w->task.id == id) {
+            m_activeWorkers.removeAt(i);
+            w->isPausing = true;
+
+            qint64 currentBytes = w->lastBytesTransferred;
+            if (!w->task.isUpload) {
+                QFileInfo fi(w->task.localPath);
+                if (fi.exists()) currentBytes = fi.size();
+            }
+            w->task.initialBytes = currentBytes;
+            w->task.isResume = true;
+            w->task.status = "Paused";
+
+            QString taskPath = w->task.localPath;
+            m_transferQueue.prepend(w->task);
+
+            if (w->process) {
+                w->process->disconnect(this);
+                if (w->process->state() != QProcess::NotRunning) {
+                    w->process->kill();
+                    w->process->waitForFinished(500);
+                }
+                w->process->deleteLater();
+            }
+            delete w;
+            emit transferPaused(id, taskPath);
+            updateProgressTimerState();
+            if (!m_isPaused) {
+                dispatchTransferWorkers();
+            }
+            return;
+        }
+    }
+
+    for (auto& task : m_transferQueue) {
+        if (task.id == id && task.status == "Queued") {
+            task.status = "Paused";
+            emit transferPaused(id, task.localPath);
+            return;
+        }
+    }
+}
+
+void SftpClient::resumeTransfer(const QString& id) {
+    for (auto& task : m_transferQueue) {
+        if (task.id == id && task.status == "Paused") {
+            task.status = "Queued";
+            emit transferResumed(id, task.localPath);
+            if (!m_isPaused) {
+                dispatchTransferWorkers();
+            }
+            return;
+        }
+    }
+}
+
+void SftpClient::retryTransfer(const QString& id) {
+    for (int i = 0; i < m_failedTasks.size(); ++i) {
+        if (m_failedTasks[i].id == id) {
+            TransferTask task = m_failedTasks.takeAt(i);
+            task.status = "Queued";
+            task.error.clear();
+            m_transferQueue.append(task);
+            m_totalTasksInBatch = m_completedTasksInBatch + m_transferQueue.size() + m_activeWorkers.size();
+            if (!m_isPaused) {
+                dispatchTransferWorkers();
+            }
+            return;
+        }
+    }
+}
+
+void SftpClient::dispatchTransferWorkers() {
     if (m_isPaused) {
         return;
     }
 
-    if (m_transferQueue.isEmpty()) {
-        m_isTransferring = false;
+    while (m_activeWorkers.size() < m_maxConcurrentTransfers && !m_transferQueue.isEmpty()) {
+        int nextIdx = -1;
+        for (int i = 0; i < m_transferQueue.size(); ++i) {
+            if (m_transferQueue[i].status != "Paused") {
+                nextIdx = i;
+                break;
+            }
+        }
+        if (nextIdx < 0) {
+            break;
+        }
+
+        auto* worker = new ActiveTransferWorker();
+        worker->task = m_transferQueue.takeAt(nextIdx);
+        worker->task.status = "Transferring";
+        worker->lastBytesTransferred = worker->task.initialBytes;
+        worker->timer.restart();
+
+        QString fileName = QFileInfo(worker->task.localPath).fileName();
+
+        QStringList commands;
+        if (worker->task.isUpload) {
+            QString targetDir = cleanRemotePath(m_currentDirectory, "");
+            if (!targetDir.isEmpty() && targetDir != ".") {
+                commands << QString("cd %1").arg(escapeSftpPath(targetDir));
+            }
+            if (worker->task.isResume) {
+                commands << QString("reput %1").arg(escapeSftpPath(worker->task.localPath));
+            } else {
+                commands << QString("put %1").arg(escapeSftpPath(worker->task.localPath));
+            }
+        } else {
+            QString localDir = QFileInfo(worker->task.localPath).path();
+            commands << QString("lcd %1").arg(escapeSftpPath(localDir));
+            if (worker->task.isDirectory) {
+                commands << QString("get -r %1").arg(escapeSftpPath(worker->task.remotePath));
+            } else if (worker->task.isResume) {
+                commands << QString("reget %1").arg(escapeSftpPath(worker->task.remotePath));
+            } else {
+                commands << QString("get %1").arg(escapeSftpPath(worker->task.remotePath));
+            }
+        }
+
+        QString err;
+        QProcess* proc = launchSftpBatch(commands, err, nullptr);
+        if (!proc) {
+            worker->task.status = "Failed";
+            worker->task.error = err;
+            m_failedTasks.append(worker->task);
+            emit transferFinished(worker->task.id, worker->task.localPath, worker->task.isUpload, false, err);
+            emit operationFinished(worker->task.isUpload ? "Upload" : "Download", false, err);
+            delete worker;
+            m_completedTasksInBatch++;
+            continue;
+        }
+
+        worker->process = proc;
+        m_activeWorkers.append(worker);
+
+        connect(proc, &QProcess::readyReadStandardOutput, this, [worker]() {
+            if (worker->process) worker->stdoutBuffer.append(worker->process->readAllStandardOutput());
+        });
+        connect(proc, &QProcess::readyReadStandardError, this, [worker]() {
+            if (worker->process) worker->stderrBuffer.append(worker->process->readAllStandardError());
+        });
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                this, [this, worker](int exitCode, QProcess::ExitStatus exitStatus) {
+            onWorkerFinished(worker, exitCode, exitStatus);
+        });
+
+        emit transferStarted(worker->task.id, fileName, worker->task.isUpload);
+    }
+
+    updateProgressTimerState();
+
+    if (m_activeWorkers.isEmpty() && m_transferQueue.isEmpty() && !m_isPaused) {
         m_totalTasksInBatch = 0;
         m_completedTasksInBatch = 0;
-        listDirectory(m_currentDirectory);
+        if (!m_isBrowsing) {
+            listDirectory(m_currentDirectory);
+        }
+    }
+}
+
+void SftpClient::onWorkerFinished(ActiveTransferWorker* worker, int exitCode, QProcess::ExitStatus exitStatus) {
+    if (!m_activeWorkers.removeOne(worker)) {
         return;
     }
 
-    m_isTransferring = true;
-    m_activeTask = m_transferQueue.takeFirst();
-    m_activeTask.status = "Transferring";
+    bool success = (exitStatus == QProcess::NormalExit && exitCode == 0);
+    QString stderrStr = QString::fromUtf8(worker->stderrBuffer);
+    TransferTask task = worker->task;
+    bool wasPausing = worker->isPausing;
 
-    QString fileName = QFileInfo(m_activeTask.localPath).fileName();
-    QString opName = m_activeTask.isUpload ? QString("Upload: %1").arg(fileName) : QString("Download: %1").arg(fileName);
+    if (worker->process) {
+        worker->process->deleteLater();
+    }
+    delete worker;
 
-    emit transferStarted(m_activeTask.id, fileName, m_activeTask.isUpload);
-
-    QStringList commands;
-    if (m_activeTask.isUpload) {
-        QString targetDir = cleanRemotePath(m_currentDirectory, "");
-        if (!targetDir.isEmpty() && targetDir != ".") {
-            commands << QString("cd %1").arg(escapeSftpPath(targetDir));
-        }
-        if (m_activeTask.isResume) {
-            commands << QString("reput %1").arg(escapeSftpPath(m_activeTask.localPath));
-        } else {
-            commands << QString("put %1").arg(escapeSftpPath(m_activeTask.localPath));
-        }
-    } else {
-        QString localDir = QFileInfo(m_activeTask.localPath).path();
-        commands << QString("lcd %1").arg(escapeSftpPath(localDir));
-        if (m_activeTask.isDirectory) {
-            commands << QString("get -r %1").arg(escapeSftpPath(m_activeTask.remotePath));
-        } else if (m_activeTask.isResume) {
-            commands << QString("reget %1").arg(escapeSftpPath(m_activeTask.remotePath));
-        } else {
-            commands << QString("get %1").arg(escapeSftpPath(m_activeTask.remotePath));
-        }
+    if (wasPausing) {
+        updateProgressTimerState();
+        return;
     }
 
-    startProgressTracking();
+    if (success) {
+        task.status = "Completed";
+        emit transferFinished(task.id, task.localPath, task.isUpload, true, QString());
+        emit operationFinished(task.isUpload ? "Upload" : "Download", true, QString());
+    } else {
+        QString err = stderrStr.trimmed().isEmpty()
+            ? (task.isUpload ? "Upload failed" : "Download failed")
+            : stderrStr.trimmed();
+        task.status = "Failed";
+        task.error = err;
+        m_failedTasks.append(task);
+        emit transferFinished(task.id, task.localPath, task.isUpload, false, err);
+        emit operationFinished(task.isUpload ? "Upload" : "Download", false, err);
+    }
 
-    executeBatchCommands(commands, opName, [this, fileName](bool success, const QString& stdoutStr, const QString& stderrStr) {
-        Q_UNUSED(stdoutStr);
-        stopProgressTracking();
-
-        if (m_isPausing) {
-            return;
-        }
-
-        if (success) {
-            m_activeTask.status = "Completed";
-            emit transferFinished(m_activeTask.id, m_activeTask.localPath, m_activeTask.isUpload, true, QString());
-            emit operationFinished(m_activeTask.isUpload ? "Upload" : "Download", true, QString());
-        } else {
-            QString err = stderrStr.trimmed().isEmpty()
-                ? (m_activeTask.isUpload ? "Upload failed" : "Download failed")
-                : stderrStr.trimmed();
-            m_activeTask.status = "Failed";
-            m_activeTask.error = err;
-            m_failedTasks.append(m_activeTask);
-            emit transferFinished(m_activeTask.id, m_activeTask.localPath, m_activeTask.isUpload, false, err);
-            emit operationFinished(m_activeTask.isUpload ? "Upload" : "Download", false, err);
-        }
-
-        m_completedTasksInBatch++;
-        if (!m_isPaused) {
-            processNextTransferTask();
-        } else {
-            m_isTransferring = false;
-        }
-    });
+    m_completedTasksInBatch++;
+    if (!m_isPaused) {
+        dispatchTransferWorkers();
+    } else {
+        updateProgressTimerState();
+    }
 }
 
 void SftpClient::pauseTransfers() {
     if (m_isPaused) return;
     m_isPaused = true;
 
-    if (m_isTransferring && m_process && m_process->state() != QProcess::NotRunning) {
-        m_isPausing = true;
-        stopProgressTracking();
+    auto workers = m_activeWorkers;
+    m_activeWorkers.clear();
+    for (int i = workers.size() - 1; i >= 0; --i) {
+        ActiveTransferWorker* w = workers[i];
+        w->isPausing = true;
 
-        qint64 currentBytes = m_lastBytesTransferred;
-        if (!m_activeTask.isUpload) {
-            QFileInfo fi(m_activeTask.localPath);
+        qint64 currentBytes = w->lastBytesTransferred;
+        if (!w->task.isUpload) {
+            QFileInfo fi(w->task.localPath);
             if (fi.exists()) currentBytes = fi.size();
         }
+        w->task.initialBytes = currentBytes;
+        w->task.isResume = true;
+        w->task.status = "Paused";
 
-        m_activeTask.initialBytes = currentBytes;
-        m_activeTask.isResume = true;
-        m_activeTask.status = "Paused";
+        QString taskId = w->task.id;
+        QString taskPath = w->task.localPath;
+        m_transferQueue.prepend(w->task);
 
-        QString taskId = m_activeTask.id;
-        QString taskPath = m_activeTask.localPath;
-
-        m_transferQueue.prepend(m_activeTask);
-
-        m_process->kill();
-        m_process->waitForFinished(500);
-
-        m_isTransferring = false;
-        m_isBusy = false;
-        m_isPausing = false;
-        m_onComplete = nullptr;
-
-        emit transferPaused(taskId, taskPath);
-    } else {
-        for (auto& task : m_transferQueue) {
-            if (task.status == "Queued") {
-                task.status = "Paused";
-                emit transferPaused(task.id, task.localPath);
+        if (w->process) {
+            w->process->disconnect(this);
+            if (w->process->state() != QProcess::NotRunning) {
+                w->process->kill();
+                w->process->waitForFinished(500);
             }
+            w->process->deleteLater();
+        }
+        delete w;
+        emit transferPaused(taskId, taskPath);
+    }
+
+    for (auto& task : m_transferQueue) {
+        if (task.status == "Queued") {
+            task.status = "Paused";
+            emit transferPaused(task.id, task.localPath);
         }
     }
+    updateProgressTimerState();
 }
 
 void SftpClient::resumeTransfers() {
@@ -637,9 +797,7 @@ void SftpClient::resumeTransfers() {
         }
     }
 
-    if (!m_isTransferring && !m_transferQueue.isEmpty()) {
-        processNextTransferTask();
-    }
+    dispatchTransferWorkers();
 }
 
 void SftpClient::retryFailedTransfers() {
@@ -652,32 +810,36 @@ void SftpClient::retryFailedTransfers() {
     }
     m_failedTasks.clear();
 
-    if (!m_isTransferring && !m_isPaused) {
-        m_totalTasksInBatch = m_transferQueue.size();
-        m_completedTasksInBatch = 0;
-        processNextTransferTask();
+    m_totalTasksInBatch = m_completedTasksInBatch + m_transferQueue.size() + m_activeWorkers.size();
+    if (!m_isPaused) {
+        dispatchTransferWorkers();
     }
 }
 
 void SftpClient::cancelTransfer(const QString& id) {
-    if (m_isTransferring && m_activeTask.id == id) {
-        stopProgressTracking();
-        QString path = m_activeTask.localPath;
-        bool isUp = m_activeTask.isUpload;
+    for (int i = 0; i < m_activeWorkers.size(); ++i) {
+        ActiveTransferWorker* w = m_activeWorkers[i];
+        if (w->task.id == id) {
+            m_activeWorkers.removeAt(i);
+            QString path = w->task.localPath;
+            bool isUp = w->task.isUpload;
+            if (w->process) {
+                w->process->disconnect(this);
+                if (w->process->state() != QProcess::NotRunning) {
+                    w->process->kill();
+                    w->process->waitForFinished(500);
+                }
+                w->process->deleteLater();
+            }
+            delete w;
 
-        if (m_process && m_process->state() != QProcess::NotRunning) {
-            m_process->kill();
-            m_process->waitForFinished(500);
+            emit transferFinished(id, path, isUp, false, "Cancelled");
+            updateProgressTimerState();
+            if (!m_isPaused) {
+                dispatchTransferWorkers();
+            }
+            return;
         }
-        m_isTransferring = false;
-        m_isBusy = false;
-        m_onComplete = nullptr;
-
-        emit transferFinished(id, path, isUp, false, "Cancelled");
-        if (!m_isPaused && !m_transferQueue.isEmpty()) {
-            processNextTransferTask();
-        }
-        return;
     }
 
     for (int i = 0; i < m_transferQueue.size(); ++i) {
@@ -689,30 +851,23 @@ void SftpClient::cancelTransfer(const QString& id) {
     }
 }
 
-void SftpClient::startProgressTracking() {
-    m_lastBytesTransferred = m_activeTask.initialBytes;
-    m_lastTimeMs = 0;
-    m_smoothedSpeed = 0.0;
-    m_transferTimer.restart();
-    if (m_progressTimer) {
-        m_progressTimer->start();
+void SftpClient::updateProgressTimerState() {
+    if (!m_progressTimer) return;
+    if (!m_activeWorkers.isEmpty()) {
+        if (!m_progressTimer->isActive()) m_progressTimer->start();
+    } else {
+        if (m_progressTimer->isActive()) m_progressTimer->stop();
     }
 }
 
-void SftpClient::stopProgressTracking() {
-    if (m_progressTimer && m_progressTimer->isActive()) {
-        m_progressTimer->stop();
-    }
-}
-
-qint64 SftpClient::getUploadBytesTransferred() {
+qint64 SftpClient::getUploadBytesTransferred(ActiveTransferWorker* worker) const {
 #ifdef Q_OS_LINUX
-    if (!m_process || m_process->state() == QProcess::NotRunning) return -1;
-    qint64 pid = m_process->processId();
+    if (!worker || !worker->process || worker->process->state() == QProcess::NotRunning) return -1;
+    qint64 pid = worker->process->processId();
     if (pid <= 0) return -1;
 
-    QString canonicalTarget = QFileInfo(m_activeTask.localPath).canonicalFilePath();
-    if (canonicalTarget.isEmpty()) canonicalTarget = m_activeTask.localPath;
+    QString canonicalTarget = QFileInfo(worker->task.localPath).canonicalFilePath();
+    if (canonicalTarget.isEmpty()) canonicalTarget = worker->task.localPath;
 
     QDir fdDir(QString("/proc/%1/fd").arg(pid));
     const QStringList entries = fdDir.entryList(QDir::Files);
@@ -732,69 +887,69 @@ qint64 SftpClient::getUploadBytesTransferred() {
             }
         }
     }
+#else
+    Q_UNUSED(worker);
 #endif
     return -1;
 }
 
 void SftpClient::onProgressTick() {
-    if (!m_isTransferring) return;
+    if (m_activeWorkers.isEmpty()) return;
 
-    qint64 currentBytes = 0;
-    qint64 totalBytes = m_activeTask.totalBytes;
+    for (ActiveTransferWorker* worker : m_activeWorkers) {
+        qint64 currentBytes = 0;
+        qint64 totalBytes = worker->task.totalBytes;
 
-    if (m_activeTask.isUpload) {
-        qint64 pos = getUploadBytesTransferred();
-        if (pos >= 0) {
-            currentBytes = pos;
+        if (worker->task.isUpload) {
+            qint64 pos = getUploadBytesTransferred(worker);
+            currentBytes = (pos >= 0) ? pos : worker->lastBytesTransferred;
         } else {
-            currentBytes = m_lastBytesTransferred;
-        }
-    } else {
-        QFileInfo fi(m_activeTask.localPath);
-        if (fi.exists()) {
-            currentBytes = fi.size();
-        }
-    }
-
-    qint64 nowMs = m_transferTimer.elapsed();
-    qint64 dt = nowMs - m_lastTimeMs;
-    if (dt >= 150) {
-        qint64 deltaBytes = currentBytes - m_lastBytesTransferred;
-        if (deltaBytes >= 0 && dt > 0) {
-            double instantSpeed = (deltaBytes * 1000.0) / dt;
-            if (m_smoothedSpeed <= 0.0) {
-                m_smoothedSpeed = instantSpeed;
-            } else {
-                m_smoothedSpeed = 0.7 * m_smoothedSpeed + 0.3 * instantSpeed;
+            QFileInfo fi(worker->task.localPath);
+            if (fi.exists()) {
+                currentBytes = fi.size();
             }
         }
-        m_lastBytesTransferred = currentBytes;
-        m_lastTimeMs = nowMs;
+
+        qint64 nowMs = worker->timer.elapsed();
+        qint64 dt = nowMs - worker->lastTimeMs;
+        if (dt >= 150) {
+            qint64 deltaBytes = currentBytes - worker->lastBytesTransferred;
+            if (deltaBytes >= 0 && dt > 0) {
+                double instantSpeed = (deltaBytes * 1000.0) / dt;
+                if (worker->smoothedSpeed <= 0.0) {
+                    worker->smoothedSpeed = instantSpeed;
+                } else {
+                    worker->smoothedSpeed = 0.7 * worker->smoothedSpeed + 0.3 * instantSpeed;
+                }
+            }
+            worker->lastBytesTransferred = currentBytes;
+            worker->lastTimeMs = nowMs;
+        }
+
+        int percent = 0;
+        if (totalBytes > 0) {
+            percent = qBound(0, int((currentBytes * 100) / totalBytes), 100);
+        }
+
+        int etaSeconds = 0;
+        if (worker->smoothedSpeed > 512.0 && totalBytes > currentBytes) {
+            etaSeconds = int((totalBytes - currentBytes) / worker->smoothedSpeed);
+        }
+
+        TransferProgress p;
+        p.id = worker->task.id;
+        p.fileName = QFileInfo(worker->task.localPath).fileName();
+        p.isUpload = worker->task.isUpload;
+        p.bytesTransferred = currentBytes;
+        p.totalBytes = totalBytes;
+        p.speedBytesPerSec = worker->smoothedSpeed;
+        p.percent = percent;
+        p.etaSeconds = etaSeconds;
+        p.queueIndex = m_completedTasksInBatch + 1;
+        p.queueTotal = qMax(1, m_totalTasksInBatch);
+
+        emit transferProgress(p);
     }
-
-    int percent = 0;
-    if (totalBytes > 0) {
-        percent = qBound(0, int((currentBytes * 100) / totalBytes), 100);
-    }
-
-    int etaSeconds = 0;
-    if (m_smoothedSpeed > 512.0 && totalBytes > currentBytes) {
-        etaSeconds = int((totalBytes - currentBytes) / m_smoothedSpeed);
-    }
-
-    TransferProgress p;
-    p.id = m_activeTask.id;
-    p.fileName = QFileInfo(m_activeTask.localPath).fileName();
-    p.isUpload = m_activeTask.isUpload;
-    p.bytesTransferred = currentBytes;
-    p.totalBytes = totalBytes;
-    p.speedBytesPerSec = m_smoothedSpeed;
-    p.percent = percent;
-    p.etaSeconds = etaSeconds;
-    p.queueIndex = m_completedTasksInBatch + 1;
-    p.queueTotal = qMax(1, m_totalTasksInBatch);
-
-    emit transferProgress(p);
 }
 
 void SftpClient::createDirectory(const QString& path) {

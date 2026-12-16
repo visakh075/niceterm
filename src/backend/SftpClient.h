@@ -58,9 +58,12 @@ public:
     QString currentDirectory() const { return m_currentDirectory; }
     void setCurrentDirectory(const QString& dir) { m_currentDirectory = dir; }
 
-    bool isBusy() const { return m_isBusy; }
+    bool isBusy() const { return m_isBrowsing || !m_activeWorkers.isEmpty(); }
+    bool isBrowsing() const { return m_isBrowsing; }
     bool isPaused() const { return m_isPaused; }
-    bool isTransferring() const { return m_isTransferring; }
+    bool isTransferring() const { return !m_activeWorkers.isEmpty(); }
+    int maxConcurrentTransfers() const { return m_maxConcurrentTransfers; }
+    void setMaxConcurrentTransfers(int count);
 
     // Asynchronous SFTP Operations
     void listDirectory(const QString& path = QString());
@@ -77,6 +80,9 @@ public:
     void pauseTransfers();
     void resumeTransfers();
     void retryFailedTransfers();
+    void pauseTransfer(const QString& id);
+    void resumeTransfer(const QString& id);
+    void retryTransfer(const QString& id);
     void cancelTransfer(const QString& id);
     void cancelCurrentOperation();
 
@@ -98,8 +104,8 @@ signals:
     void transferResumed(const QString& id, const QString& filePath);
 
 private slots:
-    void onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
-    void onProcessReadyRead();
+    void onBrowseProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
+    void onBrowseProcessReadyRead();
     void onProgressTick();
 
 private:
@@ -116,39 +122,48 @@ private:
         QString error;
     };
 
+    struct ActiveTransferWorker {
+        TransferTask task;
+        QProcess* process = nullptr;
+        QByteArray stdoutBuffer;
+        QByteArray stderrBuffer;
+        QElapsedTimer timer;
+        qint64 lastBytesTransferred = 0;
+        qint64 lastTimeMs = 0;
+        double smoothedSpeed = 0.0;
+        bool isPausing = false;
+    };
+
+    QProcess* launchSftpBatch(const QStringList& commands, QString& outError, QObject* processParent);
     void executeBatchCommands(const QStringList& commands, const QString& opDescription,
                               std::function<void(bool success, const QString& stdoutStr, const QString& stderrStr)> onComplete);
     void queueTransfer(const TransferTask& task);
-    void processNextTransferTask();
-    void startProgressTracking();
-    void stopProgressTracking();
-    qint64 getUploadBytesTransferred();
+    void dispatchTransferWorkers();
+    void onWorkerFinished(ActiveTransferWorker* worker, int exitCode, QProcess::ExitStatus exitStatus);
+    void updateProgressTimerState();
+    qint64 getUploadBytesTransferred(ActiveTransferWorker* worker) const;
 
     SessionConfig m_config;
     QString m_currentDirectory = ".";
-    bool m_isBusy = false;
 
-    QProcess* m_process = nullptr;
+    // Browse / metadata pipeline (never blocked by transfers)
+    bool m_isBrowsing = false;
+    QProcess* m_browseProcess = nullptr;
     QString m_currentOpDescription;
-    QByteArray m_stdoutBuffer;
-    QByteArray m_stderrBuffer;
-    std::function<void(bool, const QString&, const QString&)> m_onComplete;
+    QByteArray m_browseStdoutBuffer;
+    QByteArray m_browseStderrBuffer;
+    std::function<void(bool, const QString&, const QString&)> m_onBrowseComplete;
 
-    // Queue and progress monitoring
+    // Concurrent transfer worker pool
     QList<TransferTask> m_transferQueue;
     QList<TransferTask> m_failedTasks;
-    TransferTask m_activeTask;
-    bool m_isTransferring = false;
+    QList<ActiveTransferWorker*> m_activeWorkers;
+    int m_maxConcurrentTransfers = 1;
     bool m_isPaused = false;
-    bool m_isPausing = false;
     int m_totalTasksInBatch = 0;
     int m_completedTasksInBatch = 0;
 
     QTimer* m_progressTimer = nullptr;
-    QElapsedTimer m_transferTimer;
-    qint64 m_lastBytesTransferred = 0;
-    qint64 m_lastTimeMs = 0;
-    double m_smoothedSpeed = 0.0;
 };
 
 } // namespace NiceTerm
