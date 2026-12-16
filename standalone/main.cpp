@@ -368,6 +368,7 @@ void printHelp() {
               << "  -v, --version               Show version\n"
               << "  -s, --session <name_or_id>  Open a saved NiceTerm session\n"
               << "  --list-sessions             List saved NiceTerm sessions\n"
+              << "  --import-ssh [path]         Import hosts from ~/.ssh/config into sessions.json\n"
               << "  --add-session               Interactively add & save a new session\n"
               << "  --delete-session <name|id>  Delete a saved session\n"
               << "  --init-sessions             Create a new sessions.json file\n"
@@ -397,8 +398,8 @@ void printHelp() {
 int main(int argc, char* argv[]) {
     bool hasHost = false, hasSession = false, listSessions = false, forceLocal = false, hasSerial = false;
     bool addSession = false, deleteSession = false, initSessions = false, encryptSessions = false, decryptSessions = false, encryptFlag = false;
-    bool hasLog = false, noAppend = false;
-    std::string hostArg, sessionArg, deleteArg, sessionsFileArg, passphraseArg, serialArg, userArg, keyArg, authArg, totpArg, passArg, cmdArg, logArg;
+    bool hasLog = false, noAppend = false, importSsh = false;
+    std::string hostArg, sessionArg, deleteArg, sessionsFileArg, passphraseArg, serialArg, userArg, keyArg, authArg, totpArg, passArg, cmdArg, logArg, importSshPath;
     std::string logModeArg = "plain";
     int portArg = 22, baudArg = 115200;
 
@@ -416,6 +417,12 @@ int main(int argc, char* argv[]) {
         else if (a == "-H" || a == "--host") { hasHost = true; hostArg = needVal(a.c_str()); }
         else if (a == "-s" || a == "--session") { hasSession = true; sessionArg = needVal(a.c_str()); }
         else if (a == "--list-sessions") { listSessions = true; }
+        else if (a == "--import-ssh") {
+            importSsh = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                importSshPath = argv[++i];
+            }
+        }
         else if (a == "--add-session") { addSession = true; }
         else if (a == "--delete-session") { deleteSession = true; deleteArg = needVal(a.c_str()); }
         else if (a == "--init-sessions") { initSessions = true; }
@@ -532,6 +539,28 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         std::cout << "Deleted session '" << removedName << "' from " << activeSessionsPath << "\n";
+        return 0;
+    }
+
+    if (importSsh) {
+        std::vector<SessionConfig> sessions;
+        loadSessionsHelper(sessions, true);
+        if (importSshPath.empty()) {
+            const char* home = std::getenv("HOME");
+            importSshPath = (home ? std::string(home) : ".") + "/.ssh/config";
+        }
+        auto imported = parseSshConfigFile(importSshPath);
+        if (imported.empty()) {
+            std::cerr << "No hosts found in: " << importSshPath << "\n";
+            return 1;
+        }
+        sessions.insert(sessions.end(), imported.begin(), imported.end());
+        if (!saveSavedSessions(activeSessionsPath, activePassphrase, sessions, activeEncrypted)) {
+            std::cerr << "Failed to save sessions to: " << activeSessionsPath << "\n";
+            return 1;
+        }
+        std::cout << "Imported " << imported.size() << " host(s) from " << importSshPath
+                  << " into " << activeSessionsPath << "\n";
         return 0;
     }
 

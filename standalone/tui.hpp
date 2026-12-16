@@ -365,6 +365,7 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
     struct termios orig {}, raw {};
     tcgetattr(STDIN_FILENO, &orig);
     raw = orig;
+    raw.c_iflag &= ~static_cast<tcflag_t>(IXON);
     raw.c_lflag &= ~static_cast<tcflag_t>(ICANON | ECHO);
     raw.c_cc[VMIN] = 1;
     raw.c_cc[VTIME] = 0;
@@ -404,6 +405,9 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         items.push_back({"Local Shell ($SHELL)", "[LOCAL]", 1, 0});
         items.push_back({"Quick SSH Connect...", "[SSH]", 2, 0});
         items.push_back({"Quick UART / Serial Connect...", "[UART]", 3, 0});
+        items.push_back({"Import from SSH Config (~/.ssh/config)...", "[IMPORT]", 5, 0});
+        items.push_back({"New Session...", "[NEW]", 7, 0});
+        items.push_back({"Open / Switch Sessions File...", "[FILE]", 6, 0});
         items.push_back({"Quit", "[EXIT]", 4, 0});
 
         std::vector<size_t> visible;
@@ -492,6 +496,29 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         } else if (k == '\r' || k == '\n') {
             if (visible.empty()) continue;
             MenuItem picked = items[visible[selected]];
+            if (picked.kind == 5) {
+                int added = runSshImportTui(savedSessions, raw);
+                if (added > 0) {
+                    saveSessionsFile(sessionsPath, passphrase, savedSessions);
+                    statusMsg = "Imported " + std::to_string(added) + " session(s).";
+                }
+                continue;
+            }
+            if (picked.kind == 6) {
+                runSwitchSessionsFileTui(sessionsPath, passphrase, isEncrypted, savedSessions, raw);
+                selected = 0;
+                continue;
+            }
+            if (picked.kind == 7) {
+                SessionConfig newCfg;
+                if (runSessionEditorTui(newCfg, true, raw)) {
+                    savedSessions.push_back(newCfg);
+                    if (saveSessionsFile(sessionsPath, passphrase, savedSessions)) {
+                        statusMsg = "Saved new session: " + newCfg.name;
+                    }
+                }
+                continue;
+            }
             cleanupAndExit(PickerAction::ConnectSession);
             if (picked.kind == 4) return PickerAction::Quit;
             if (picked.kind == 0) {
