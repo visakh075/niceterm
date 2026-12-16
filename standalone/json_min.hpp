@@ -204,4 +204,76 @@ private:
     }
 };
 
+class JsonWriter {
+public:
+    static std::string stringify(const JsonValue& val, int indent = 2) {
+        std::string out;
+        writeVal(val, out, indent, 0);
+        out += '\n';
+        return out;
+    }
+
+private:
+    static void writeEscaped(const std::string& s, std::string& out) {
+        out += '"';
+        for (unsigned char c : s) {
+            switch (c) {
+                case '"': out += "\\\""; break;
+                case '\\': out += "\\\\"; break;
+                case '\b': out += "\\b"; break;
+                case '\f': out += "\\f"; break;
+                case '\n': out += "\\n"; break;
+                case '\r': out += "\\r"; break;
+                case '\t': out += "\\t"; break;
+                default:
+                    if (c < 0x20) {
+                        char buf[8];
+                        std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                        out += buf;
+                    } else {
+                        out += static_cast<char>(c);
+                    }
+                    break;
+            }
+        }
+        out += '"';
+    }
+
+    static void writeVal(const JsonValue& v, std::string& out, int indent, int depth) {
+        if (v.isNull()) { out += "null"; return; }
+        if (v.isBool()) { out += (v.asBool() ? "true" : "false"); return; }
+        if (v.isInt()) { out += std::to_string(v.asInt()); return; }
+        if (v.isDouble()) { out += std::to_string(std::get<double>(v.data)); return; }
+        if (v.isString()) { writeEscaped(v.asString(), out); return; }
+        if (v.isArray()) {
+            const auto& arr = v.asArray();
+            if (arr.empty()) { out += "[]"; return; }
+            out += "[\n";
+            for (size_t i = 0; i < arr.size(); ++i) {
+                out.append(static_cast<size_t>((depth + 1) * indent), ' ');
+                writeVal(arr[i], out, indent, depth + 1);
+                if (i + 1 < arr.size()) out += ',';
+                out += '\n';
+            }
+            out.append(static_cast<size_t>(depth * indent), ' ');
+            out += ']';
+            return;
+        }
+        const auto& obj = v.asObject();
+        if (obj.empty()) { out += "{}"; return; }
+        out += "{\n";
+        size_t idx = 0;
+        for (const auto& kv : obj) {
+            out.append(static_cast<size_t>((depth + 1) * indent), ' ');
+            writeEscaped(kv.first, out);
+            out += ": ";
+            writeVal(kv.second, out, indent, depth + 1);
+            if (++idx < obj.size()) out += ',';
+            out += '\n';
+        }
+        out.append(static_cast<size_t>(depth * indent), ' ');
+        out += '}';
+    }
+};
+
 } // namespace niceterm_cli

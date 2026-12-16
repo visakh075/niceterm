@@ -101,6 +101,37 @@ int main() {
     assert(fname.find("Prod_Host.log") != std::string::npos);
     assert(fname.find('%') == std::string::npos);
 
+    // 5. Save + Encrypt (AES-256-GCM formatVersion 3) + Load round-trip
+    const std::string tmpEncSessions = "/tmp/niceterm_cli_enc_sessions.json";
+    std::remove(tmpEncSessions.c_str());
+    SessionConfig s1;
+    s1.id = generateUuid();
+    s1.name = "Encrypted SSH";
+    s1.protocol = "SSH";
+    s1.host = "10.20.30.40";
+    s1.port = 2222;
+    s1.username = "root";
+    s1.totpSecret = "JBSWY3DPEHPK3PXP";
+    s1.autoLog = true;
+
+    std::vector<SessionConfig> toSave = {s1};
+    assert(saveSavedSessions(tmpEncSessions, "my-vault-pass", toSave, true));
+    assert(isSessionsFileEncrypted(tmpEncSessions));
+
+    std::vector<SessionConfig> wrongPass;
+    assert(!loadSavedSessions(tmpEncSessions, "wrong-pass", wrongPass));
+
+    std::vector<SessionConfig> decrypted;
+    assert(loadSavedSessions(tmpEncSessions, "my-vault-pass", decrypted));
+    assert(decrypted.size() == 1);
+    assert(decrypted[0].id == s1.id);
+    assert(decrypted[0].name == "Encrypted SSH");
+    assert(decrypted[0].host == "10.20.30.40");
+    assert(decrypted[0].port == 2222);
+    assert(decrypted[0].totpSecret == "JBSWY3DPEHPK3PXP");
+    assert(decrypted[0].autoLog == true);
+    std::remove(tmpEncSessions.c_str());
+
     std::cout << "All zero-Qt standalone tests passed.\n";
     return 0;
 }

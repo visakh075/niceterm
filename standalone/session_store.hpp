@@ -364,4 +364,325 @@ inline bool loadSavedSessions(const std::string& path,
     return true;
 }
 
+inline std::string generateSessionId() {
+    uint8_t b[16] = {};
+    RAND_bytes(b, sizeof(b));
+    char buf[40];
+    std::snprintf(buf, sizeof(buf),
+                  "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+                  b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                  b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+    return std::string(buf);
+}
+
+inline JsonValue sessionToJson(const SessionConfig& cfg) {
+    JsonObject obj;
+    obj["id"] = JsonValue{cfg.id.empty() ? generateSessionId() : cfg.id};
+    obj["name"] = JsonValue{cfg.name};
+    obj["folder"] = JsonValue{cfg.folder};
+    obj["protocol"] = JsonValue{cfg.protocol};
+
+    if (cfg.protocol == "SSH") {
+        obj["host"] = JsonValue{cfg.host};
+        obj["port"] = JsonValue{static_cast<int64_t>(cfg.port)};
+        obj["username"] = JsonValue{cfg.username};
+        obj["authType"] = JsonValue{cfg.authType};
+        obj["password"] = JsonValue{cfg.password};
+        obj["initialCommand"] = JsonValue{cfg.initialCommand};
+        obj["keyPath"] = JsonValue{cfg.keyPath};
+        obj["keepaliveInterval"] = JsonValue{static_cast<int64_t>(cfg.keepaliveInterval)};
+        obj["proxyType"] = JsonValue{cfg.proxyType};
+        obj["proxyJump"] = JsonValue{cfg.proxyJump};
+        obj["proxyCommand"] = JsonValue{cfg.proxyCommand};
+        obj["customConfigFile"] = JsonValue{cfg.customConfigFile};
+        obj["sshBinary"] = JsonValue{cfg.sshBinary};
+        obj["forwardAgent"] = JsonValue{cfg.forwardAgent};
+        obj["compression"] = JsonValue{cfg.compression};
+        obj["dynamicForward"] = JsonValue{cfg.dynamicForward};
+        obj["totpSecret"] = JsonValue{cfg.totpSecret};
+        obj["autoSubmit2Fa"] = JsonValue{cfg.autoSubmit2Fa};
+
+        JsonArray lf, rf, eo;
+        for (const auto& s : cfg.localForwards) lf.push_back(JsonValue{s});
+        for (const auto& s : cfg.remoteForwards) rf.push_back(JsonValue{s});
+        for (const auto& s : cfg.extraOptions) eo.push_back(JsonValue{s});
+        obj["localForwards"] = JsonValue{std::move(lf)};
+        obj["remoteForwards"] = JsonValue{std::move(rf)};
+        obj["extraOptions"] = JsonValue{std::move(eo)};
+    } else if (cfg.protocol == "Serial") {
+        obj["portName"] = JsonValue{cfg.portName};
+        obj["baudRate"] = JsonValue{static_cast<int64_t>(cfg.baudRate)};
+        obj["dataBits"] = JsonValue{static_cast<int64_t>(cfg.dataBits)};
+        obj["parity"] = JsonValue{cfg.parity};
+        obj["stopBits"] = JsonValue{cfg.stopBits};
+        obj["flowControl"] = JsonValue{cfg.flowControl};
+    }
+
+    obj["autoLog"] = JsonValue{cfg.autoLog};
+    obj["logDirectory"] = JsonValue{cfg.logDirectory};
+    obj["logFileNamePattern"] = JsonValue{cfg.logFileNamePattern};
+    obj["logMode"] = JsonValue{cfg.logMode};
+    obj["logAppend"] = JsonValue{cfg.logAppend};
+    return JsonValue{std::move(obj)};
+}
+
+inline void ensureParentDir(const std::string& filePath) {
+    size_t slash = filePath.find_last_of('/');
+    if (slash == std::string::npos || slash == 0) return;
+    std::string dir = filePath.substr(0, slash);
+    std::string cur;
+    for (size_t i = 0; i < dir.size(); ++i) {
+        cur.push_back(dir[i]);
+        if (dir[i] == '/' && cur.size() > 1) mkdir(cur.c_str(), 0755);
+    }
+    mkdir(cur.c_str(), 0755);
+}
+
+inline bool saveSessionsFile(const std::string& path,
+                             const std::string& passphrase,
+                             const std::vector<SessionConfig>& sessions) {
+    ensureParentDir(path);
+    JsonArray arr;
+    for (const auto& s : sessions) arr.push_back(sessionToJson(s));
+
+    JsonObject root;
+    root["sessions"] = JsonValue{std::move(arr)};
+    std::string jsonText = JsonWriter::stringify(JsonValue{std::move(root)}, 2);
+
+    std::string finalOut = jsonText;
+    if (!passphrase.empty()) {
+        std::vector<uint8_t> salt, iv, tag, cipher;
+        if (!encryptAes256Gcm(jsonText, passphrase, salt, iv, tag, cipher, 100000)) {
+            return false;
+        }
+        JsonObject env;
+        env["formatVersion"] = JsonValue{static_cast<int64_t>(3)};
+        env["encrypted"] = JsonValue{true};
+        env["kdf"] = JsonValue{std::string("PBKDF2-SHA256")};
+        env["iterations"] = JsonValue{static_cast<int64_t>(100000)};
+        env["salt"] = JsonValue{base64Encode(salt)};
+        env["iv"] = JsonValue{base64Encode(iv)};
+        env["tag"] = JsonValue{base64Encode(tag)};
+        env["ciphertext"] = JsonValue{base64Encode(cipher)};
+        finalOut = JsonWriter::stringify(JsonValue{std::move(env)}, 2);
+    }
+
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) return false;
+    out.write(finalOut.data(), static_cast<std::streamsize>(finalOut.size()));
+    return out.good();
+}
+
+inline void saveAppConfigSessionsPath(const std::string& sessionsPath) {
+    const char* home = std::getenv("HOME");
+    std::string niceDir = (home ? std::string(home) : ".") + "/.niceterm";
+    std::string appCfgPath = niceDir + "/app_config.json";
+    ensureParentDir(appCfgPath);
+
+    JsonValue doc;
+    std::string raw = readFileString(appCfgPath);
+    if (!raw.empty() && JsonParser::parse(raw, doc) && doc.isObject()) {
+        auto obj = doc.asObject();
+        obj["sessionConfigPath"] = JsonValue{sessionsPath};
+        std::string text = JsonWriter::stringify(JsonValue{std::move(obj)}, 2);
+        std::ofstream out(appCfgPath, std::ios::binary | std::ios::trunc);
+        if (out.is_open()) out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    } else {
+        JsonObject obj;
+        obj["sessionConfigPath"] = JsonValue{sessionsPath};
+        std::string text = JsonWriter::stringify(JsonValue{std::move(obj)}, 2);
+        std::ofstream out(appCfgPath, std::ios::binary | std::ios::trunc);
+        if (out.is_open()) out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    }
+}
+
+inline std::vector<SessionConfig> parseSshConfigFile(const std::string& path) {
+    std::vector<SessionConfig> out;
+    std::ifstream f(path);
+    if (!f.is_open()) return out;
+
+    SessionConfig cur;
+    bool inHost = false;
+    std::string line;
+    auto flushCur = [&]() {
+        if (inHost && !cur.name.empty() &&
+            cur.name.find('*') == std::string::npos &&
+            cur.name.find('?') == std::string::npos) {
+            if (cur.host.empty()) cur.host = cur.name;
+            cur.id = generateSessionId();
+            out.push_back(cur);
+        }
+    };
+
+    while (std::getline(f, line)) {
+        std::string t = trimStr(line);
+        if (t.empty() || t[0] == '#') continue;
+        std::istringstream iss(t);
+        std::string key;
+        iss >> key;
+        std::string val;
+        std::getline(iss, val);
+        val = trimStr(val);
+        std::string lkey = toLowerStr(key);
+        if (lkey == "host") {
+            flushCur();
+            cur = SessionConfig{};
+            cur.folder = "SSH Import";
+            cur.protocol = "SSH";
+            cur.name = val;
+            cur.host = val;
+            inHost = true;
+        } else if (inHost) {
+            if (lkey == "hostname") cur.host = val;
+            else if (lkey == "user") cur.username = val;
+            else if (lkey == "port") cur.port = std::atoi(val.c_str());
+            else if (lkey == "identityfile") { cur.keyPath = val; cur.authType = "key"; }
+            else if (lkey == "proxyjump") { cur.proxyType = "ProxyJump"; cur.proxyJump = val; }
+            else if (lkey == "proxycommand") { cur.proxyType = "ProxyCommand"; cur.proxyCommand = val; }
+        }
+    }
+    flushCur();
+    return out;
+}
+
+inline std::string generateUuid() {
+    uint8_t bytes[16] = {};
+    if (RAND_bytes(bytes, 16) != 1) {
+        std::time_t now = std::time(nullptr);
+        std::ostringstream oss;
+        oss << "cli-" << now << "-" << getpid();
+        return oss.str();
+    }
+    bytes[6] = (bytes[6] & 0x0F) | 0x40;
+    bytes[8] = (bytes[8] & 0x3F) | 0x80;
+    std::ostringstream oss;
+    oss << std::hex << std::setfill('0');
+    for (int i = 0; i < 16; ++i) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) oss << '-';
+        oss << std::setw(2) << static_cast<int>(bytes[i]);
+    }
+    return oss.str();
+}
+
+inline std::string jsonEscape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out += static_cast<char>(c);
+                }
+        }
+    }
+    return out;
+}
+
+inline std::string sessionToJsonString(const SessionConfig& s, const std::string& indent = "    ") {
+    std::ostringstream oss;
+    auto strArr = [&](const std::vector<std::string>& arr) {
+        oss << "[";
+        for (size_t i = 0; i < arr.size(); ++i) {
+            if (i > 0) oss << ", ";
+            oss << "\"" << jsonEscape(arr[i]) << "\"";
+        }
+        oss << "]";
+    };
+    const std::string i2 = indent + "  ";
+    oss << indent << "{\n";
+    oss << i2 << "\"id\": \"" << jsonEscape(s.id.empty() ? generateUuid() : s.id) << "\",\n";
+    oss << i2 << "\"name\": \"" << jsonEscape(s.name) << "\",\n";
+    oss << i2 << "\"folder\": \"" << jsonEscape(s.folder) << "\",\n";
+    oss << i2 << "\"protocol\": \"" << jsonEscape(s.protocol) << "\",\n";
+    oss << i2 << "\"host\": \"" << jsonEscape(s.host) << "\",\n";
+    oss << i2 << "\"port\": " << s.port << ",\n";
+    oss << i2 << "\"username\": \"" << jsonEscape(s.username) << "\",\n";
+    oss << i2 << "\"authType\": \"" << jsonEscape(s.authType) << "\",\n";
+    oss << i2 << "\"password\": \"" << jsonEscape(s.password) << "\",\n";
+    oss << i2 << "\"initialCommand\": \"" << jsonEscape(s.initialCommand) << "\",\n";
+    oss << i2 << "\"keyPath\": \"" << jsonEscape(s.keyPath) << "\",\n";
+    oss << i2 << "\"keepaliveInterval\": " << s.keepaliveInterval << ",\n";
+    oss << i2 << "\"proxyType\": \"" << jsonEscape(s.proxyType) << "\",\n";
+    oss << i2 << "\"proxyJump\": \"" << jsonEscape(s.proxyJump) << "\",\n";
+    oss << i2 << "\"proxyCommand\": \"" << jsonEscape(s.proxyCommand) << "\",\n";
+    oss << i2 << "\"customConfigFile\": \"" << jsonEscape(s.customConfigFile) << "\",\n";
+    oss << i2 << "\"sshBinary\": \"" << jsonEscape(s.sshBinary) << "\",\n";
+    oss << i2 << "\"forwardAgent\": " << (s.forwardAgent ? "true" : "false") << ",\n";
+    oss << i2 << "\"compression\": " << (s.compression ? "true" : "false") << ",\n";
+    oss << i2 << "\"dynamicForward\": \"" << jsonEscape(s.dynamicForward) << "\",\n";
+    oss << i2 << "\"localForwards\": "; strArr(s.localForwards); oss << ",\n";
+    oss << i2 << "\"remoteForwards\": "; strArr(s.remoteForwards); oss << ",\n";
+    oss << i2 << "\"extraOptions\": "; strArr(s.extraOptions); oss << ",\n";
+    oss << i2 << "\"totpSecret\": \"" << jsonEscape(s.totpSecret) << "\",\n";
+    oss << i2 << "\"autoSubmit2Fa\": " << (s.autoSubmit2Fa ? "true" : "false") << ",\n";
+    oss << i2 << "\"portName\": \"" << jsonEscape(s.portName) << "\",\n";
+    oss << i2 << "\"baudRate\": " << s.baudRate << ",\n";
+    oss << i2 << "\"dataBits\": " << s.dataBits << ",\n";
+    oss << i2 << "\"parity\": \"" << jsonEscape(s.parity) << "\",\n";
+    oss << i2 << "\"stopBits\": \"" << jsonEscape(s.stopBits) << "\",\n";
+    oss << i2 << "\"flowControl\": \"" << jsonEscape(s.flowControl) << "\",\n";
+    oss << i2 << "\"autoLog\": " << (s.autoLog ? "true" : "false") << ",\n";
+    oss << i2 << "\"logDirectory\": \"" << jsonEscape(s.logDirectory) << "\",\n";
+    oss << i2 << "\"logFileNamePattern\": \"" << jsonEscape(s.logFileNamePattern) << "\",\n";
+    oss << i2 << "\"logMode\": \"" << jsonEscape(s.logMode) << "\",\n";
+    oss << i2 << "\"logAppend\": " << (s.logAppend ? "true" : "false") << "\n";
+    oss << indent << "}";
+    return oss.str();
+}
+
+inline bool saveSavedSessions(const std::string& path,
+                              const std::string& passphrase,
+                              const std::vector<SessionConfig>& sessions,
+                              bool encryptFile) {
+    ensureParentDir(path);
+
+    std::ostringstream plain;
+    plain << "{\n  \"sessions\": [\n";
+    for (size_t i = 0; i < sessions.size(); ++i) {
+        plain << sessionToJsonString(sessions[i], "    ");
+        if (i + 1 < sessions.size()) plain << ",";
+        plain << "\n";
+    }
+    plain << "  ]\n}\n";
+
+    std::string output;
+    if (encryptFile) {
+        std::vector<uint8_t> salt, iv, tag, cipher;
+        if (!encryptAes256Gcm(plain.str(), passphrase, salt, iv, tag, cipher, 100000)) {
+            return false;
+        }
+        std::ostringstream enc;
+        enc << "{\n"
+            << "  \"formatVersion\": 3,\n"
+            << "  \"encrypted\": true,\n"
+            << "  \"kdf\": \"PBKDF2-SHA256\",\n"
+            << "  \"iterations\": 100000,\n"
+            << "  \"salt\": \"" << base64Encode(salt) << "\",\n"
+            << "  \"iv\": \"" << base64Encode(iv) << "\",\n"
+            << "  \"tag\": \"" << base64Encode(tag) << "\",\n"
+            << "  \"ciphertext\": \"" << base64Encode(cipher) << "\"\n"
+            << "}\n";
+        output = enc.str();
+    } else {
+        output = plain.str();
+    }
+
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f.is_open()) return false;
+    f.write(output.data(), static_cast<std::streamsize>(output.size()));
+    f.flush();
+    return f.good();
+}
+
 } // namespace niceterm_cli

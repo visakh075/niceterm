@@ -3,12 +3,14 @@
 #include "session_store.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 #include <vector>
@@ -27,7 +29,6 @@ inline void tuiWrite(int fd, const std::string& s) {
 inline void setScrollRegion(int rows) {
     if (rows < 3) return;
     std::ostringstream oss;
-    // Save cursor, set scroll region 1..(rows-1), restore cursor
     oss << "\x1b" << "7"
         << "\x1b[1;" << (rows - 1) << "r"
         << "\x1b" << "8";
@@ -96,17 +97,263 @@ enum class PickerAction {
     Quit
 };
 
-inline std::string readLineWithPrompt(const std::string& prompt, const std::string& defVal = "") {
-    std::cout << prompt;
-    if (!defVal.empty()) std::cout << " [" << defVal << "]";
-    std::cout << ": " << std::flush;
+inline std::string promptLineTui(const std::string& label, const std::string& curVal = "", bool secret = false) {
+    struct termios orig {}, cooked {};
+    tcgetattr(STDIN_FILENO, &orig);
+    cooked = orig;
+    cooked.c_lflag |= (ICANON | ECHO);
+    if (secret) cooked.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+    tcsetattr(STDIN_FILENO, TCSANOW, &cooked);
+
+    tuiWrite(STDOUT_FILENO, "\x1b[?25h\n  \x1b[1;36m" + label + "\x1b[0m");
+    if (!curVal.empty()) {
+        tuiWrite(STDOUT_FILENO, secret ? " [****]" : (" [" + curVal + "]"));
+    }
+    tuiWrite(STDOUT_FILENO, ": ");
+
     std::string line;
     std::getline(std::cin, line);
     line = trimStr(line);
-    return line.empty() ? defVal : line;
+
+    tcsetattr(STDIN_FILENO, TCSANOW, &orig);
+    tuiWrite(STDOUT_FILENO, "\x1b[?25l");
+    return line.empty() ? curVal : line;
 }
 
-inline PickerAction runInteractivePicker(const std::vector<SessionConfig>& savedSessions,
+inline int readTuiKey(const struct termios& rawMode) {
+    // Returns:
+    //  >=0: ASCII char
+    //  1000: Up, 1001: Down, 1002: Delete
+    //  1010..1014: F1..F5
+    char c = 0;
+    if (::read(STDIN_FILENO, &c, 1) <= 0) return -1;
+    unsigned char uc = static_cast<unsigned char>(c);
+    if (uc != 0x1b) return static_cast<int>(uc);
+
+    char seq[4] = {0, 0, 0, 0};
+    struct termios tmp = rawMode;
+    tmp.c_cc[VMIN] = 0;
+    tmp.c_cc[VTIME] = 1;
+    tcsetattr(STDIN_FILENO, TCSANOW, &tmp);
+    ssize_t n = ::read(STDIN_FILENO, seq, 4);
+    tcsetattr(STDIN_FILENO, TCSANOW, &rawMode);
+
+    if (n <= 0) return 0x1b;
+    if (seq[0] == '[') {
+        if (seq[1] == 'A') return 1000;
+        if (seq[1] == 'B') return 1001;
+        if (seq[1] == '3' && seq[2] == '~') return 1002;
+        if (seq[1] == '1' && seq[2] == '5' && seq[3] == '~') return 1014; // F5
+    } else if (seq[0] == 'O') {
+        if (seq[1] == 'P') return 1010; // F1
+        if (seq[1] == 'Q') return 1011; // F2
+        if (seq[1] == 'R') return 1012; // F3
+        if (seq[1] == 'S') return 1013; // F4
+    }
+    return 0;
+}
+
+inline bool runSessionEditorTui(SessionConfig& cfg, bool isNew, const struct termios& rawMode) {
+    if (isNew && cfg.id.empty()) cfg.id = generateSessionId();
+
+    struct Field {
+        std::string label;
+        std::string value;
+        int action; // 0=edit, 1=cycle protocol, 2=cycle auth, 3=toggle autolog, 4=cycle logmode, 5=save, 6=cancel
+        bool secret = false;
+    };
+
+    size_t sel = 0;
+    while (true) {
+        std::vector<Field> fields;
+        fields.push_back({"Name", cfg.name, 0});
+        fields.push_back({"Folder", cfg.folder, 0});
+        fields.push_back({"Protocol (Enter to cycle)", cfg.protocol, 1});
+
+        if (cfg.protocol == "SSH") {
+            fields.push_back({"Host", cfg.host, 0});
+            fields.push_back({"Port", std::to_string(cfg.port), 0});
+            fields.push_back({"Username", cfg.username, 0});
+            fields.push_back({"Auth Type (Enter to cycle)", cfg.authType, 2});
+            fields.push_back({"Private Key Path", cfg.keyPath, 0});
+            fields.push_back({"Password", cfg.password.empty() ? "" : "********", 0, true});
+            fields.push_back({"TOTP 2FA Secret", cfg.totpSecret.empty() ? "" : "********", 0, true});
+            fields.push_back({"ProxyJump", cfg.proxyJump, 0});
+        } else if (cfg.protocol == "Serial") {
+            fields.push_back({"UART Port", cfg.portName.empty() ? "/dev/ttyUSB0" : cfg.portName, 0});
+            fields.push_back({"Baud Rate", std::to_string(cfg.baudRate), 0});
+            fields.push_back({"Data Bits", std::to_string(cfg.dataBits), 0});
+            fields.push_back({"Parity", cfg.parity, 0});
+            fields.push_back({"Flow Control", cfg.flowControl, 0});
+        }
+
+        fields.push_back({"Auto Log (Enter to toggle)", cfg.autoLog ? "true" : "false", 3});
+        fields.push_back({"Log Mode (Enter to cycle)", cfg.logMode, 4});
+        fields.push_back({"Log Directory", cfg.logDirectory.empty() ? "~/.niceterm/logs" : cfg.logDirectory, 0});
+        fields.push_back({"[ Save Session ]", "", 5});
+        fields.push_back({"[ Cancel ]", "", 6});
+
+        if (sel >= fields.size()) sel = fields.size() - 1;
+
+        std::ostringstream oss;
+        oss << "\x1b[2J\x1b[H";
+        oss << "\x1b[1;36m=== " << (isNew ? "New Session" : "Edit Session: " + cfg.name) << " ===\x1b[0m\n";
+        oss << "  \x1b[2mUp/Down: Move  |  Enter: Edit/Toggle  |  Esc: Cancel\x1b[0m\n\n";
+        for (size_t i = 0; i < fields.size(); ++i) {
+            bool active = (i == sel);
+            if (active) oss << "  \x1b[1;44;97m > ";
+            else oss << "    ";
+            oss << fields[i].label;
+            if (fields[i].action < 5) {
+                oss << ": \x1b[33m" << (fields[i].value.empty() ? "<empty>" : fields[i].value);
+            }
+            if (active) oss << " \x1b[0m\n";
+            else oss << "\x1b[0m\n";
+        }
+        tuiWrite(STDOUT_FILENO, oss.str());
+
+        int k = readTuiKey(rawMode);
+        if (k < 0 || k == 0x1b) return false;
+        if (k == 1000 && sel > 0) --sel;
+        else if (k == 1001 && sel + 1 < fields.size()) ++sel;
+        else if (k == '\r' || k == '\n') {
+            const auto& f = fields[sel];
+            if (f.action == 6) return false;
+            if (f.action == 5) return true;
+            if (f.action == 1) {
+                if (cfg.protocol == "SSH") cfg.protocol = "Serial";
+                else if (cfg.protocol == "Serial") cfg.protocol = "Local";
+                else cfg.protocol = "SSH";
+            } else if (f.action == 2) {
+                if (cfg.authType == "interactive") cfg.authType = "key";
+                else if (cfg.authType == "key") cfg.authType = "password";
+                else if (cfg.authType == "password") cfg.authType = "agent";
+                else cfg.authType = "interactive";
+            } else if (f.action == 3) {
+                cfg.autoLog = !cfg.autoLog;
+            } else if (f.action == 4) {
+                if (cfg.logMode == "Plain") cfg.logMode = "Raw";
+                else if (cfg.logMode == "Raw") cfg.logMode = "Timestamped";
+                else cfg.logMode = "Plain";
+            } else {
+                if (f.label == "Name") cfg.name = promptLineTui("Session Name", cfg.name);
+                else if (f.label == "Folder") cfg.folder = promptLineTui("Folder", cfg.folder);
+                else if (f.label == "Host") cfg.host = promptLineTui("SSH Host", cfg.host);
+                else if (f.label == "Port") cfg.port = std::atoi(promptLineTui("SSH Port", std::to_string(cfg.port)).c_str());
+                else if (f.label == "Username") cfg.username = promptLineTui("Username", cfg.username);
+                else if (f.label == "Private Key Path") cfg.keyPath = promptLineTui("Private Key Path", cfg.keyPath);
+                else if (f.label == "Password") cfg.password = promptLineTui("Password", cfg.password, true);
+                else if (f.label == "TOTP 2FA Secret") cfg.totpSecret = promptLineTui("Base32 TOTP Secret", cfg.totpSecret, true);
+                else if (f.label == "ProxyJump") {
+                    cfg.proxyJump = promptLineTui("ProxyJump", cfg.proxyJump);
+                    cfg.proxyType = cfg.proxyJump.empty() ? "None" : "ProxyJump";
+                }
+                else if (f.label == "UART Port") cfg.portName = promptLineTui("UART Port", cfg.portName);
+                else if (f.label == "Baud Rate") cfg.baudRate = std::atoi(promptLineTui("Baud Rate", std::to_string(cfg.baudRate)).c_str());
+                else if (f.label == "Data Bits") cfg.dataBits = std::atoi(promptLineTui("Data Bits", std::to_string(cfg.dataBits)).c_str());
+                else if (f.label == "Parity") cfg.parity = promptLineTui("Parity (None/Even/Odd)", cfg.parity);
+                else if (f.label == "Flow Control") cfg.flowControl = promptLineTui("Flow Control (None/Hardware/Software)", cfg.flowControl);
+                else if (f.label == "Log Directory") cfg.logDirectory = promptLineTui("Log Directory", cfg.logDirectory);
+            }
+        }
+    }
+}
+
+inline int runSshImportTui(std::vector<SessionConfig>& savedSessions, const struct termios& rawMode) {
+    const char* home = std::getenv("HOME");
+    std::string defPath = (home ? std::string(home) : ".") + "/.ssh/config";
+    std::string sshPath = promptLineTui("Path to SSH config file", defPath);
+    auto imported = parseSshConfigFile(sshPath);
+    if (imported.empty()) {
+        tuiWrite(STDOUT_FILENO, "\n  No hosts found in " + sshPath + ". Press Enter...");
+        readTuiKey(rawMode);
+        return 0;
+    }
+
+    std::vector<bool> selected(imported.size(), true);
+    size_t cursor = 0;
+
+    while (true) {
+        std::ostringstream oss;
+        oss << "\x1b[2J\x1b[H";
+        oss << "\x1b[1;36m=== Import from " << sshPath << " ===\x1b[0m\n";
+        oss << "  \x1b[2mUp/Down: Move  |  Space: Toggle  |  a: All/None  |  Enter: Import Selected  |  Esc: Cancel\x1b[0m\n\n";
+        for (size_t i = 0; i < imported.size(); ++i) {
+            const auto& s = imported[i];
+            std::string mark = selected[i] ? "[x]" : "[ ]";
+            if (i == cursor) oss << "  \x1b[1;44;97m > " << mark << " ";
+            else oss << "    " << mark << " ";
+            oss << s.name << " (" << (s.username.empty() ? std::string() : s.username + "@")
+                << s.host << ":" << s.port << ")";
+            if (i == cursor) oss << " \x1b[0m\n";
+            else oss << "\n";
+        }
+        tuiWrite(STDOUT_FILENO, oss.str());
+
+        int k = readTuiKey(rawMode);
+        if (k < 0 || k == 0x1b) return 0;
+        if (k == 1000 && cursor > 0) --cursor;
+        else if (k == 1001 && cursor + 1 < imported.size()) ++cursor;
+        else if (k == ' ') selected[cursor] = !selected[cursor];
+        else if (k == 'a' || k == 'A') {
+            bool anyUnselected = std::find(selected.begin(), selected.end(), false) != selected.end();
+            std::fill(selected.begin(), selected.end(), anyUnselected);
+        } else if (k == '\r' || k == '\n') {
+            int count = 0;
+            for (size_t i = 0; i < imported.size(); ++i) {
+                if (selected[i]) {
+                    savedSessions.push_back(imported[i]);
+                    ++count;
+                }
+            }
+            return count;
+        }
+    }
+}
+
+inline void runSwitchSessionsFileTui(std::string& sessionsPath,
+                                     std::string& passphrase,
+                                     bool& isEncrypted,
+                                     std::vector<SessionConfig>& savedSessions,
+                                     const struct termios& rawMode) {
+    std::string newPath = promptLineTui("Sessions JSON path (existing or new)", sessionsPath);
+    if (newPath.empty()) return;
+
+    struct stat st {};
+    if (stat(newPath.c_str(), &st) == 0) {
+        std::string pass;
+        bool enc = isSessionsFileEncrypted(newPath);
+        if (enc) {
+            pass = promptLineTui("Passphrase for encrypted file", "", true);
+        }
+        std::vector<SessionConfig> loaded;
+        if (loadSavedSessions(newPath, pass, loaded)) {
+            sessionsPath = newPath;
+            passphrase = pass;
+            isEncrypted = enc;
+            savedSessions = std::move(loaded);
+            saveAppConfigSessionsPath(sessionsPath);
+        } else {
+            tuiWrite(STDOUT_FILENO, "\n  \x1b[31mFailed to load/decrypt " + newPath + ".\x1b[0m Press Enter...");
+            readTuiKey(rawMode);
+        }
+    } else {
+        std::string pass = promptLineTui("Optional passphrase for new file (empty = plain)", "", true);
+        std::vector<SessionConfig> emptyList;
+        if (saveSessionsFile(newPath, pass, emptyList)) {
+            sessionsPath = newPath;
+            passphrase = pass;
+            isEncrypted = !pass.empty();
+            savedSessions.clear();
+            saveAppConfigSessionsPath(sessionsPath);
+        }
+    }
+}
+
+inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessions,
+                                         std::string& sessionsPath,
+                                         std::string& passphrase,
+                                         bool& isEncrypted,
                                          SessionConfig& outConfig) {
     struct MenuItem {
         std::string label;
@@ -114,28 +361,6 @@ inline PickerAction runInteractivePicker(const std::vector<SessionConfig>& saved
         int kind; // 0 = saved session, 1 = local, 2 = quick ssh, 3 = quick uart, 4 = quit
         size_t sessionIdx = 0;
     };
-
-    std::vector<MenuItem> items;
-    for (size_t i = 0; i < savedSessions.size(); ++i) {
-        const auto& s = savedSessions[i];
-        std::string badge = "[" + s.protocol + "]";
-        if (s.protocol == "SSH") {
-            if (!s.totpSecret.empty()) badge += "[2FA]";
-            if (!s.keyPath.empty()) badge += "[Key]";
-        }
-        std::string desc = s.name;
-        if (!s.folder.empty()) desc = s.folder + " / " + desc;
-        if (s.protocol == "SSH") {
-            desc += " — " + (s.username.empty() ? std::string() : s.username + "@") + s.host + ":" + std::to_string(s.port);
-        } else if (s.protocol == "Serial") {
-            desc += " — " + s.portName + " @ " + std::to_string(s.baudRate);
-        }
-        items.push_back({desc, badge, 0, i});
-    }
-    items.push_back({"Local Shell ($SHELL)", "[LOCAL]", 1, 0});
-    items.push_back({"Quick SSH Connect...", "[SSH]", 2, 0});
-    items.push_back({"Quick UART / Serial Connect...", "[UART]", 3, 0});
-    items.push_back({"Quit", "[EXIT]", 4, 0});
 
     struct termios orig {}, raw {};
     tcgetattr(STDIN_FILENO, &orig);
@@ -147,37 +372,61 @@ inline PickerAction runInteractivePicker(const std::vector<SessionConfig>& saved
 
     size_t selected = 0;
     std::string filter;
-    bool chosen = false;
+    std::string statusMsg;
 
-    auto getFiltered = [&]() -> std::vector<size_t> {
-        std::vector<size_t> idxs;
+    tuiWrite(STDOUT_FILENO, "\x1b[?1049h\x1b[?25l");
+
+    auto cleanupAndExit = [&](PickerAction act) {
+        tcsetattr(STDIN_FILENO, TCSANOW, &orig);
+        tuiWrite(STDOUT_FILENO, "\x1b[?25h\x1b[?1049l");
+        return act;
+    };
+
+    while (true) {
+        std::vector<MenuItem> items;
+        for (size_t i = 0; i < savedSessions.size(); ++i) {
+            const auto& s = savedSessions[i];
+            std::string badge = "[" + s.protocol + "]";
+            if (s.protocol == "SSH") {
+                if (!s.totpSecret.empty()) badge += "[2FA]";
+                if (!s.keyPath.empty()) badge += "[Key]";
+            }
+            if (s.autoLog) badge += "[Log]";
+            std::string desc = s.name;
+            if (!s.folder.empty()) desc = s.folder + " / " + desc;
+            if (s.protocol == "SSH") {
+                desc += " — " + (s.username.empty() ? std::string() : s.username + "@") + s.host + ":" + std::to_string(s.port);
+            } else if (s.protocol == "Serial") {
+                desc += " — " + s.portName + " @ " + std::to_string(s.baudRate);
+            }
+            items.push_back({desc, badge, 0, i});
+        }
+        items.push_back({"Local Shell ($SHELL)", "[LOCAL]", 1, 0});
+        items.push_back({"Quick SSH Connect...", "[SSH]", 2, 0});
+        items.push_back({"Quick UART / Serial Connect...", "[UART]", 3, 0});
+        items.push_back({"Quit", "[EXIT]", 4, 0});
+
+        std::vector<size_t> visible;
         std::string lf = toLowerStr(filter);
         for (size_t i = 0; i < items.size(); ++i) {
             if (lf.empty() ||
                 toLowerStr(items[i].label).find(lf) != std::string::npos ||
                 toLowerStr(items[i].badge).find(lf) != std::string::npos) {
-                idxs.push_back(i);
+                visible.push_back(i);
             }
         }
-        return idxs;
-    };
-
-    tuiWrite(STDOUT_FILENO, "\x1b[?1049h\x1b[?25l"); // alt screen + hide cursor
-
-    while (!chosen) {
-        auto visible = getFiltered();
         if (visible.empty()) selected = 0;
         else if (selected >= visible.size()) selected = visible.size() - 1;
 
         std::ostringstream oss;
         oss << "\x1b[2J\x1b[H";
-        oss << "\x1b[1;36m=================================================================\x1b[0m\n";
-        oss << "\x1b[1;97m  NiceTerm CLI  \x1b[0;37m|  Headless Server Terminal (SSH / 2FA / UART)\x1b[0m\n";
-        oss << "\x1b[1;36m=================================================================\x1b[0m\n";
-        oss << "  \x1b[2mUp/Down: Navigate  |  Enter: Connect  |  Type: Filter  |  q: Quit\x1b[0m\n";
-        if (!filter.empty()) {
-            oss << "  \x1b[33mFilter:\x1b[0m " << filter << "\n";
-        }
+        oss << "\x1b[1;36m==========================================================================\x1b[0m\n";
+        oss << "\x1b[1;97m  NiceTerm CLI Workspace\x1b[0;37m  |  " << savedSessions.size() << " saved session(s)\x1b[0m\n";
+        oss << "  \x1b[2mFile: " << sessionsPath << (isEncrypted ? " [Encrypted]" : " [Plain]") << "\x1b[0m\n";
+        oss << "\x1b[1;36m==========================================================================\x1b[0m\n";
+        oss << "  \x1b[33mEnter\x1b[0m: Connect  \x1b[33mCtrl+N\x1b[0m: New  \x1b[33mCtrl+E\x1b[0m: Edit  \x1b[33mCtrl+D\x1b[0m: Delete  \x1b[33mCtrl+S\x1b[0m: Import SSH  \x1b[33mCtrl+O\x1b[0m: Switch File\n";
+        if (!filter.empty()) oss << "  \x1b[33mFilter:\x1b[0m " << filter << "\n";
+        if (!statusMsg.empty()) oss << "  \x1b[32m" << statusMsg << "\x1b[0m\n";
         oss << "\n";
 
         for (size_t i = 0; i < visible.size(); ++i) {
@@ -190,76 +439,97 @@ inline PickerAction runInteractivePicker(const std::vector<SessionConfig>& saved
         }
         tuiWrite(STDOUT_FILENO, oss.str());
 
-        char c = 0;
-        if (::read(STDIN_FILENO, &c, 1) <= 0) break;
+        int k = readTuiKey(raw);
+        statusMsg.clear();
+        if (k < 0) return cleanupAndExit(PickerAction::Quit);
 
-        if (c == '\r' || c == '\n') {
-            if (!visible.empty()) chosen = true;
-        } else if (c == 0x1b) { // Escape sequence
-            char seq[2] = {0, 0};
-            struct termios tmp = raw;
-            tmp.c_cc[VMIN] = 0;
-            tmp.c_cc[VTIME] = 1;
-            tcsetattr(STDIN_FILENO, TCSANOW, &tmp);
-            ssize_t n1 = ::read(STDIN_FILENO, &seq[0], 1);
-            ssize_t n2 = (n1 > 0) ? ::read(STDIN_FILENO, &seq[1], 1) : 0;
-            tcsetattr(STDIN_FILENO, TCSANOW, &raw);
-            if (n1 == 0) {
-                if (!filter.empty()) filter.clear();
-                else { tcsetattr(STDIN_FILENO, TCSANOW, &orig); tuiWrite(STDOUT_FILENO, "\x1b[?25h\x1b[?1049l"); return PickerAction::Quit; }
-            } else if (n2 > 0 && seq[0] == '[') {
-                if (seq[1] == 'A' && selected > 0) --selected;
-                else if (seq[1] == 'B' && !visible.empty() && selected + 1 < visible.size()) ++selected;
+        if (k == 1000 && selected > 0) --selected;
+        else if (k == 1001 && !visible.empty() && selected + 1 < visible.size()) ++selected;
+        else if (k == 14 || k == 1012) { // Ctrl+N or F3 -> New Session
+            SessionConfig newCfg;
+            if (runSessionEditorTui(newCfg, true, raw)) {
+                savedSessions.push_back(newCfg);
+                if (saveSessionsFile(sessionsPath, passphrase, savedSessions)) {
+                    statusMsg = "Saved new session: " + newCfg.name;
+                }
             }
-        } else if (c == 127 || c == '\b') {
+        } else if (k == 5 || k == 1011) { // Ctrl+E or F2 -> Edit Selected
+            if (!visible.empty() && items[visible[selected]].kind == 0) {
+                size_t idx = items[visible[selected]].sessionIdx;
+                if (runSessionEditorTui(savedSessions[idx], false, raw)) {
+                    if (saveSessionsFile(sessionsPath, passphrase, savedSessions)) {
+                        statusMsg = "Updated session: " + savedSessions[idx].name;
+                    }
+                }
+            }
+        } else if (k == 4 || k == 1002) { // Ctrl+D or Del -> Delete Selected
+            if (!visible.empty() && items[visible[selected]].kind == 0) {
+                size_t idx = items[visible[selected]].sessionIdx;
+                std::string ans = promptLineTui("Delete '" + savedSessions[idx].name + "'? (y/N)", "n");
+                if (toLowerStr(ans) == "y" || toLowerStr(ans) == "yes") {
+                    std::string removed = savedSessions[idx].name;
+                    savedSessions.erase(savedSessions.begin() + static_cast<ptrdiff_t>(idx));
+                    saveSessionsFile(sessionsPath, passphrase, savedSessions);
+                    statusMsg = "Deleted: " + removed;
+                }
+            }
+        } else if (k == 19 || k == 1013) { // Ctrl+S or F4 -> Import from ~/.ssh/config
+            int added = runSshImportTui(savedSessions, raw);
+            if (added > 0) {
+                saveSessionsFile(sessionsPath, passphrase, savedSessions);
+                statusMsg = "Imported " + std::to_string(added) + " session(s).";
+            }
+        } else if (k == 15 || k == 1014) { // Ctrl+O or F5 -> Switch sessions.json file
+            runSwitchSessionsFileTui(sessionsPath, passphrase, isEncrypted, savedSessions, raw);
+            selected = 0;
+        } else if (k == 0x1b) {
+            if (!filter.empty()) { filter.clear(); selected = 0; }
+            else return cleanupAndExit(PickerAction::Quit);
+        } else if (k == 127 || k == '\b') {
             if (!filter.empty()) { filter.pop_back(); selected = 0; }
-        } else if (c == 'q' && filter.empty()) {
-            tcsetattr(STDIN_FILENO, TCSANOW, &orig);
-            tuiWrite(STDOUT_FILENO, "\x1b[?25h\x1b[?1049l");
-            return PickerAction::Quit;
-        } else if (std::isprint(static_cast<unsigned char>(c))) {
-            filter.push_back(c);
+        } else if (k == 'q' && filter.empty()) {
+            return cleanupAndExit(PickerAction::Quit);
+        } else if (k == '\r' || k == '\n') {
+            if (visible.empty()) continue;
+            MenuItem picked = items[visible[selected]];
+            cleanupAndExit(PickerAction::ConnectSession);
+            if (picked.kind == 4) return PickerAction::Quit;
+            if (picked.kind == 0) {
+                outConfig = savedSessions[picked.sessionIdx];
+                return PickerAction::ConnectSession;
+            }
+            if (picked.kind == 1) {
+                outConfig = SessionConfig{};
+                outConfig.protocol = "Local";
+                outConfig.name = "Local Shell";
+                return PickerAction::ConnectSession;
+            }
+            if (picked.kind == 2) {
+                outConfig = SessionConfig{};
+                outConfig.protocol = "SSH";
+                outConfig.host = promptLineTui("SSH Host");
+                if (outConfig.host.empty()) return PickerAction::Quit;
+                outConfig.port = std::atoi(promptLineTui("SSH Port", "22").c_str());
+                outConfig.username = promptLineTui("Username");
+                outConfig.keyPath = promptLineTui("Private Key Path (optional)");
+                outConfig.totpSecret = promptLineTui("2FA TOTP Secret (optional)", "", true);
+                outConfig.authType = outConfig.keyPath.empty() ? "interactive" : "key";
+                outConfig.name = outConfig.username.empty() ? outConfig.host : (outConfig.username + "@" + outConfig.host);
+                tuiWrite(STDOUT_FILENO, "\x1b[?25h");
+                return PickerAction::ConnectSession;
+            }
+            outConfig = SessionConfig{};
+            outConfig.protocol = "Serial";
+            outConfig.portName = promptLineTui("UART/Serial Device", "/dev/ttyUSB0");
+            outConfig.baudRate = std::atoi(promptLineTui("Baud Rate", "115200").c_str());
+            outConfig.name = "UART " + outConfig.portName;
+            tuiWrite(STDOUT_FILENO, "\x1b[?25h");
+            return PickerAction::ConnectSession;
+        } else if (k >= 32 && k < 127) {
+            filter.push_back(static_cast<char>(k));
             selected = 0;
         }
     }
-
-    auto visible = getFiltered();
-    MenuItem picked = items[visible[selected]];
-
-    tcsetattr(STDIN_FILENO, TCSANOW, &orig);
-    tuiWrite(STDOUT_FILENO, "\x1b[?25h\x1b[?1049l");
-
-    if (picked.kind == 4) return PickerAction::Quit;
-    if (picked.kind == 0) {
-        outConfig = savedSessions[picked.sessionIdx];
-        return PickerAction::ConnectSession;
-    }
-    if (picked.kind == 1) {
-        outConfig = SessionConfig{};
-        outConfig.protocol = "Local";
-        outConfig.name = "Local Shell";
-        return PickerAction::ConnectSession;
-    }
-    if (picked.kind == 2) {
-        outConfig = SessionConfig{};
-        outConfig.protocol = "SSH";
-        outConfig.host = readLineWithPrompt("SSH Host");
-        if (outConfig.host.empty()) return PickerAction::Quit;
-        outConfig.port = std::atoi(readLineWithPrompt("SSH Port", "22").c_str());
-        outConfig.username = readLineWithPrompt("Username");
-        outConfig.keyPath = readLineWithPrompt("Private Key Path (optional)");
-        outConfig.totpSecret = readLineWithPrompt("2FA TOTP Secret (optional)");
-        outConfig.authType = outConfig.keyPath.empty() ? "interactive" : "key";
-        outConfig.name = outConfig.username.empty() ? outConfig.host : (outConfig.username + "@" + outConfig.host);
-        return PickerAction::ConnectSession;
-    }
-    // Quick UART
-    outConfig = SessionConfig{};
-    outConfig.protocol = "Serial";
-    outConfig.portName = readLineWithPrompt("UART/Serial Device", "/dev/ttyUSB0");
-    outConfig.baudRate = std::atoi(readLineWithPrompt("Baud Rate", "115200").c_str());
-    outConfig.name = "UART " + outConfig.portName;
-    return PickerAction::ConnectSession;
 }
 
 } // namespace niceterm_cli

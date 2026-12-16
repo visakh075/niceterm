@@ -2,6 +2,7 @@
 
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
+#include <openssl/rand.h>
 #include <openssl/sha.h>
 #include <cctype>
 #include <cmath>
@@ -16,6 +17,17 @@
 #include <vector>
 
 namespace niceterm_cli {
+
+inline std::string base64Encode(const std::vector<uint8_t>& data) {
+    if (data.empty()) return "";
+    std::string out(((data.size() + 2) / 3) * 4, '\0');
+    int len = EVP_EncodeBlock(reinterpret_cast<unsigned char*>(&out[0]),
+                              data.data(),
+                              static_cast<int>(data.size()));
+    if (len < 0) return "";
+    out.resize(static_cast<size_t>(len));
+    return out;
+}
 
 inline std::vector<uint8_t> base64Decode(const std::string& b64) {
     std::string clean;
@@ -117,6 +129,44 @@ inline bool decryptAes256Gcm(const std::vector<uint8_t>& salt,
         EVP_DecryptFinal_ex(ctx, plain.data() + outlen, &finlen) == 1) {
         plain.resize(static_cast<size_t>(outlen + finlen));
         outPlain.assign(reinterpret_cast<const char*>(plain.data()), plain.size());
+        ok = true;
+    }
+    EVP_CIPHER_CTX_free(ctx);
+    return ok;
+}
+
+inline bool encryptAes256Gcm(const std::string& plain,
+                             const std::string& passphrase,
+                             std::vector<uint8_t>& outSalt,
+                             std::vector<uint8_t>& outIv,
+                             std::vector<uint8_t>& outTag,
+                             std::vector<uint8_t>& outCiphertext,
+                             int iterations = 100000) {
+    outSalt.resize(16);
+    outIv.resize(12);
+    outTag.resize(16);
+    if (RAND_bytes(outSalt.data(), 16) != 1 || RAND_bytes(outIv.data(), 12) != 1) {
+        return false;
+    }
+    auto key = deriveAesKey(passphrase, outSalt, iterations);
+    if (key.empty()) return false;
+
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) return false;
+
+    bool ok = false;
+    outCiphertext.resize(plain.size() + 16);
+    int outlen = 0, finlen = 0;
+
+    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, static_cast<int>(outIv.size()), nullptr) == 1 &&
+        EVP_EncryptInit_ex(ctx, nullptr, nullptr, key.data(), outIv.data()) == 1 &&
+        EVP_EncryptUpdate(ctx, outCiphertext.data(), &outlen,
+                          reinterpret_cast<const unsigned char*>(plain.data()),
+                          static_cast<int>(plain.size())) == 1 &&
+        EVP_EncryptFinal_ex(ctx, outCiphertext.data() + outlen, &finlen) == 1 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, outTag.data()) == 1) {
+        outCiphertext.resize(static_cast<size_t>(outlen + finlen));
         ok = true;
     }
     EVP_CIPHER_CTX_free(ctx);

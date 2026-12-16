@@ -7,7 +7,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(OpenSSL REQUIRED)
 
 add_executable(niceterm-cli main.cpp)
-target_link_libraries(niceterm-cli PRIVATE OpenSSL::Crypto util)
+target_link_libraries(niceterm-cli PRIVATE OpenSSL::Crypto)
+if(NOT ANDROID)
+    target_link_libraries(niceterm-cli PRIVATE util)
+endif()
 
 enable_testing()
 add_executable(test_standalone_component test_standalone_component.cpp)

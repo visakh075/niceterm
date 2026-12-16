@@ -244,6 +244,36 @@ std::string formatSessionSummary(const SessionConfig& s) {
     return oss.str();
 }
 
+std::string readSecretWithPrompt(const std::string& label) {
+    if (!isatty(STDIN_FILENO)) return "";
+    struct termios oldt {}, newt {};
+    tcgetattr(STDIN_FILENO, &oldt);
+    newt = oldt;
+    newt.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+    tcsetattr(STDIN_FILENO, TCSANOW, &newt);
+    std::cerr << label << ": " << std::flush;
+    std::string val;
+    std::getline(std::cin, val);
+    tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+    std::cerr << "\n";
+    return trimStr(val);
+}
+
+bool promptSessionEditor(SessionConfig& cfg, bool) {
+    struct termios orig {}, raw {};
+    tcgetattr(STDIN_FILENO, &orig);
+    raw = orig;
+    raw.c_lflag &= ~static_cast<tcflag_t>(ICANON | ECHO);
+    raw.c_cc[VMIN] = 1;
+    raw.c_cc[VTIME] = 0;
+    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+    tuiWrite(STDOUT_FILENO, "\x1b[?1049h\x1b[?25l");
+    bool ok = runSessionEditorTui(cfg, true, raw);
+    tcsetattr(STDIN_FILENO, TCSANOW, &orig);
+    tuiWrite(STDOUT_FILENO, "\x1b[?25h\x1b[?1049l");
+    return ok;
+}
+
 std::string promptPassphrase() {
     if (!isatty(STDIN_FILENO)) return "";
     struct termios oldt {}, newt {};
@@ -325,6 +355,12 @@ void printHelp() {
               << "  -v, --version               Show version\n"
               << "  -s, --session <name_or_id>  Open a saved NiceTerm session\n"
               << "  --list-sessions             List saved NiceTerm sessions\n"
+              << "  --add-session               Interactively add & save a new session\n"
+              << "  --delete-session <name|id>  Delete a saved session\n"
+              << "  --init-sessions             Create a new sessions.json file\n"
+              << "  --encrypt-sessions          Encrypt (or re-encrypt) sessions.json\n"
+              << "  --decrypt-sessions          Save sessions.json as plain JSON\n"
+              << "  --encrypt                   Encrypt when used with --init-sessions\n"
               << "  --sessions-file <path>      Path to sessions.json\n"
               << "  --passphrase <pass>         Passphrase for encrypted sessions.json\n"
               << "  --local                     Open local shell directly (skip picker)\n"
@@ -347,8 +383,9 @@ void printHelp() {
 
 int main(int argc, char* argv[]) {
     bool hasHost = false, hasSession = false, listSessions = false, forceLocal = false, hasSerial = false;
+    bool addSession = false, deleteSession = false, initSessions = false, encryptSessions = false, decryptSessions = false, encryptFlag = false;
     bool hasLog = false, noAppend = false;
-    std::string hostArg, sessionArg, sessionsFileArg, passphraseArg, serialArg, userArg, keyArg, authArg, totpArg, passArg, cmdArg, logArg;
+    std::string hostArg, sessionArg, deleteArg, sessionsFileArg, passphraseArg, serialArg, userArg, keyArg, authArg, totpArg, passArg, cmdArg, logArg;
     std::string logModeArg = "plain";
     int portArg = 22, baudArg = 115200;
 
@@ -366,6 +403,12 @@ int main(int argc, char* argv[]) {
         else if (a == "-H" || a == "--host") { hasHost = true; hostArg = needVal(a.c_str()); }
         else if (a == "-s" || a == "--session") { hasSession = true; sessionArg = needVal(a.c_str()); }
         else if (a == "--list-sessions") { listSessions = true; }
+        else if (a == "--add-session") { addSession = true; }
+        else if (a == "--delete-session") { deleteSession = true; deleteArg = needVal(a.c_str()); }
+        else if (a == "--init-sessions") { initSessions = true; }
+        else if (a == "--encrypt-sessions") { encryptSessions = true; }
+        else if (a == "--decrypt-sessions") { decryptSessions = true; }
+        else if (a == "--encrypt") { encryptFlag = true; }
         else if (a == "--sessions-file") { sessionsFileArg = needVal(a.c_str()); }
         else if (a == "--passphrase") { passphraseArg = needVal(a.c_str()); }
         else if (a == "--local") { forceLocal = true; }
@@ -387,24 +430,97 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    std::string activeSessionsPath = sessionsFileArg.empty() ? defaultNiceTermSessionsPath() : sessionsFileArg;
+    std::string activePassphrase = passphraseArg;
+    bool activeEncrypted = false;
+
     auto loadSessionsHelper = [&](std::vector<SessionConfig>& out, bool quietIfMissing) -> bool {
-        std::string path = sessionsFileArg.empty() ? defaultNiceTermSessionsPath() : sessionsFileArg;
         struct stat st {};
-        if (stat(path.c_str(), &st) != 0) {
-            if (!quietIfMissing) std::cerr << "Sessions file not found: " << path << "\n";
+        if (stat(activeSessionsPath.c_str(), &st) != 0) {
+            if (!quietIfMissing) std::cerr << "Sessions file not found: " << activeSessionsPath << "\n";
             return quietIfMissing;
         }
-        std::string pass = passphraseArg;
-        if (isSessionsFileEncrypted(path) && pass.empty()) {
+        activeEncrypted = isSessionsFileEncrypted(activeSessionsPath);
+        if (activeEncrypted && activePassphrase.empty()) {
             const char* envP = std::getenv("NICETERM_FILE_PASSPHRASE");
-            pass = (envP && envP[0]) ? std::string(envP) : promptPassphrase();
+            activePassphrase = (envP && envP[0]) ? std::string(envP) : promptPassphrase();
         }
-        if (!loadSavedSessions(path, pass, out)) {
-            if (!quietIfMissing) std::cerr << "Failed to load/decrypt sessions from: " << path << "\n";
+        if (!loadSavedSessions(activeSessionsPath, activePassphrase, out)) {
+            std::cerr << "Failed to load/decrypt sessions from: " << activeSessionsPath << "\n";
             return false;
         }
         return true;
     };
+
+    if (initSessions) {
+        std::string pass = activePassphrase;
+        if (encryptFlag && pass.empty() && isatty(STDIN_FILENO)) {
+            pass = readSecretWithPrompt("New passphrase (empty for machine key)");
+        }
+        if (!saveSavedSessions(activeSessionsPath, pass, {}, encryptFlag)) {
+            std::cerr << "Failed to create sessions file: " << activeSessionsPath << "\n";
+            return 1;
+        }
+        std::cout << "Created " << (encryptFlag ? "encrypted" : "plain") << " sessions file: " << activeSessionsPath << "\n";
+        return 0;
+    }
+
+    if (encryptSessions || decryptSessions) {
+        std::vector<SessionConfig> sessions;
+        if (!loadSessionsHelper(sessions, false)) return 1;
+        if (encryptSessions) {
+            std::string newPass = passphraseArg;
+            if (newPass.empty() && isatty(STDIN_FILENO)) {
+                newPass = readSecretWithPrompt("New passphrase (empty for machine key)");
+            }
+            if (!saveSavedSessions(activeSessionsPath, newPass, sessions, true)) {
+                std::cerr << "Failed to encrypt: " << activeSessionsPath << "\n";
+                return 1;
+            }
+            std::cout << "Encrypted: " << activeSessionsPath << "\n";
+        } else {
+            if (!saveSavedSessions(activeSessionsPath, "", sessions, false)) {
+                std::cerr << "Failed to decrypt: " << activeSessionsPath << "\n";
+                return 1;
+            }
+            std::cout << "Saved as plain JSON: " << activeSessionsPath << "\n";
+        }
+        return 0;
+    }
+
+    if (addSession) {
+        std::vector<SessionConfig> sessions;
+        loadSessionsHelper(sessions, true);
+        SessionConfig newCfg;
+        if (!promptSessionEditor(newCfg, false)) return 1;
+        sessions.push_back(newCfg);
+        if (!saveSavedSessions(activeSessionsPath, activePassphrase, sessions, activeEncrypted)) {
+            std::cerr << "Failed to save: " << activeSessionsPath << "\n";
+            return 1;
+        }
+        std::cout << "Saved session '" << newCfg.name << "' to " << activeSessionsPath << "\n";
+        return 0;
+    }
+
+    if (deleteSession) {
+        std::vector<SessionConfig> sessions;
+        if (!loadSessionsHelper(sessions, false)) return 1;
+        auto it = std::find_if(sessions.begin(), sessions.end(), [&](const SessionConfig& s) {
+            return s.id == deleteArg || toLowerStr(s.name) == toLowerStr(deleteArg);
+        });
+        if (it == sessions.end()) {
+            std::cerr << "Session not found: " << deleteArg << "\n";
+            return 1;
+        }
+        std::string removedName = it->name;
+        sessions.erase(it);
+        if (!saveSavedSessions(activeSessionsPath, activePassphrase, sessions, activeEncrypted)) {
+            std::cerr << "Failed to save: " << activeSessionsPath << "\n";
+            return 1;
+        }
+        std::cout << "Deleted session '" << removedName << "' from " << activeSessionsPath << "\n";
+        return 0;
+    }
 
     if (listSessions) {
         std::vector<SessionConfig> sessions;
@@ -453,8 +569,10 @@ int main(int argc, char* argv[]) {
     } else {
         // Interactive arrow-key TUI session picker using NiceTerm's sessions.json
         std::vector<SessionConfig> candidates;
-        loadSessionsHelper(candidates, true);
-        if (runInteractivePicker(candidates, cfg) == PickerAction::Quit) {
+        if (!loadSessionsHelper(candidates, true)) {
+            return 1;
+        }
+        if (runInteractivePicker(candidates, activeSessionsPath, activePassphrase, activeEncrypted, cfg) == PickerAction::Quit) {
             return 0;
         }
     }
