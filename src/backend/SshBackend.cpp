@@ -1,5 +1,6 @@
 #include "SshBackend.h"
 #include "SshConfigParser.h"
+#include "../logging/SessionLogger.h"
 #include "../core/AppConfig.h"
 #include "../core/ConfigManager.h"
 #include <QFileInfo>
@@ -231,6 +232,9 @@ void SshBackend::connectSession(const SessionConfig& config) {
     }
 
     m_connected = true;
+    m_authTimer.restart();
+    m_lastTwoFaMs = -15000;
+    m_lastPassMs = -5000;
     emit connected();
 }
 
@@ -275,21 +279,32 @@ void SshBackend::onPtyReadyRead(const QByteArray& data) {
 }
 
 void SshBackend::checkAuthPrompt(const QString& text) {
+    if (m_authTimer.isValid() && m_authTimer.elapsed() > 30000) {
+        return;
+    }
+
+    const QString clean = SessionLogger::stripAnsiCodes(text).trimmed();
+    if (clean.isEmpty()) return;
+
     static const QRegularExpression twoFaRegex(
-        "(verification[\\s_-]*code|one[\\s-]*time[\\s_-]*(?:code|password|passcode)|onetime|otp(?:[\\s_-]*code)?|totp|2fa|two[\\s-]*factor|duo[\\s\\w]*passcode|enter[\\s\\w]*code|challenge[\\s_-]*code|security[\\s_-]*code):?",
+        "(?:verification[\\s_-]*code|one[\\s-]*time[\\s_-]*(?:code|password|passcode)|onetime|otp(?:[\\s_-]*code)?|totp|2fa|two[\\s-]*factor|duo[\\s\\w]*passcode|enter[\\s\\w]*code|challenge[\\s_-]*code|security[\\s_-]*code)[^\\r\\n]*[:?]\\s*$",
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression passRegex(
-        "((?:password|passphrase)(?:\\s+for\\s+[^:\r\n]+)?|[^:\r\n]*'s\\s+password):?\\s*$",
+        "(?:(?:password|passphrase)(?:\\s+for\\s+[^:\\r\\n]+)?|[^:\\r\\n]*'s\\s+password)\\s*:\\s*$",
         QRegularExpression::CaseInsensitiveOption);
 
-    auto match2Fa = twoFaRegex.match(text);
-    if (match2Fa.hasMatch()) {
+    const qint64 elapsed = m_authTimer.isValid() ? m_authTimer.elapsed() : 0;
+
+    auto match2Fa = twoFaRegex.match(clean);
+    if (match2Fa.hasMatch() && (elapsed - m_lastTwoFaMs >= 15000)) {
+        m_lastTwoFaMs = elapsed;
         emit authPromptDetected(match2Fa.captured(0).trimmed(), true);
         return;
     }
 
-    auto matchPass = passRegex.match(text);
-    if (matchPass.hasMatch()) {
+    auto matchPass = passRegex.match(clean);
+    if (matchPass.hasMatch() && (elapsed - m_lastPassMs >= 5000)) {
+        m_lastPassMs = elapsed;
         emit authPromptDetected(matchPass.captured(0).trimmed(), false);
         return;
     }

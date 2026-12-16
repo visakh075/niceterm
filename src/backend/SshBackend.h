@@ -3,6 +3,7 @@
 
 #include "ITerminalBackend.h"
 #include "PtyProcess.h"
+#include <QElapsedTimer>
 
 namespace NiceTerm {
 
@@ -37,6 +38,9 @@ private:
     int m_cols = 80;
     bool m_useGlobalConfig = true;
     QString m_askpassBinary;
+    QElapsedTimer m_authTimer;
+    qint64 m_lastTwoFaMs = -15000;
+    qint64 m_lastPassMs = -5000;
 };
 
 } // namespace NiceTerm
