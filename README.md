@@ -97,6 +97,35 @@ cmake --build build --config Release
 ctest --test-dir build --output-on-failure
 ```
 
+---
+
+## Headless Server CLI (`niceterm-cli`)
+
+`standalone/` provides **`niceterm-cli`**, a **zero-Qt** (pure C++17 + OpenSSL + POSIX) terminal client designed for headless Linux servers, `tmux`, and **Termux (Android)**:
+
+- **Compatible Vaults**: Reads and writes NiceTerm's `sessions.json` (both plain and AES-256-GCM encrypted `formatVersion: 3`).
+- **Interactive TUI Workspace**: Collapsible folder tree (`Enter`/`Space`/`Right` to expand, `Left` to collapse), live search filter, and bottom details bar showing badges & target.
+- **Full Session Editor & File Browser**: Create/edit SSH, UART/Serial, and Local sessions with a built-in POSIX file browser for SSH private keys (`~/.ssh`), custom `-F` configs, UART `/dev` ports, log directories, and `sessions.json` files.
+- **SSH Config Import**: Import hosts from `~/.ssh/config` via the TUI or `--import-ssh`.
+- **SSH, Keys, 2FA & Proxy**: Supports SSH keys, `ProxyJump` (`-J`), `ProxyCommand`, `-L`/`-R`/`-D` port forwards, and automatic TOTP 2FA submission (`--totp` or saved `totpSecret`).
+- **UART / Serial**: Pure POSIX `termios` serial support (`--serial /dev/ttyUSB0 --baud 115200`).
+- **Session Logging**: `Plain` (ANSI-stripped), `Raw`, and `Timestamped` modes with `autoLog`, `-l`/`--log`, and `Ctrl+]` in-session controls (`l` toggle log, `p` pause/resume, `r` redraw, `q` disconnect).
+
+### Building `niceterm-cli` (Linux & Termux)
+```bash
+# Linux (requires CMake, C++17 compiler, OpenSSL dev)
+cmake -S standalone -B build/standalone -DCMAKE_BUILD_TYPE=Release
+cmake --build build/standalone -j$(nproc)
+ctest --test-dir build/standalone --output-on-failure
+./build/standalone/niceterm-cli
+
+# Termux (Android)
+pkg update && pkg install -y git clang cmake make openssl openssh
+cmake -S standalone -B build/standalone -DCMAKE_BUILD_TYPE=Release
+cmake --build build/standalone -j$(nproc)
+cp build/standalone/niceterm-cli "$PREFIX/bin/"
+```
+
 ## License
 
 NiceTerm is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for the full license text.

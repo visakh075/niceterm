@@ -2,6 +2,32 @@
 
 All notable changes to NiceTerm are documented in this file.
 
+## [1.2.8] - 2026-12-16
+
+### Added
+- **Zero-Qt Headless Server CLI (`niceterm-cli`)**:
+  - Pure C++17 + OpenSSL + POSIX terminal client in `standalone/` with zero Qt dependencies, runnable on headless Linux servers, inside `tmux`, and on **Termux (Android)**.
+  - Interactive TUI Workspace with an **expandable/collapsible folder tree**, live type-to-filter search, and a bottom details/badge bar.
+  - Built-in POSIX **file browser** for selecting SSH private keys, custom `-F` SSH configs, UART `/dev` devices, log directories, and `sessions.json` files.
+  - Full scrollable **Session Editor** supporting SSH (`ProxyJump`, `ProxyCommand`, `-L`/`-R`/`-D` port forwards, `-A` agent forwarding, `-C` compression, keepalive, extra `-o` options, 2FA TOTP), UART/Serial (`termios`), Local Shell, and auto-logging settings.
+  - **SSH Config Import** from `~/.ssh/config` via the TUI menu or `--import-ssh`.
+  - Session file management CLI flags (`--list-sessions`, `--add-session`, `--delete-session`, `--init-sessions`, `--encrypt-sessions`, `--decrypt-sessions`, `--sessions-file`, `--passphrase`).
+  - Persistent bottom status bar (`DECSTBM`) preserved across `Ctrl+L` / screen clears, with `Ctrl+]` in-session controls for toggling/pausing logging.
+- **Reusable `TerminalComponent` Widget**:
+  - Extracted `TerminalComponent` from `TerminalPane` for standalone/embeddable Qt terminal reuse with SSH key, 2FA, and `SessionLogger` support.
+- **CI & Release Packaging**:
+  - Added `niceterm-cli` build, test, and `NiceTerm-CLI-<version>-linux-x86_64.tar.gz` artifact packaging to `.drone.yml` and `scripts/release.sh`.
+
+### Fixed
+- **2FA / Password Prompt Detection (`SshBackend` & `niceterm-cli`)**:
+  - Stripped ANSI escape codes and anchored 2FA/password regexes to the end of the prompt (`[:?]\s*$`) with cooldown and login-window guards, preventing false-positive TOTP popups/injections during normal shell or TUI output.
+- **UI Theme Consistency (`Theme` & `QFileDialog`)**:
+  - Added `Theme::buildPalette()` applied via `qApp->setPalette()` and scoped `QFileDialog` item-view styles so `QFileDialog` and `SessionNavigator` follow the active theme cleanly.
+- **CLI Logging**:
+  - Stripped ISO-2022 charset sequences (`\x1b(B`), flushed partial timestamped lines on `stop()`, supported `%M`/`%D`/`%h`/`%s`/`%n` filename placeholders, and added recursive log directory creation with `$TMPDIR` fallback.
+
+---
+
 ## [1.2.0] - 2026-11-29
 
 ### Added
