@@ -8,6 +8,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <sys/ioctl.h>
@@ -143,6 +144,8 @@ inline int readTuiKey(const struct termios& rawMode) {
     if (seq[0] == '[') {
         if (seq[1] == 'A') return 1000;
         if (seq[1] == 'B') return 1001;
+        if (seq[1] == 'C') return 1006; // Right
+        if (seq[1] == 'D') return 1005; // Left
         if (seq[1] == '5' && seq[2] == '~') return 1003; // PgUp
         if (seq[1] == '6' && seq[2] == '~') return 1004; // PgDn
         if (seq[1] == '3' && seq[2] == '~') return 1002; // Delete
@@ -580,7 +583,10 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
     struct MenuItem {
         std::string label;
         std::string badge;
-        int kind; // 0 = saved session, 1 = local, 2 = quick ssh, 3 = quick uart, 4 = quit
+        std::string detail;
+        std::string folderPath;
+        int indent = 0;
+        int kind; // -2 = folder, -1 = section header, 0 = saved session, 1..7 = actions
         size_t sessionIdx = 0;
     };
 
@@ -594,8 +600,10 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
     tcsetattr(STDIN_FILENO, TCSANOW, &raw);
 
     size_t selected = 0;
+    size_t scrollOff = 0;
     std::string filter;
     std::string statusMsg;
+    std::set<std::string> expandedFolders;
 
     tuiWrite(STDOUT_FILENO, "\x1b[?1049h\x1b[?25l");
 
@@ -607,47 +615,103 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
 
     while (true) {
         std::vector<MenuItem> items;
-        for (size_t i = 0; i < savedSessions.size(); ++i) {
-            const auto& s = savedSessions[i];
+        std::string lf = toLowerStr(filter);
+        bool filtering = !lf.empty();
+
+        std::vector<size_t> order(savedSessions.size());
+        for (size_t i = 0; i < savedSessions.size(); ++i) order[i] = i;
+        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+            return savedSessions[a].folder < savedSessions[b].folder;
+        });
+
+        auto splitFolder = [](const std::string& folder) -> std::vector<std::string> {
+            std::vector<std::string> parts;
+            std::istringstream iss(folder);
+            std::string seg;
+            while (std::getline(iss, seg, '/')) {
+                std::string t = trimStr(seg);
+                if (!t.empty()) parts.push_back(t);
+            }
+            return parts;
+        };
+
+        std::set<std::string> emittedFolders;
+        for (size_t idx : order) {
+            const auto& s = savedSessions[idx];
             std::string badge = "[" + s.protocol + "]";
+            std::string target;
             if (s.protocol == "SSH") {
                 if (!s.totpSecret.empty()) badge += "[2FA]";
                 if (!s.keyPath.empty()) badge += "[Key]";
+                target = (s.username.empty() ? std::string() : s.username + "@") + s.host + ":" + std::to_string(s.port);
+            } else if (s.protocol == "Serial") {
+                target = (s.portName.empty() ? "auto" : s.portName) + " @ " + std::to_string(s.baudRate);
+            } else {
+                target = "Local Shell";
             }
             if (s.autoLog) badge += "[Log]";
-            std::string desc = s.name;
-            if (!s.folder.empty()) desc = s.folder + " / " + desc;
-            if (s.protocol == "SSH") {
-                desc += " — " + (s.username.empty() ? std::string() : s.username + "@") + s.host + ":" + std::to_string(s.port);
-            } else if (s.protocol == "Serial") {
-                desc += " — " + s.portName + " @ " + std::to_string(s.baudRate);
+
+            std::string blob = toLowerStr(s.name + " " + s.folder + " " + target + " " + badge);
+            if (filtering && blob.find(lf) == std::string::npos) {
+                continue;
             }
-            items.push_back({desc, badge, 0, i});
+
+            auto curFolders = splitFolder(s.folder);
+            std::string accumPath;
+            bool parentVisible = true;
+            for (size_t d = 0; d < curFolders.size(); ++d) {
+                accumPath = accumPath.empty() ? curFolders[d] : (accumPath + "/" + curFolders[d]);
+                if (!parentVisible) break;
+                bool isExp = filtering || (expandedFolders.count(accumPath) > 0);
+                if (emittedFolders.insert(accumPath).second) {
+                    items.push_back({curFolders[d], "", "Folder: " + accumPath + "  (Enter/Space/Right: expand, Left: collapse)", accumPath, static_cast<int>(d), -2, 0});
+                }
+                if (!isExp) {
+                    parentVisible = false;
+                }
+            }
+            if (parentVisible) {
+                items.push_back({s.name, badge, badge + "  " + target, s.folder, static_cast<int>(curFolders.size()), 0, idx});
+            }
         }
-        items.push_back({"Local Shell ($SHELL)", "[LOCAL]", 1, 0});
-        items.push_back({"Quick SSH Connect...", "[SSH]", 2, 0});
-        items.push_back({"Quick UART / Serial Connect...", "[UART]", 3, 0});
-        items.push_back({"Import from SSH Config (~/.ssh/config)...", "[IMPORT]", 5, 0});
-        items.push_back({"New Session...", "[NEW]", 7, 0});
-        items.push_back({"Open / Switch Sessions File...", "[FILE]", 6, 0});
-        items.push_back({"Quit", "[EXIT]", 4, 0});
+
+        items.push_back({"Actions", "", "", "", 0, -1, 0});
+        auto addAction = [&](const std::string& label, const std::string& badge, const std::string& detail, int kind) {
+            std::string blob = toLowerStr(label + " " + badge);
+            if (lf.empty() || blob.find(lf) != std::string::npos) {
+                items.push_back({label, badge, detail, "", 1, kind, 0});
+            }
+        };
+        addAction("Local Shell ($SHELL)", "[LOCAL]", "Open local shell", 1);
+        addAction("Quick SSH Connect...", "[SSH]", "Connect to a host without saving", 2);
+        addAction("Quick UART / Serial Connect...", "[UART]", "Connect to a serial/UART port", 3);
+        addAction("Import from SSH Config (~/.ssh/config)...", "[IMPORT]", "Browse & import hosts from ~/.ssh/config", 5);
+        addAction("New Session...", "[NEW]", "Create a new saved session", 7);
+        addAction("Open / Switch Sessions File...", "[FILE]", "Browse or create a sessions.json file", 6);
+        addAction("Quit", "[EXIT]", "Exit NiceTerm CLI", 4);
 
         std::vector<size_t> visible;
-        std::string lf = toLowerStr(filter);
-        for (size_t i = 0; i < items.size(); ++i) {
-            if (lf.empty() ||
-                toLowerStr(items[i].label).find(lf) != std::string::npos ||
-                toLowerStr(items[i].badge).find(lf) != std::string::npos) {
-                visible.push_back(i);
+        for (size_t i = 0; i < items.size(); ++i) visible.push_back(i);
+
+        auto isSelectable = [&](size_t visIdx) {
+            return visIdx < visible.size() && items[visible[visIdx]].kind != -1;
+        };
+        if (visible.empty()) selected = 0;
+        else {
+            if (selected >= visible.size()) selected = visible.size() - 1;
+            if (!isSelectable(selected)) {
+                size_t nextSel = selected;
+                while (nextSel < visible.size() && !isSelectable(nextSel)) ++nextSel;
+                if (nextSel < visible.size()) selected = nextSel;
+                else {
+                    while (selected > 0 && !isSelectable(selected)) --selected;
+                }
             }
         }
-        if (visible.empty()) selected = 0;
-        else if (selected >= visible.size()) selected = visible.size() - 1;
 
-        static size_t scrollOff = 0;
         int rows = 24, cols = 80;
         getTuiViewportSize(rows, cols);
-        size_t maxVisible = static_cast<size_t>(std::max(5, rows - 8));
+        size_t maxVisible = static_cast<size_t>(std::max(5, rows - 9));
         if (selected < scrollOff) scrollOff = selected;
         if (selected >= scrollOff + maxVisible) scrollOff = selected - maxVisible + 1;
 
@@ -657,7 +721,7 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         oss << "\x1b[1;97m  NiceTerm CLI Workspace\x1b[0;37m  |  " << savedSessions.size() << " saved session(s)\x1b[0m\n";
         oss << "  \x1b[2mFile: " << sessionsPath << (isEncrypted ? " [Encrypted]" : " [Plain]") << "\x1b[0m\n";
         oss << "\x1b[1;36m==========================================================================\x1b[0m\n";
-        oss << "  \x1b[33mEnter\x1b[0m: Connect  \x1b[33mCtrl+N\x1b[0m: New  \x1b[33mCtrl+E\x1b[0m: Edit  \x1b[33mCtrl+D\x1b[0m: Delete  \x1b[33mCtrl+S\x1b[0m: Import SSH  \x1b[33mCtrl+O\x1b[0m: Switch File\n";
+        oss << "  \x1b[33mEnter\x1b[0m: Open/Toggle  \x1b[33mCtrl+N\x1b[0m: New  \x1b[33mCtrl+E\x1b[0m: Edit  \x1b[33mCtrl+D\x1b[0m: Del  \x1b[33mCtrl+S\x1b[0m: Import  \x1b[33mCtrl+O\x1b[0m: File\n";
         if (!filter.empty()) oss << "  \x1b[33mFilter:\x1b[0m " << filter << "\n";
         if (!statusMsg.empty()) oss << "  \x1b[32m" << statusMsg << "\x1b[0m\n";
         oss << "\n";
@@ -665,14 +729,31 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         size_t endIdx = std::min(visible.size(), scrollOff + maxVisible);
         for (size_t i = scrollOff; i < endIdx; ++i) {
             const auto& item = items[visible[i]];
-            if (i == selected) {
-                oss << "  \x1b[1;44;97m > " << item.badge << " " << item.label << " \x1b[0m\n";
+            std::string pad(static_cast<size_t>(item.indent * 2), ' ');
+            bool active = (i == selected);
+            if (item.kind == -1) {
+                oss << "  " << pad << "\x1b[2m-- " << item.label << " --\x1b[0m\n";
+            } else if (item.kind == -2) {
+                bool isExp = filtering || (expandedFolders.count(item.folderPath) > 0);
+                std::string arrow = isExp ? "v " : "> ";
+                if (active) oss << "  " << pad << "\x1b[1;44;97m " << arrow << item.label << "/ \x1b[0m\n";
+                else oss << "  " << pad << "\x1b[1;33m" << arrow << item.label << "/\x1b[0m\n";
+            } else if (item.kind == 0) {
+                if (active) oss << "  " << pad << "\x1b[1;44;97m * " << item.label << " \x1b[0m\n";
+                else oss << "  " << pad << "  " << item.label << "\n";
             } else {
-                oss << "    \x1b[36m" << item.badge << "\x1b[0m " << item.label << "\n";
+                if (active) oss << "  " << pad << "\x1b[1;44;97m > " << item.label << " \x1b[0m\n";
+                else oss << "  " << pad << "  \x1b[36m" << item.label << "\x1b[0m\n";
             }
         }
         if (visible.size() > maxVisible) {
-            oss << "\n  \x1b[2m(" << (selected + 1) << "/" << visible.size() << ")\x1b[0m\n";
+            oss << "  \x1b[2m(" << (selected + 1) << "/" << visible.size() << ")\x1b[0m\n";
+        }
+        if (!visible.empty() && isSelectable(selected)) {
+            const auto& cur = items[visible[selected]];
+            if (!cur.detail.empty()) {
+                oss << "\n  \x1b[0;48;5;236;38;5;255m " << cur.detail << " \x1b[0m\n";
+            }
         }
         tuiWrite(STDOUT_FILENO, oss.str());
 
@@ -680,9 +761,47 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         statusMsg.clear();
         if (k < 0) return cleanupAndExit(PickerAction::Quit);
 
-        if (k == 1000 && selected > 0) --selected;
-        else if (k == 1001 && !visible.empty() && selected + 1 < visible.size()) ++selected;
-        else if (k == 14 || k == 1012) { // Ctrl+N or F3 -> New Session
+        if (k == 1000) {
+            size_t p = selected;
+            while (p > 0) {
+                --p;
+                if (isSelectable(p)) { selected = p; break; }
+            }
+        } else if (k == 1001) {
+            size_t p = selected + 1;
+            while (p < visible.size() && !isSelectable(p)) ++p;
+            if (p < visible.size()) selected = p;
+        } else if (k == 1006) { // Right -> expand folder
+            if (!visible.empty() && items[visible[selected]].kind == -2) {
+                expandedFolders.insert(items[visible[selected]].folderPath);
+            }
+        } else if (k == 1005) { // Left -> collapse folder (or parent folder)
+            if (!visible.empty()) {
+                const auto& cur = items[visible[selected]];
+                if (cur.kind == -2 && expandedFolders.count(cur.folderPath)) {
+                    expandedFolders.erase(cur.folderPath);
+                } else if (!cur.folderPath.empty()) {
+                    std::string targetFolder = cur.folderPath;
+                    if (cur.kind == -2) {
+                        size_t sl = targetFolder.find_last_of('/');
+                        targetFolder = (sl == std::string::npos) ? "" : targetFolder.substr(0, sl);
+                    }
+                    if (!targetFolder.empty()) {
+                        expandedFolders.erase(targetFolder);
+                        for (size_t vi = 0; vi < visible.size(); ++vi) {
+                            if (items[visible[vi]].kind == -2 && items[visible[vi]].folderPath == targetFolder) {
+                                selected = vi;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (k == ' ' && filter.empty() && !visible.empty() && items[visible[selected]].kind == -2) {
+            const std::string& fp = items[visible[selected]].folderPath;
+            if (expandedFolders.count(fp)) expandedFolders.erase(fp);
+            else expandedFolders.insert(fp);
+        } else if (k == 14 || k == 1012) { // Ctrl+N or F3 -> New Session
             SessionConfig newCfg;
             if (runSessionEditorTui(newCfg, true, raw)) {
                 savedSessions.push_back(newCfg);
@@ -729,6 +848,11 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         } else if (k == '\r' || k == '\n') {
             if (visible.empty()) continue;
             MenuItem picked = items[visible[selected]];
+            if (picked.kind == -2) {
+                if (expandedFolders.count(picked.folderPath)) expandedFolders.erase(picked.folderPath);
+                else expandedFolders.insert(picked.folderPath);
+                continue;
+            }
             if (picked.kind == 5) {
                 int added = runSshImportTui(savedSessions, raw);
                 if (added > 0) {
