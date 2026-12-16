@@ -325,25 +325,38 @@ LogMode parseLogModeStr(const std::string& m) {
     return LogMode::Plain;
 }
 
-void checkAndAutoRespondAuth(const std::string& chunk, const SessionConfig& cfg, int fd) {
+void checkAndAutoRespondAuth(const std::string& chunk, const SessionConfig& cfg, int fd, bool& authActive) {
+    if (!authActive) return;
+
+    std::string clean = SessionLogger::stripAnsi(chunk);
     static const std::regex twoFaRe(
-        "(verification[\\s_-]*code|one[\\s-]*time[\\s_-]*(?:code|password|passcode)|onetime|otp(?:[\\s_-]*code)?|totp|2fa|two[\\s-]*factor|duo[\\s\\w]*passcode|enter[\\s\\w]*code|challenge[\\s_-]*code|security[\\s_-]*code):?",
+        "(?:verification[\\s_-]*code|one[\\s-]*time[\\s_-]*(?:code|password|passcode)|onetime|otp(?:[\\s_-]*code)?|totp|2fa|two[\\s-]*factor|duo[\\s\\w]*passcode|enter[\\s\\w]*code|challenge[\\s_-]*code|security[\\s_-]*code)[^\\r\\n]*[:?]\\s*$",
         std::regex_constants::icase);
     static const std::regex passRe(
-        "((?:password|passphrase)(?:\\s+for\\s+[^:\r\n]+)?|[^:\r\n]*'s\\s+password):?\\s*$",
+        "(?:(?:password|passphrase)(?:\\s+for\\s+[^:\\r\\n]+)?|[^:\\r\\n]*'s\\s+password)\\s*:\\s*$",
         std::regex_constants::icase);
 
-    if (!cfg.totpSecret.empty() && cfg.autoSubmit2Fa && std::regex_search(chunk, twoFaRe)) {
-        std::string code = generateTotp(cfg.totpSecret);
-        if (!code.empty()) {
-            code += "\r";
-            writeAll(fd, code.data(), code.size());
-            return;
+    static std::time_t lastTwoFaTime = 0;
+    static std::time_t lastPassTime = 0;
+    std::time_t now = std::time(nullptr);
+
+    if (!cfg.totpSecret.empty() && cfg.autoSubmit2Fa && std::regex_search(clean, twoFaRe)) {
+        if (now - lastTwoFaTime >= 15) {
+            std::string code = generateTotp(cfg.totpSecret);
+            if (!code.empty()) {
+                lastTwoFaTime = now;
+                code += "\r";
+                writeAll(fd, code.data(), code.size());
+                return;
+            }
         }
     }
-    if (!cfg.password.empty() && std::regex_search(chunk, passRe)) {
-        std::string pw = cfg.password + "\r";
-        writeAll(fd, pw.data(), pw.size());
+    if (!cfg.password.empty() && std::regex_search(clean, passRe)) {
+        if (now - lastPassTime >= 5) {
+            lastPassTime = now;
+            std::string pw = cfg.password + "\r";
+            writeAll(fd, pw.data(), pw.size());
+        }
     }
 }
 
@@ -639,6 +652,8 @@ int main(int argc, char* argv[]) {
 
     bool escapePending = false;
     bool running = true;
+    bool authActive = true;
+    std::time_t sessionStartTime = std::time(nullptr);
 
     while (running) {
         struct pollfd fds[3];
@@ -737,6 +752,9 @@ int main(int argc, char* argv[]) {
                         }
                         continue;
                     }
+                    if (std::time(nullptr) - sessionStartTime > 30) {
+                        authActive = false;
+                    }
                     writeAll(backendFd, reinterpret_cast<const char*>(&ch), 1);
                 }
             }
@@ -759,7 +777,10 @@ int main(int argc, char* argv[]) {
                     drawStatusBar(rows, cols, cfg, logger);
                 }
                 if (cfg.protocol == "SSH") {
-                    checkAndAutoRespondAuth(chunk, cfg, backendFd);
+                    if (authActive && (std::time(nullptr) - sessionStartTime > 30)) {
+                        authActive = false;
+                    }
+                    checkAndAutoRespondAuth(chunk, cfg, backendFd, authActive);
                 }
             } else if (n == 0 || (fds[backendIdx].revents & (POLLHUP | POLLERR))) {
                 running = false;
