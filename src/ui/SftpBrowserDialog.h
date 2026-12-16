@@ -10,6 +10,7 @@
 #include <QToolButton>
 #include <QLabel>
 #include <QProgressBar>
+#include <QSpinBox>
 #include <QMenu>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -127,7 +128,9 @@ private:
     SftpTransferItem* findTransferById(const QString& id);
     void removeTransferById(const QString& id);
     void updateTransfersSummary();
+    void updateBottomProgressVisibility();
     void updateRowStatus(int row, const QString& status, const QColor& color, const QString& tooltip = QString());
+    void updateRowActions(int row, const QString& id, const QString& status);
     void updateProgressCell(int row, int percent, const QString& text, const QString& status = QString());
 
     SessionConfig m_config;
@@ -157,6 +160,7 @@ private:
     QToolButton* m_cancelTransfersBtn = nullptr;
     QToolButton* m_retryFailedBtn = nullptr;
     QToolButton* m_clearTransfersBtn = nullptr;
+    QSpinBox* m_concurrencySpin = nullptr;
     QLabel* m_transfersSummaryLabel = nullptr;
     QList<SftpTransferItem> m_transfers;
 
@@ -165,9 +169,7 @@ private:
     QWidget* m_miniProgressWidget = nullptr;
     QProgressBar* m_miniProgressBar = nullptr;
     QLabel* m_miniProgressLabel = nullptr;
-    QToolButton* m_miniPauseBtn = nullptr;
-    QToolButton* m_miniCancelBtn = nullptr;
-    QLabel* m_connectionBadge = nullptr;
+    QLabel* m_activityBadge = nullptr;
 };
 
 class SftpDockTitleBar : public QWidget {

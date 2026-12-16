@@ -18,6 +18,24 @@
 
 namespace NiceTerm {
 
+namespace {
+class SizeTableWidgetItem : public QTableWidgetItem {
+public:
+    SizeTableWidgetItem(const QString& text, qint64 sortBytes)
+        : QTableWidgetItem(text) {
+        setData(Qt::UserRole, sortBytes);
+    }
+    bool operator<(const QTableWidgetItem& other) const override {
+        QVariant v1 = data(Qt::UserRole);
+        QVariant v2 = other.data(Qt::UserRole);
+        if (v1.isValid() && v2.isValid()) {
+            return v1.toLongLong() < v2.toLongLong();
+        }
+        return QTableWidgetItem::operator<(other);
+    }
+};
+} // namespace
+
 // ============================================================================
 // SftpFileTableWidget (supports drag-and-drop file uploads)
 // ============================================================================
@@ -357,6 +375,10 @@ void SftpBrowserWidget::setupUi() {
         R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>)"),
         "Transfers");
 
+    connect(m_tabWidget, &QTabWidget::currentChanged, this, [this](int) {
+        updateBottomProgressVisibility();
+    });
+
     mainLayout->addWidget(m_tabWidget, 1);
 
     auto bottomBar = createBottomStatusBar();
@@ -452,19 +474,21 @@ QWidget* SftpBrowserWidget::createFilesTab() {
 
 QWidget* SftpBrowserWidget::createTransfersTab() {
     auto tab = new QWidget(this);
+    tab->setMinimumWidth(0);
     auto layout = new QVBoxLayout(tab);
     layout->setContentsMargins(4, 6, 4, 4);
-    layout->setSpacing(6);
+    layout->setSpacing(4);
 
-    // Transfers Toolbar
+    // Row 1: Compact Transfers Toolbar + Concurrency control (prevents dock widening)
     auto barLayout = new QHBoxLayout();
-    barLayout->setSpacing(6);
+    barLayout->setSpacing(4);
 
     // Pause / Resume Queue Button
     m_pauseResumeBtn = new QToolButton(tab);
     m_pauseResumeBtn->setIcon(IconHelper::createIcon(
         R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>)"));
-    m_pauseResumeBtn->setText("Pause Queue");
+    m_pauseResumeBtn->setText("Pause");
+    m_pauseResumeBtn->setToolTip("Pause / Resume Transfer Queue");
     m_pauseResumeBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_pauseResumeBtn->setCursor(Qt::PointingHandCursor);
     connect(m_pauseResumeBtn, &QToolButton::clicked, this, &SftpBrowserWidget::onPauseResumeClicked);
@@ -473,7 +497,8 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
     // Retry Failed Button
     m_retryFailedBtn = new QToolButton(tab);
     m_retryFailedBtn->setIcon(IconHelper::refreshIcon());
-    m_retryFailedBtn->setText("Retry Failed");
+    m_retryFailedBtn->setText("Retry");
+    m_retryFailedBtn->setToolTip("Retry Failed Transfers");
     m_retryFailedBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_retryFailedBtn->setCursor(Qt::PointingHandCursor);
     connect(m_retryFailedBtn, &QToolButton::clicked, this, &SftpBrowserWidget::onRetryFailedClicked);
@@ -482,7 +507,8 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
     // Clear Completed Button
     m_clearTransfersBtn = new QToolButton(tab);
     m_clearTransfersBtn->setIcon(IconHelper::trashIcon());
-    m_clearTransfersBtn->setText("Clear Completed");
+    m_clearTransfersBtn->setText("Clear");
+    m_clearTransfersBtn->setToolTip("Clear Completed / Cancelled Transfers");
     m_clearTransfersBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_clearTransfersBtn->setCursor(Qt::PointingHandCursor);
     connect(m_clearTransfersBtn, &QToolButton::clicked, this, &SftpBrowserWidget::onClearTransfersClicked);
@@ -491,23 +517,43 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
     // Cancel Active Button
     m_cancelTransfersBtn = new QToolButton(tab);
     m_cancelTransfersBtn->setIcon(IconHelper::closeIcon());
-    m_cancelTransfersBtn->setText("Cancel Active");
+    m_cancelTransfersBtn->setText("Cancel");
+    m_cancelTransfersBtn->setToolTip("Cancel Active Transfers");
     m_cancelTransfersBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_cancelTransfersBtn->setCursor(Qt::PointingHandCursor);
     connect(m_cancelTransfersBtn, &QToolButton::clicked, this, &SftpBrowserWidget::onCancelTransfersClicked);
     barLayout->addWidget(m_cancelTransfersBtn);
 
-    barLayout->addSpacing(12);
+    barLayout->addStretch(1);
 
-    m_transfersSummaryLabel = new QLabel("No transfers in queue", tab);
-    barLayout->addWidget(m_transfersSummaryLabel, 1);
+    auto concLabel = new QLabel("Parallel:", tab);
+    concLabel->setStyleSheet("font-size: 11px;");
+    barLayout->addWidget(concLabel);
+
+    m_concurrencySpin = new QSpinBox(tab);
+    m_concurrencySpin->setRange(1, 8);
+    m_concurrencySpin->setValue(m_client ? m_client->maxConcurrentTransfers() : 1);
+    m_concurrencySpin->setToolTip("Maximum concurrent file transfers (1-8)");
+    m_concurrencySpin->setFixedWidth(48);
+    connect(m_concurrencySpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int val) {
+        if (m_client) {
+            m_client->setMaxConcurrentTransfers(val);
+        }
+    });
+    barLayout->addWidget(m_concurrencySpin);
 
     layout->addLayout(barLayout);
 
+    // Row 2: Summary label (Ignored horizontal policy so it never widens the dock)
+    m_transfersSummaryLabel = new QLabel("No transfers in queue", tab);
+    m_transfersSummaryLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    layout->addWidget(m_transfersSummaryLabel);
+
     // Transfers Table
     m_transfersTable = new QTableWidget(tab);
-    m_transfersTable->setColumnCount(7);
-    m_transfersTable->setHorizontalHeaderLabels({"File", "Type", "Size", "Progress", "Speed", "ETA", "Status"});
+    m_transfersTable->setMinimumWidth(0);
+    m_transfersTable->setColumnCount(8);
+    m_transfersTable->setHorizontalHeaderLabels({"File", "Type", "Size", "Progress", "Speed", "ETA", "Status", "Actions"});
     m_transfersTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_transfersTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_transfersTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -516,6 +562,7 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
     m_transfersTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     m_transfersTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
     m_transfersTable->horizontalHeader()->setSectionResizeMode(6, QHeaderView::ResizeToContents);
+    m_transfersTable->horizontalHeader()->setSectionResizeMode(7, QHeaderView::ResizeToContents);
 
     m_transfersTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_transfersTable->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -540,7 +587,8 @@ QWidget* SftpBrowserWidget::createBottomStatusBar() {
     layout->setContentsMargins(6, 4, 6, 4);
     layout->setSpacing(10);
 
-    m_statusLabel = new QLabel("Connecting to SFTP server...", bar);
+    m_statusLabel = new QLabel("", bar);
+    m_statusLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     layout->addWidget(m_statusLabel, 1);
 
     m_miniProgressWidget = new QWidget(bar);
@@ -558,53 +606,18 @@ QWidget* SftpBrowserWidget::createBottomStatusBar() {
     miniLayout->addWidget(m_miniProgressBar);
 
     m_miniProgressLabel = new QLabel(m_miniProgressWidget);
-    miniLayout->addWidget(m_miniProgressLabel);
-
-    m_miniPauseBtn = new QToolButton(m_miniProgressWidget);
-    m_miniPauseBtn->setText("Pause");
-    m_miniPauseBtn->setCursor(Qt::PointingHandCursor);
-    connect(m_miniPauseBtn, &QToolButton::clicked, this, &SftpBrowserWidget::onPauseResumeClicked);
-    miniLayout->addWidget(m_miniPauseBtn);
-
-    m_miniCancelBtn = new QToolButton(m_miniProgressWidget);
-    m_miniCancelBtn->setText("Cancel");
-    m_miniCancelBtn->setCursor(Qt::PointingHandCursor);
-    connect(m_miniCancelBtn, &QToolButton::clicked, this, &SftpBrowserWidget::onCancelTransfersClicked);
-    miniLayout->addWidget(m_miniCancelBtn);
-
-    m_miniProgressWidget->setVisible(false);
-    layout->addWidget(m_miniProgressWidget, 0);
-
-    m_miniProgressLabel = new QLabel(m_miniProgressWidget);
     m_miniProgressLabel->setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 500;");
+    m_miniProgressLabel->setMaximumWidth(220);
+    m_miniProgressLabel->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
     miniLayout->addWidget(m_miniProgressLabel);
-
-    m_miniPauseBtn = new QToolButton(m_miniProgressWidget);
-    m_miniPauseBtn->setText("Pause");
-    m_miniPauseBtn->setCursor(Qt::PointingHandCursor);
-    m_miniPauseBtn->setStyleSheet("QToolButton { padding: 1px 6px; font-size: 10px; border: 1px solid #eab308; color: #eab308; border-radius: 3px; } QToolButton:hover { background-color: #eab308; color: black; }");
-    connect(m_miniPauseBtn, &QToolButton::clicked, this, &SftpBrowserWidget::onPauseResumeClicked);
-    miniLayout->addWidget(m_miniPauseBtn);
-
-    m_miniCancelBtn = new QToolButton(m_miniProgressWidget);
-    m_miniCancelBtn->setText("Cancel");
-    m_miniCancelBtn->setCursor(Qt::PointingHandCursor);
-    m_miniCancelBtn->setStyleSheet("QToolButton { padding: 1px 6px; font-size: 10px; border: 1px solid #ef4444; color: #ef4444; border-radius: 3px; } QToolButton:hover { background-color: #ef4444; color: white; }");
-    connect(m_miniCancelBtn, &QToolButton::clicked, this, &SftpBrowserWidget::onCancelTransfersClicked);
-    miniLayout->addWidget(m_miniCancelBtn);
 
     m_miniProgressWidget->setVisible(false);
     layout->addWidget(m_miniProgressWidget, 0);
 
-    m_connectionBadge = new QLabel(bar);
-    m_connectionBadge->setText(QString("%1@%2:%3")
-        .arg(m_config.username.isEmpty() ? "user" : m_config.username,
-             m_config.host)
-        .arg(m_config.port > 0 ? m_config.port : 22));
-    m_connectionBadge->setStyleSheet(
-        "background-color: rgba(255, 255, 255, 0.06); color: #a1a1aa; border-radius: 3px; padding: 2px 7px; font-size: 11px; border: 1px solid #27272a;"
-    );
-    layout->addWidget(m_connectionBadge, 0);
+    m_activityBadge = new QLabel("●", bar);
+    m_activityBadge->setToolTip("Ready");
+    m_activityBadge->setStyleSheet("background: transparent; border: none; color: #4ade80; padding: 0px 4px; font-size: 12px;");
+    layout->addWidget(m_activityBadge, 0);
 
     return bar;
 }
@@ -666,7 +679,8 @@ void SftpBrowserWidget::populateTable(const QList<SftpFileInfo>& files) {
         nameItem->setData(Qt::UserRole, i);
         m_table->setItem(row, 0, nameItem);
 
-        auto sizeItem = new QTableWidgetItem(file.formattedSize());
+        qint64 sortBytes = file.isDirectory ? -1 : file.size;
+        auto sizeItem = new SizeTableWidgetItem(file.formattedSize(), sortBytes);
         sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         m_table->setItem(row, 1, sizeItem);
 
@@ -713,14 +727,24 @@ QList<SftpFileInfo> SftpBrowserWidget::selectedFiles() {
 }
 
 void SftpBrowserWidget::onOperationStarted(const QString& description) {
-    m_statusLabel->setText(description + "...");
+    if (m_activityBadge) {
+        m_activityBadge->setToolTip(description + "...");
+        m_activityBadge->setStyleSheet("background: transparent; border: none; color: #facc15; padding: 0px 4px; font-size: 12px;");
+    }
 }
 
 void SftpBrowserWidget::onOperationFinished(const QString& description, bool success, const QString& errorMessage) {
     if (success) {
         m_pendingSymlinkNavigation.clear();
-        m_statusLabel->setText(QString("%1 completed successfully.").arg(description));
+        if (m_activityBadge) {
+            m_activityBadge->setToolTip("Ready");
+            m_activityBadge->setStyleSheet("background: transparent; border: none; color: #4ade80; padding: 0px 4px; font-size: 12px;");
+        }
     } else {
+        if (m_activityBadge) {
+            m_activityBadge->setToolTip(QString("Error in %1: %2").arg(description, errorMessage));
+            m_activityBadge->setStyleSheet("background: transparent; border: none; color: #f87171; padding: 0px 4px; font-size: 12px;");
+        }
         if (!m_pendingSymlinkNavigation.isEmpty() && description == "List Directory" &&
             (errorMessage.contains("not a directory", Qt::CaseInsensitive) ||
              errorMessage.contains("is not a directory", Qt::CaseInsensitive))) {
@@ -878,20 +902,6 @@ void SftpBrowserWidget::applyTheme() {
         m_miniProgressLabel->setStyleSheet(QString("color: %1; font-size: 11px; font-weight: 500;").arg(c.accentBlueLight));
     }
 
-    // Mini Pause / Cancel Buttons
-    if (m_miniPauseBtn) {
-        m_miniPauseBtn->setStyleSheet(QString(
-            "QToolButton { padding: 1px 6px; font-size: 10px; border: 1px solid %1; color: %1; border-radius: 3px; background: transparent; }"
-            "QToolButton:hover { background-color: %1; color: %2; }"
-        ).arg(c.statusYellow, c.bgBase));
-    }
-    if (m_miniCancelBtn) {
-        m_miniCancelBtn->setStyleSheet(QString(
-            "QToolButton { padding: 1px 6px; font-size: 10px; border: 1px solid %1; color: %1; border-radius: 3px; background: transparent; }"
-            "QToolButton:hover { background-color: %1; color: #ffffff; }"
-        ).arg(c.statusRedHover));
-    }
-
     // Transfers Action Buttons
     QString actionBtnStyle = QString(
         "QToolButton { padding: 4px 10px; border: 1px solid %1; border-radius: %2; background-color: %3; color: %4; font-size: 11px; font-weight: 500; }"
@@ -986,8 +996,99 @@ void SftpBrowserWidget::addTransferRecord(const QString& id, const QString& file
     statusItem->setForeground(QColor(c.textMuted));
     m_transfersTable->setItem(row, 6, statusItem);
 
+    // Col 7: Per-entry Actions
     m_transfers.append(record);
+    updateRowActions(row, id, "Queued");
     updateTransfersSummary();
+}
+
+void SftpBrowserWidget::updateRowActions(int row, const QString& id, const QString& status) {
+    if (!m_transfersTable || row < 0 || row >= m_transfersTable->rowCount()) return;
+
+    auto container = new QWidget(m_transfersTable);
+    auto layout = new QHBoxLayout(container);
+    layout->setContentsMargins(2, 1, 2, 1);
+    layout->setSpacing(4);
+
+    auto makeBtn = [container](const QIcon& icon, const QString& tooltip) -> QToolButton* {
+        auto btn = new QToolButton(container);
+        btn->setIcon(icon);
+        btn->setIconSize(QSize(13, 13));
+        btn->setFixedSize(22, 22);
+        btn->setAutoRaise(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setToolTip(tooltip);
+        return btn;
+    };
+
+    if (status == "Transferring" || status == "Queued") {
+        auto pauseBtn = makeBtn(IconHelper::createIcon(
+            R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>)"),
+            "Pause");
+        connect(pauseBtn, &QToolButton::clicked, this, [this, id]() {
+            if (m_client) m_client->pauseTransfer(id);
+        });
+        layout->addWidget(pauseBtn);
+
+        auto cancelBtn = makeBtn(IconHelper::closeIcon(), "Cancel");
+        connect(cancelBtn, &QToolButton::clicked, this, [this, id]() {
+            if (m_client) m_client->cancelTransfer(id);
+        });
+        layout->addWidget(cancelBtn);
+    } else if (status == "Paused") {
+        auto resumeBtn = makeBtn(IconHelper::createIcon(
+            R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>)"),
+            "Resume");
+        connect(resumeBtn, &QToolButton::clicked, this, [this, id]() {
+            if (m_client) m_client->resumeTransfer(id);
+        });
+        layout->addWidget(resumeBtn);
+
+        auto cancelBtn = makeBtn(IconHelper::closeIcon(), "Cancel");
+        connect(cancelBtn, &QToolButton::clicked, this, [this, id]() {
+            if (m_client) m_client->cancelTransfer(id);
+        });
+        layout->addWidget(cancelBtn);
+    } else if (status == "Failed") {
+        auto retryBtn = makeBtn(IconHelper::refreshIcon(), "Retry");
+        connect(retryBtn, &QToolButton::clicked, this, [this, id]() {
+            if (!m_client) return;
+            auto t = findTransferById(id);
+            if (t) {
+                t->status = "Queued";
+                t->error.clear();
+            }
+            int r = findRowByTransferId(id);
+            if (r >= 0) {
+                updateProgressCell(r, 0, "Queued", "Queued");
+                updateRowStatus(r, "Queued", QColor(Theme::colors().textMuted));
+                updateRowActions(r, id, "Queued");
+            }
+            m_client->retryTransfer(id);
+            updateTransfersSummary();
+        });
+        layout->addWidget(retryBtn);
+
+        auto removeBtn = makeBtn(IconHelper::trashIcon(), "Remove");
+        connect(removeBtn, &QToolButton::clicked, this, [this, id]() {
+            int r = findRowByTransferId(id);
+            if (r >= 0) m_transfersTable->removeRow(r);
+            removeTransferById(id);
+            updateTransfersSummary();
+        });
+        layout->addWidget(removeBtn);
+    } else {
+        auto removeBtn = makeBtn(IconHelper::trashIcon(), "Remove");
+        connect(removeBtn, &QToolButton::clicked, this, [this, id]() {
+            int r = findRowByTransferId(id);
+            if (r >= 0) m_transfersTable->removeRow(r);
+            removeTransferById(id);
+            updateTransfersSummary();
+        });
+        layout->addWidget(removeBtn);
+    }
+
+    m_transfersTable->setCellWidget(row, 7, container);
 }
 
 void SftpBrowserWidget::updateTransfersSummary() {
@@ -1036,6 +1137,7 @@ void SftpBrowserWidget::onTransferStarted(const QString& id, const QString& file
         const auto& c = Theme::colors();
         updateRowStatus(row, "Transferring", QColor(c.accentBlue));
         updateProgressCell(row, 0, "Starting...", "Transferring");
+        updateRowActions(row, id, "Transferring");
     }
     updateTransfersSummary();
 }
@@ -1068,14 +1170,17 @@ void SftpBrowserWidget::onTransferProgress(const TransferProgress& progress) {
 
     updateTransfersSummary();
 
-    // Update Bottom Mini Status
-    m_miniProgressWidget->setVisible(true);
+    // Update Bottom Mini Status (hidden when already viewing the Transfers tab)
+    updateBottomProgressVisibility();
     m_miniProgressBar->setValue(progress.percent);
     QString miniText = progress.totalBytes > 0
         ? QString("%1% (%2)").arg(progress.percent).arg(progress.formattedSpeed())
         : progress.formattedSpeed();
     m_miniProgressBar->setFormat(miniText);
-    m_miniProgressLabel->setText(QString("%1: %2 (%3) — ETA: %4")
+    QString shortName = m_miniProgressLabel->fontMetrics().elidedText(progress.fileName, Qt::ElideMiddle, 110);
+    m_miniProgressLabel->setText(QString("%1 · %2 · %3")
+        .arg(shortName, progress.formattedSpeed(), progress.formattedEta()));
+    m_miniProgressLabel->setToolTip(QString("%1: %2 (%3) — ETA: %4")
         .arg(progress.fileName, progress.formattedSpeed(), QString::number(progress.percent) + "%", progress.formattedEta()));
 }
 
@@ -1105,20 +1210,11 @@ void SftpBrowserWidget::onTransferFinished(const QString& id, const QString& fil
 
         if (auto item = m_transfersTable->item(row, 4)) item->setText("-");
         if (auto item = m_transfersTable->item(row, 5)) item->setText(success ? "Done" : "-");
+        updateRowActions(row, id, t ? t->status : (success ? "Completed" : "Failed"));
     }
 
     updateTransfersSummary();
-
-    int remaining = 0;
-    for (const auto& item : m_transfers) {
-        if (item.status == "Transferring" || item.status == "Queued") {
-            remaining++;
-        }
-    }
-
-    if (remaining == 0) {
-        m_miniProgressWidget->setVisible(false);
-    }
+    updateBottomProgressVisibility();
 
     QString name = QFileInfo(filePath).fileName();
     if (success) {
@@ -1146,6 +1242,7 @@ void SftpBrowserWidget::onTransferPaused(const QString& id, const QString& fileP
         if (auto item = m_transfersTable->item(row, 5)) item->setText("-");
         const auto& c = Theme::colors();
         updateRowStatus(row, "Paused", QColor(c.statusYellow));
+        updateRowActions(row, id, "Paused");
     }
 
     updateTransfersSummary();
@@ -1163,6 +1260,7 @@ void SftpBrowserWidget::onTransferResumed(const QString& id, const QString& file
         updateProgressCell(row, 0, "Queued", "Queued");
         const auto& c = Theme::colors();
         updateRowStatus(row, "Queued", QColor(c.textMuted));
+        updateRowActions(row, id, "Queued");
     }
 
     updateTransfersSummary();
@@ -1173,19 +1271,35 @@ void SftpBrowserWidget::onPauseResumeClicked() {
 
     if (m_client->isPaused()) {
         m_client->resumeTransfers();
-        m_pauseResumeBtn->setText("Pause Queue");
+        m_pauseResumeBtn->setText("Pause");
         m_pauseResumeBtn->setIcon(IconHelper::createIcon(
             R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>)"));
-        m_miniPauseBtn->setText("Pause");
         m_statusLabel->setText("Transfer queue resumed.");
     } else {
         m_client->pauseTransfers();
-        m_pauseResumeBtn->setText("Resume Queue");
+        m_pauseResumeBtn->setText("Resume");
         m_pauseResumeBtn->setIcon(IconHelper::createIcon(
             R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>)"));
-        m_miniPauseBtn->setText("Resume");
         m_statusLabel->setText("Transfer queue paused.");
     }
+    updateBottomProgressVisibility();
+}
+
+void SftpBrowserWidget::updateBottomProgressVisibility() {
+    if (!m_miniProgressWidget) return;
+    bool onTransfersTab = (m_tabWidget && m_tabWidget->currentWidget() == m_transfersTab);
+    if (onTransfersTab) {
+        m_miniProgressWidget->setVisible(false);
+        return;
+    }
+    bool hasActive = false;
+    for (const auto& item : m_transfers) {
+        if (item.status == "Transferring" || item.status == "Queued" || item.status == "Paused") {
+            hasActive = true;
+            break;
+        }
+    }
+    m_miniProgressWidget->setVisible(hasActive);
 }
 
 void SftpBrowserWidget::onRetryFailedClicked() {
@@ -1261,6 +1375,15 @@ void SftpBrowserWidget::onTransfersContextMenuRequested(const QPoint& pos) {
     if (!t) return;
 
     QMenu menu(this);
+    if (t->status == "Transferring" || t->status == "Queued") {
+        menu.addAction("Pause This Transfer", this, [this, id]() {
+            if (m_client) m_client->pauseTransfer(id);
+        });
+    } else if (t->status == "Paused") {
+        menu.addAction("Resume This Transfer", this, [this, id]() {
+            if (m_client) m_client->resumeTransfer(id);
+        });
+    }
     if (t->status == "Transferring" || t->status == "Queued" || t->status == "Paused") {
         menu.addAction("Cancel This Transfer", this, [this, id]() {
             if (m_client) m_client->cancelTransfer(id);
@@ -1275,12 +1398,9 @@ void SftpBrowserWidget::onTransfersContextMenuRequested(const QPoint& pos) {
             if (r >= 0) {
                 updateProgressCell(r, 0, "Queued", "Queued");
                 updateRowStatus(r, "Queued", QColor(Theme::colors().textMuted));
+                updateRowActions(r, id, "Queued");
             }
-            if (t->isUpload) {
-                m_client->uploadFile(t->filePath, m_client->currentDirectory());
-            } else {
-                m_client->downloadFile(t->filePath, QFileInfo(t->localPath).path(), t->totalBytes, t->isDirectory);
-            }
+            if (m_client) m_client->retryTransfer(id);
             updateTransfersSummary();
         });
     }
