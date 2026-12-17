@@ -25,6 +25,8 @@
 #include <QMenu>
 #include <QToolTip>
 #include <QCheckBox>
+#include <QInputDialog>
+#include <QListWidget>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QKeyEvent>
@@ -73,6 +75,14 @@ void MainWindow::setupUi() {
     connect(m_tabManager, &TabManager::importSshConfigRequested, this, [this]() {
         SshConfigImportDialog dlg(QString(), this);
         dlg.exec();
+    });
+    connect(m_tabManager, &TabManager::openWorkspaceRequested, this, [this](const QString& workspaceId) {
+        WorkspaceConfig ws = ConfigManager::instance().getWorkspace(workspaceId);
+        if (!ws.id.isEmpty()) {
+            m_tabManager->restoreWorkspace(ws);
+            m_activeWorkspaceId = ws.id;
+            statusBar()->showMessage(QString("Workspace '%1' opened.").arg(ws.name), 4000);
+        }
     });
 
     // Docking Options
@@ -140,6 +150,12 @@ void MainWindow::setupMenuBar() {
     m_openSessionFileAct = fileMenu->addAction(IconHelper::folderIcon(), "&Open Session File...", this, &MainWindow::onOpenSessionFileTriggered, QKeySequence::Open);
     m_saveSessionFileAsAct = fileMenu->addAction(IconHelper::editIcon(), "&Save Session File As...", this, &MainWindow::onSaveSessionFileAsTriggered, QKeySequence::SaveAs);
     m_sessionSecurityAct = fileMenu->addAction(IconHelper::sshIcon(), "Session File &Security / Password...", this, &MainWindow::onSessionSecurityTriggered);
+    fileMenu->addSeparator();
+
+    auto wsMenu = fileMenu->addMenu(IconHelper::layoutIcon(), "&Workspace");
+    wsMenu->addAction("&Save", this, &MainWindow::onSaveWorkspaceTriggered);
+    wsMenu->addAction("Save &As...", this, &MainWindow::onSaveWorkspaceAsTriggered);
+    wsMenu->addAction("&Open...", this, &MainWindow::onOpenWorkspaceTriggered);
     fileMenu->addSeparator();
 
     m_preferencesAct = fileMenu->addAction(IconHelper::settingsIcon(), "&Preferences...", this, [this]() {
@@ -970,6 +986,128 @@ void MainWindow::onSessionSecurityTriggered() {
             ConfigManager::instance().save();
             updateWindowTitle();
             QMessageBox::information(this, "Security Updated", "Session file password successfully updated.");
+        }
+    }
+}
+
+void MainWindow::onSaveWorkspaceTriggered() {
+    if (!m_tabManager) return;
+
+    if (m_activeWorkspaceId.isEmpty() || !ConfigManager::instance().hasWorkspace(m_activeWorkspaceId)) {
+        onSaveWorkspaceAsTriggered();
+        return;
+    }
+
+    WorkspaceConfig existing = ConfigManager::instance().getWorkspace(m_activeWorkspaceId);
+    WorkspaceConfig ws = m_tabManager->exportWorkspace(existing.name);
+    if (ws.tabs.isEmpty()) {
+        QMessageBox::information(this, "Save Workspace", "There are no active session tabs to save.");
+        return;
+    }
+    ws.id = existing.id;
+    ConfigManager::instance().addOrUpdateWorkspace(ws);
+    if (ConfigManager::instance().save()) {
+        statusBar()->showMessage(QString("Workspace '%1' saved (%2 tab(s), %3 pane(s)).")
+            .arg(ws.name).arg(ws.tabs.size()).arg(ws.totalPaneCount()), 4000);
+    }
+}
+
+void MainWindow::onSaveWorkspaceAsTriggered() {
+    if (!m_tabManager) return;
+
+    WorkspaceConfig probe = m_tabManager->exportWorkspace();
+    if (probe.tabs.isEmpty()) {
+        QMessageBox::information(this, "Save Workspace As", "There are no active session tabs to save.");
+        return;
+    }
+
+    bool ok = false;
+    QString defaultName = "Workspace";
+    if (!m_activeWorkspaceId.isEmpty() && ConfigManager::instance().hasWorkspace(m_activeWorkspaceId)) {
+        defaultName = ConfigManager::instance().getWorkspace(m_activeWorkspaceId).name;
+    }
+    QString name = QInputDialog::getText(this, "Save Workspace As", "Workspace name:", QLineEdit::Normal, defaultName, &ok).trimmed();
+    if (!ok || name.isEmpty()) return;
+
+    WorkspaceConfig ws = m_tabManager->exportWorkspace(name);
+    for (const auto& existing : ConfigManager::instance().workspaces()) {
+        if (existing.name.compare(name, Qt::CaseInsensitive) == 0) {
+            auto btn = QMessageBox::question(this, "Overwrite Workspace",
+                QString("A workspace named '%1' already exists. Overwrite it?").arg(existing.name),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+            if (btn != QMessageBox::Yes) return;
+            ws.id = existing.id;
+            break;
+        }
+    }
+
+    ConfigManager::instance().addOrUpdateWorkspace(ws);
+    if (ConfigManager::instance().save()) {
+        m_activeWorkspaceId = ws.id;
+        statusBar()->showMessage(QString("Workspace '%1' saved (%2 tab(s), %3 pane(s)).")
+            .arg(ws.name).arg(ws.tabs.size()).arg(ws.totalPaneCount()), 4000);
+    }
+}
+
+void MainWindow::onOpenWorkspaceTriggered() {
+    const auto workspaces = ConfigManager::instance().workspaces();
+    if (workspaces.isEmpty()) {
+        QMessageBox::information(this, "Open Workspace", "No saved workspaces found in the current session file.");
+        return;
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("Open Workspace");
+    dlg.resize(440, 320);
+
+    auto layout = new QVBoxLayout(&dlg);
+    auto list = new QListWidget(&dlg);
+    for (const auto& ws : workspaces) {
+        auto item = new QListWidgetItem(
+            QString("%1  (%2 tab%3, %4 pane%5)")
+                .arg(ws.name)
+                .arg(ws.tabs.size()).arg(ws.tabs.size() == 1 ? "" : "s")
+                .arg(ws.totalPaneCount()).arg(ws.totalPaneCount() == 1 ? "" : "s"),
+            list);
+        item->setData(Qt::UserRole, ws.id);
+    }
+    if (list->count() > 0) list->setCurrentRow(0);
+    layout->addWidget(list, 1);
+
+    auto btnRow = new QHBoxLayout();
+    auto deleteBtn = new QPushButton("Delete", &dlg);
+    auto openBtn = new QPushButton("Open", &dlg);
+    auto cancelBtn = new QPushButton("Cancel", &dlg);
+    openBtn->setDefault(true);
+    btnRow->addWidget(deleteBtn);
+    btnRow->addStretch();
+    btnRow->addWidget(cancelBtn);
+    btnRow->addWidget(openBtn);
+    layout->addLayout(btnRow);
+
+    connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+    connect(openBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    connect(list, &QListWidget::itemDoubleClicked, &dlg, &QDialog::accept);
+    connect(deleteBtn, &QPushButton::clicked, &dlg, [&]() {
+        auto cur = list->currentItem();
+        if (!cur) return;
+        QString wsId = cur->data(Qt::UserRole).toString();
+        ConfigManager::instance().removeWorkspace(wsId);
+        ConfigManager::instance().save();
+        if (m_activeWorkspaceId == wsId) m_activeWorkspaceId.clear();
+        delete list->takeItem(list->row(cur));
+        if (list->count() == 0) dlg.reject();
+    });
+
+    if (dlg.exec() == QDialog::Accepted) {
+        auto cur = list->currentItem();
+        if (!cur) return;
+        QString wsId = cur->data(Qt::UserRole).toString();
+        WorkspaceConfig ws = ConfigManager::instance().getWorkspace(wsId);
+        if (!ws.tabs.isEmpty() && m_tabManager) {
+            m_tabManager->restoreWorkspace(ws);
+            m_activeWorkspaceId = ws.id;
+            statusBar()->showMessage(QString("Workspace '%1' opened.").arg(ws.name), 4000);
         }
     }
 }

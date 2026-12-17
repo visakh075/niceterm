@@ -67,6 +67,7 @@ public:
 
     const SessionConfig& config() const { return m_config; }
     SftpClient* client() const { return m_client; }
+    QString currentDirectory() const { return m_client ? m_client->currentDirectory() : QString(); }
 
 public slots:
     void navigateTo(const QString& path);

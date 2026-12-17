@@ -5,6 +5,7 @@
 #include <QSplitter>
 #include <QList>
 #include "TerminalPane.h"
+#include "../core/WorkspaceConfig.h"
 
 namespace NiceTerm {
 
@@ -78,6 +79,9 @@ public:
     void stopTabLogging();
 
     void applyTheme();
+
+    WorkspaceNode exportLayout() const;
+    void restoreLayout(const WorkspaceNode& root);
 
 signals:
     void activePaneChanged(TerminalPane* pane);

@@ -1,7 +1,9 @@
 #include "TilingContainer.h"
 #include "DropOverlayWidget.h"
 #include "TabManager.h"
+#include "SftpBrowserDialog.h"
 #include "../core/AppConfig.h"
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -803,6 +805,143 @@ void TilingContainer::stopTabLogging() {
         }
     }
     emit tabLoggingStateChanged(false);
+}
+
+static WorkspaceNode exportSplitterNode(const QSplitter* splitter, const TerminalPane* activePane) {
+    WorkspaceNode node;
+    node.type = "split";
+    node.orientation = splitter->orientation();
+    node.sizes = splitter->sizes();
+
+    for (int i = 0; i < splitter->count(); ++i) {
+        QWidget* w = splitter->widget(i);
+        if (auto childSplitter = qobject_cast<QSplitter*>(w)) {
+            node.children.append(exportSplitterNode(childSplitter, activePane));
+        } else if (auto pane = qobject_cast<TerminalPane*>(w)) {
+            WorkspaceNode paneNode;
+            paneNode.type = "pane";
+            paneNode.isActive = (pane == activePane);
+            paneNode.session = pane->config();
+            if (pane->isSftpPane() && pane->sftpWidget()) {
+                QString curDir = pane->sftpWidget()->currentDirectory();
+                if (!curDir.isEmpty()) {
+                    paneNode.session.workingDirectory = curDir;
+                }
+            }
+            node.children.append(paneNode);
+        }
+    }
+    return node;
+}
+
+WorkspaceNode TilingContainer::exportLayout() const {
+    if (!m_rootSplitter) {
+        return WorkspaceNode();
+    }
+    if (m_rootSplitter->count() == 1) {
+        if (auto pane = qobject_cast<TerminalPane*>(m_rootSplitter->widget(0))) {
+            WorkspaceNode paneNode;
+            paneNode.type = "pane";
+            paneNode.isActive = (pane == m_activePane);
+            paneNode.session = pane->config();
+            if (pane->isSftpPane() && pane->sftpWidget()) {
+                QString curDir = pane->sftpWidget()->currentDirectory();
+                if (!curDir.isEmpty()) {
+                    paneNode.session.workingDirectory = curDir;
+                }
+            }
+            return paneNode;
+        }
+    }
+    return exportSplitterNode(m_rootSplitter, m_activePane);
+}
+
+void TilingContainer::restoreLayout(const WorkspaceNode& root) {
+    // Clear existing panes
+    for (auto p : m_panes) {
+        if (p) {
+            p->disconnect(this);
+            p->setParent(nullptr);
+            p->deleteLater();
+        }
+    }
+    m_panes.clear();
+    m_activePane = nullptr;
+
+    while (m_rootSplitter->count() > 0) {
+        QWidget* w = m_rootSplitter->widget(0);
+        w->setParent(nullptr);
+        w->deleteLater();
+    }
+
+    TerminalPane* activeTarget = nullptr;
+    QList<QPair<QSplitter*, QList<int>>> pendingSizes;
+
+    std::function<void(const WorkspaceNode&, QSplitter*)> buildNode =
+        [&](const WorkspaceNode& node, QSplitter* targetSplitter) {
+            if (node.type == "split") {
+                targetSplitter->setOrientation(node.orientation);
+                for (const auto& child : node.children) {
+                    if (child.type == "split") {
+                        auto sub = new QSplitter(child.orientation, targetSplitter);
+                        sub->setChildrenCollapsible(false);
+                        targetSplitter->addWidget(sub);
+                        buildNode(child, sub);
+                    } else {
+                        auto pane = new TerminalPane(child.session, targetSplitter);
+                        wirePaneSignals(pane);
+                        m_panes.append(pane);
+                        targetSplitter->addWidget(pane);
+                        pane->connectSession();
+                        if (pane->isSftpPane() && pane->sftpWidget() && !child.session.workingDirectory.isEmpty()) {
+                            QString targetDir = child.session.workingDirectory;
+                            QTimer::singleShot(300, pane->sftpWidget(), [sftp = pane->sftpWidget(), targetDir]() {
+                                sftp->navigateTo(targetDir);
+                            });
+                        }
+                        if (child.isActive) {
+                            activeTarget = pane;
+                        }
+                    }
+                }
+                if (!node.sizes.isEmpty() && node.sizes.size() == targetSplitter->count()) {
+                    pendingSizes.append({targetSplitter, node.sizes});
+                }
+            } else {
+                auto pane = new TerminalPane(node.session, targetSplitter);
+                wirePaneSignals(pane);
+                m_panes.append(pane);
+                targetSplitter->addWidget(pane);
+                pane->connectSession();
+                if (pane->isSftpPane() && pane->sftpWidget() && !node.session.workingDirectory.isEmpty()) {
+                    QString targetDir = node.session.workingDirectory;
+                    QTimer::singleShot(300, pane->sftpWidget(), [sftp = pane->sftpWidget(), targetDir]() {
+                        sftp->navigateTo(targetDir);
+                    });
+                }
+                if (node.isActive) {
+                    activeTarget = pane;
+                }
+            }
+        };
+
+    buildNode(root, m_rootSplitter);
+    m_tilingMethod = (m_panes.size() <= 1) ? TilingMethod::Single : TilingMethod::Custom;
+
+    if (!m_panes.isEmpty()) {
+        setActivePane(activeTarget ? activeTarget : m_panes.first());
+    }
+    emit paneCountChanged(m_panes.size());
+
+    if (!pendingSizes.isEmpty()) {
+        QTimer::singleShot(0, this, [pendingSizes]() {
+            for (const auto& pair : pendingSizes) {
+                if (pair.first) {
+                    pair.first->setSizes(pair.second);
+                }
+            }
+        });
+    }
 }
 
 } // namespace NiceTerm

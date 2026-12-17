@@ -6,6 +6,7 @@
 #include <QIcon>
 #include <functional>
 #include "../core/SessionConfig.h"
+#include "../core/WorkspaceConfig.h"
 
 class QLabel;
 class QVBoxLayout;
@@ -25,6 +26,7 @@ public:
 
 public slots:
     void reloadSessions();
+    void reloadWorkspaces();
     void applyTheme();
 
 signals:
@@ -33,6 +35,7 @@ signals:
     void newSessionDialogRequested();
     void openSftpRequested(const SessionConfig& config = SessionConfig());
     void importSshConfigRequested();
+    void openWorkspaceRequested(const QString& workspaceId);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -41,6 +44,7 @@ private:
     void setupUi();
     QWidget* createHeaderSection();
     QWidget* createQuickActionsSection();
+    QWidget* createSavedWorkspacesSection();
     QWidget* createSavedSessionsSection();
     QWidget* createShortcutsSection();
 
@@ -57,6 +61,7 @@ private:
                                    const QString& shortcut, std::function<void()> onClick);
 
     QWidget* createSessionCard(const SessionConfig& config);
+    QWidget* createWorkspaceCard(const WorkspaceConfig& ws);
 
     QScrollArea* m_scrollArea = nullptr;
     QWidget* m_scrollContent = nullptr;
@@ -66,6 +71,10 @@ private:
 
     QLabel* m_quickStartLabel = nullptr;
     QList<ActionCardItem> m_actionCards;
+
+    QLabel* m_savedWorkspacesLabel = nullptr;
+    QLabel* m_workspaceCountLabel = nullptr;
+    QVBoxLayout* m_workspacesLayout = nullptr;
 
     QLabel* m_savedSessionsLabel = nullptr;
     QLabel* m_sessionCountLabel = nullptr;

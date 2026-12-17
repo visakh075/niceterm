@@ -48,6 +48,9 @@ private slots:
     void onOpenSessionFileTriggered();
     void onSaveSessionFileAsTriggered();
     void onSessionSecurityTriggered();
+    void onSaveWorkspaceTriggered();
+    void onSaveWorkspaceAsTriggered();
+    void onOpenWorkspaceTriggered();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -91,6 +94,7 @@ private:
     QLabel* m_statusSessionLabel = nullptr;
     QLabel* m_statusDimensionsLabel = nullptr;
     QLabel* m_statusLoggingLabel = nullptr;
+    QString m_activeWorkspaceId;
 };
 
 } // namespace NiceTerm

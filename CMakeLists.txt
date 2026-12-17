@@ -22,6 +22,7 @@ set(NICETERM_SOURCES
     src/core/CryptoHelper.h
     src/core/CryptoHelper.cpp
     src/core/SessionConfig.h
+    src/core/WorkspaceConfig.h
     src/core/ConfigManager.h
     src/core/ConfigManager.cpp
     src/core/TotpGenerator.h
@@ -149,3 +150,4 @@ qtapp_add_test(test_mouse_tracking SOURCES tests/test_mouse_tracking.cpp LINKS n
 qtapp_add_test(test_theme SOURCES tests/test_theme.cpp LINKS niceterm_core DEFS SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 qtapp_add_test(test_serial SOURCES tests/test_serial.cpp LINKS niceterm_core)
 qtapp_add_test(test_terminal_component SOURCES tests/test_terminal_component.cpp LINKS niceterm_core)
+qtapp_add_test(test_workspace SOURCES tests/test_workspace.cpp LINKS niceterm_core)

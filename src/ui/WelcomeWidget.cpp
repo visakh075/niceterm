@@ -45,6 +45,11 @@ WelcomeWidget::WelcomeWidget(QWidget* parent) : QWidget(parent) {
     setAttribute(Qt::WA_StyledBackground, true);
     setupUi();
     applyTheme();
+    connect(&ConfigManager::instance(), &ConfigManager::workspacesChanged, this, &WelcomeWidget::reloadWorkspaces);
+    connect(&ConfigManager::instance(), &ConfigManager::configLoaded, this, [this]() {
+        reloadWorkspaces();
+        reloadSessions();
+    });
 }
 
 void WelcomeWidget::showEvent(QShowEvent* event) {
@@ -83,7 +88,10 @@ void WelcomeWidget::setupUi() {
     // 2. Quick Actions Section
     containerLayout->addWidget(createQuickActionsSection());
 
-    // 3. Saved Sessions Section
+    // 3. Saved Workspaces Section
+    containerLayout->addWidget(createSavedWorkspacesSection());
+
+    // 4. Saved Sessions Section
     containerLayout->addWidget(createSavedSessionsSection());
 
     // 4. Keyboard Shortcuts Reference Section
@@ -218,6 +226,31 @@ WelcomeWidget::ActionCardItem WelcomeWidget::createActionCard(
     }
 
     return item;
+}
+
+QWidget* WelcomeWidget::createSavedWorkspacesSection() {
+    auto section = new QWidget(this);
+    auto layout = new QVBoxLayout(section);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
+
+    auto headerLayout = new QHBoxLayout();
+    headerLayout->setContentsMargins(0, 0, 0, 0);
+
+    m_savedWorkspacesLabel = new QLabel("SAVED WORKSPACES", section);
+    headerLayout->addWidget(m_savedWorkspacesLabel);
+
+    m_workspaceCountLabel = new QLabel("", section);
+    headerLayout->addWidget(m_workspaceCountLabel);
+
+    headerLayout->addStretch(1);
+    layout->addLayout(headerLayout);
+
+    m_workspacesLayout = new QVBoxLayout();
+    m_workspacesLayout->setSpacing(8);
+    layout->addLayout(m_workspacesLayout);
+
+    return section;
 }
 
 QWidget* WelcomeWidget::createSavedSessionsSection() {
@@ -379,7 +412,13 @@ void WelcomeWidget::applyTheme() {
         }
     }
 
-    // 4. Saved Sessions Section Header
+    // 4. Saved Workspaces & Saved Sessions Section Headers
+    if (m_savedWorkspacesLabel) {
+        m_savedWorkspacesLabel->setStyleSheet(QString("background: transparent; font-size: %1px; font-weight: bold; color: %2; letter-spacing: 0.5px;").arg(basePx).arg(c.textDim));
+    }
+    if (m_workspaceCountLabel) {
+        m_workspaceCountLabel->setStyleSheet(QString("background: transparent; font-size: %1px; color: %2;").arg(basePx).arg(c.textDim));
+    }
     if (m_savedSessionsLabel) {
         m_savedSessionsLabel->setStyleSheet(QString("background: transparent; font-size: %1px; font-weight: bold; color: %2; letter-spacing: 0.5px;").arg(basePx).arg(c.textDim));
     }
@@ -440,8 +479,151 @@ void WelcomeWidget::applyTheme() {
         }
     }
 
-    // 6. Reload Saved Session Cards with updated colors
+    // 6. Reload Saved Workspace & Session Cards with updated colors
+    reloadWorkspaces();
     reloadSessions();
+}
+
+void WelcomeWidget::reloadWorkspaces() {
+    if (!m_workspacesLayout) return;
+
+    QLayoutItem* item = nullptr;
+    while ((item = m_workspacesLayout->takeAt(0)) != nullptr) {
+        if (item->widget()) {
+            item->widget()->deleteLater();
+        }
+        delete item;
+    }
+
+    auto workspaces = ConfigManager::instance().workspaces();
+    if (m_workspaceCountLabel) {
+        m_workspaceCountLabel->setText(QString("(%1)").arg(workspaces.size()));
+    }
+
+    if (workspaces.isEmpty()) {
+        const auto& c = Theme::colors();
+        QString radius = c.borderRadius.isEmpty() ? "8px" : c.borderRadius;
+
+        auto emptyCard = new QFrame(this);
+        emptyCard->setStyleSheet(QString(
+            "QFrame {"
+            "  background-color: %1;"
+            "  border: 1px dashed %2;"
+            "  border-radius: %3;"
+            "  padding: 14px 18px;"
+            "}"
+            "QFrame QLabel {"
+            "  background: transparent;"
+            "  background-color: transparent;"
+            "}"
+        ).arg(c.bgSurface, c.borderDefault, radius));
+        auto emptyLayout = new QHBoxLayout(emptyCard);
+        emptyLayout->setAlignment(Qt::AlignCenter);
+        emptyLayout->setSpacing(8);
+
+        auto icon = new QLabel(emptyCard);
+        icon->setStyleSheet("background: transparent;");
+        icon->setPixmap(IconHelper::layoutIcon().pixmap(18, 18));
+        emptyLayout->addWidget(icon);
+
+        auto emptyText = new QLabel("No saved workspaces yet. Save your active tabs and splits from File -> Workspace -> Save.", emptyCard);
+        emptyText->setStyleSheet(QString("background: transparent; color: %1; font-size: 12px;").arg(c.textDim));
+        emptyLayout->addWidget(emptyText);
+
+        m_workspacesLayout->addWidget(emptyCard);
+        return;
+    }
+
+    for (const auto& ws : workspaces) {
+        m_workspacesLayout->addWidget(createWorkspaceCard(ws));
+    }
+}
+
+QWidget* WelcomeWidget::createWorkspaceCard(const WorkspaceConfig& ws) {
+    const auto& c = Theme::colors();
+    QString radius = c.borderRadius.isEmpty() ? "6px" : c.borderRadius;
+    QString num = c.fontSize;
+    num.remove("px", Qt::CaseInsensitive).remove("pt", Qt::CaseInsensitive);
+    bool ok = false;
+    int parsedPx = num.trimmed().toInt(&ok);
+    int basePx = (ok && parsedPx > 0) ? parsedPx : 11;
+    int cardTitlePx = basePx + 2;
+    int smallPx = qMax(9, basePx - 2);
+    bool dark = Theme::isDarkTheme();
+
+    QString wsId = ws.id;
+    auto card = new ClickableCard([this, wsId]() {
+        emit openWorkspaceRequested(wsId);
+    }, this);
+    card->setObjectName("workspaceCard");
+    card->setStyleSheet(QString(
+        "QFrame#workspaceCard {"
+        "  background-color: %1;"
+        "  border: 1px solid %2;"
+        "  border-radius: %3;"
+        "  padding: 8px 12px;"
+        "}"
+        "QFrame#workspaceCard:hover {"
+        "  background-color: %4;"
+        "  border-color: %5;"
+        "}"
+        "QFrame#workspaceCard QLabel {"
+        "  background: transparent;"
+        "  background-color: transparent;"
+        "}"
+    ).arg(c.bgSurface, c.borderDefault, radius, c.bgElevated, c.borderActive));
+
+    auto layout = new QHBoxLayout(card);
+    layout->setContentsMargins(4, 4, 4, 4);
+    layout->setSpacing(12);
+
+    auto badge = new QLabel("WORKSPACE", card);
+    QColor col(c.accentBlue);
+    QString badgeBg = QString("rgba(%1, %2, %3, 0.15)").arg(col.red()).arg(col.green()).arg(col.blue());
+    QString badgeColor = dark ? c.accentBlueLight : c.accentBlueDark;
+    QString badgeBorder = QString("rgba(%1, %2, %3, 0.3)").arg(col.red()).arg(col.green()).arg(col.blue());
+    badge->setStyleSheet(QString(
+        "border-radius: %4; padding: 2px 6px; font-size: %5px; font-weight: bold;"
+        "background-color: %1; color: %2; border: 1px solid %3;"
+    ).arg(badgeBg, badgeColor, badgeBorder, radius).arg(smallPx));
+    layout->addWidget(badge);
+
+    auto infoLayout = new QVBoxLayout();
+    infoLayout->setSpacing(2);
+
+    auto nameLabel = new QLabel(ws.name, card);
+    nameLabel->setStyleSheet(QString("background: transparent; font-size: %1px; font-weight: 600; color: %2;").arg(cardTitlePx).arg(c.textPrimary));
+    infoLayout->addWidget(nameLabel);
+
+    QString details = QString("%1 tab(s), %2 pane(s)").arg(ws.tabs.size()).arg(ws.totalPaneCount());
+    auto detailsLabel = new QLabel(details, card);
+    detailsLabel->setStyleSheet(QString("background: transparent; font-size: %1px; color: %2;").arg(basePx).arg(c.textMuted));
+    infoLayout->addWidget(detailsLabel);
+
+    layout->addLayout(infoLayout, 1);
+
+    auto openBtn = new QPushButton(IconHelper::layoutIcon(), "Open", card);
+    openBtn->setCursor(Qt::PointingHandCursor);
+    openBtn->setStyleSheet(QString(
+        "QPushButton {"
+        "  background-color: %1;"
+        "  color: #ffffff;"
+        "  border: none;"
+        "  border-radius: %3;"
+        "  padding: 5px 14px;"
+        "  font-size: %4px;"
+        "  font-weight: 600;"
+        "}"
+        "QPushButton:hover {"
+        "  background-color: %2;"
+        "}"
+    ).arg(c.accentBlueDark, c.accentBlueHover, radius).arg(basePx));
+    connect(openBtn, &QPushButton::clicked, this, [this, wsId]() {
+        emit openWorkspaceRequested(wsId);
+    });
+    layout->addWidget(openBtn);
+
+    return card;
 }
 
 void WelcomeWidget::reloadSessions() {

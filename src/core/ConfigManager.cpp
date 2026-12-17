@@ -117,6 +117,7 @@ bool ConfigManager::load(const QString& filePath, const QString& passphrase) {
 
     m_sessions.clear();
     m_folders.clear();
+    m_workspaces.clear();
 
     if (root.contains("folders") && root["folders"].isArray()) {
         QJsonArray foldersArray = root["folders"].toArray();
@@ -137,6 +138,15 @@ bool ConfigManager::load(const QString& filePath, const QString& passphrase) {
                 if (!cfg.folder.isEmpty() && !m_folders.contains(cfg.folder)) {
                     m_folders.append(cfg.folder);
                 }
+            }
+        }
+    }
+
+    if (root.contains("workspaces") && root["workspaces"].isArray()) {
+        QJsonArray wsArray = root["workspaces"].toArray();
+        for (const auto& w : wsArray) {
+            if (w.isObject()) {
+                m_workspaces.append(WorkspaceConfig::fromJson(w.toObject()));
             }
         }
     }
@@ -176,6 +186,12 @@ bool ConfigManager::save(const QString& filePath, const QString& passphrase) {
     }
     innerRoot["sessions"] = sessionsArray;
 
+    QJsonArray workspacesArray;
+    for (const auto& w : m_workspaces) {
+        workspacesArray.append(w.toJson(!(m_isLocked && !m_filePassphrase.isEmpty())));
+    }
+    innerRoot["workspaces"] = workspacesArray;
+
     QByteArray finalData;
     if (m_isLocked && !m_filePassphrase.isEmpty()) {
         QJsonDocument innerDoc(innerRoot);
@@ -211,6 +227,7 @@ bool ConfigManager::save(const QString& filePath, const QString& passphrase) {
 bool ConfigManager::createNewSessionFile(const QString& filePath, const QString& passphrase) {
     m_sessions.clear();
     m_folders.clear();
+    m_workspaces.clear();
     populateDefaultSamples();
 
     m_currentFilePath = filePath;
@@ -521,6 +538,46 @@ bool ConfigManager::renameFolder(const QString& oldFolderPath, const QString& ne
 
 QStringList ConfigManager::folders() const {
     return m_folders;
+}
+
+void ConfigManager::addOrUpdateWorkspace(const WorkspaceConfig& workspace) {
+    for (int i = 0; i < m_workspaces.size(); ++i) {
+        if (m_workspaces[i].id == workspace.id) {
+            m_workspaces[i] = workspace;
+            emit workspacesChanged();
+            return;
+        }
+    }
+    m_workspaces.append(workspace);
+    emit workspacesChanged();
+}
+
+void ConfigManager::removeWorkspace(const QString& workspaceId) {
+    for (int i = 0; i < m_workspaces.size(); ++i) {
+        if (m_workspaces[i].id == workspaceId) {
+            m_workspaces.removeAt(i);
+            emit workspacesChanged();
+            return;
+        }
+    }
+}
+
+WorkspaceConfig ConfigManager::getWorkspace(const QString& workspaceId) const {
+    for (const auto& w : m_workspaces) {
+        if (w.id == workspaceId) return w;
+    }
+    return WorkspaceConfig();
+}
+
+bool ConfigManager::hasWorkspace(const QString& workspaceId) const {
+    for (const auto& w : m_workspaces) {
+        if (w.id == workspaceId) return true;
+    }
+    return false;
+}
+
+QList<WorkspaceConfig> ConfigManager::workspaces() const {
+    return m_workspaces;
 }
 
 void ConfigManager::populateDefaultSamples() {

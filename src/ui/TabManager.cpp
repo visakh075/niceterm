@@ -105,6 +105,7 @@ WelcomeWidget* TabManager::showWelcomeTab() {
         if (w) {
             setCurrentIndex(i);
             w->reloadSessions();
+            w->reloadWorkspaces();
             return w;
         }
     }
@@ -129,6 +130,7 @@ WelcomeWidget* TabManager::showWelcomeTab() {
     connect(welcome, &WelcomeWidget::newSessionDialogRequested, this, &TabManager::newSessionDialogRequested);
     connect(welcome, &WelcomeWidget::openSftpRequested, this, &TabManager::openSftpRequested);
     connect(welcome, &WelcomeWidget::importSshConfigRequested, this, &TabManager::importSshConfigRequested);
+    connect(welcome, &WelcomeWidget::openWorkspaceRequested, this, &TabManager::openWorkspaceRequested);
 
     int idx = addTab(welcome, IconHelper::appIcon(), "Welcome");
     setCurrentIndex(idx);
@@ -596,6 +598,70 @@ bool TabManager::eventFilter(QObject* watched, QEvent* event) {
         }
     }
     return QTabWidget::eventFilter(watched, event);
+}
+
+WorkspaceConfig TabManager::exportWorkspace(const QString& name) const {
+    WorkspaceConfig ws;
+    if (!name.isEmpty()) {
+        ws.name = name;
+    }
+    ws.updatedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+
+    int currentContainerIdx = 0;
+    for (int i = 0; i < count(); ++i) {
+        auto container = qobject_cast<TilingContainer*>(widget(i));
+        if (!container || container->paneCount() == 0) {
+            continue;
+        }
+        if (i == currentIndex()) {
+            ws.activeTabIndex = currentContainerIdx;
+        }
+        WorkspaceTab tab;
+        tab.title = tabText(i);
+        tab.tilingMethod = static_cast<int>(container->currentTilingMethod());
+        tab.root = container->exportLayout();
+        ws.tabs.append(tab);
+        ++currentContainerIdx;
+    }
+    return ws;
+}
+
+void TabManager::restoreWorkspace(const WorkspaceConfig& workspace) {
+    // Close all existing tabs cleanly
+    bool prevBlocked = signalsBlocked();
+    blockSignals(true);
+    while (count() > 0) {
+        QWidget* w = widget(0);
+        removeTab(0);
+        if (w) {
+            w->deleteLater();
+        }
+    }
+    blockSignals(prevBlocked);
+
+    if (workspace.tabs.isEmpty()) {
+        showWelcomeTab();
+        return;
+    }
+
+    for (const auto& tab : workspace.tabs) {
+        auto container = createTab(tab.title);
+        container->restoreLayout(tab.root);
+        int idx = indexOf(container);
+        if (idx >= 0) {
+            updateTabHeader(idx);
+            if (!tab.title.isEmpty()) {
+                setTabText(idx, tab.title);
+            }
+            if (container->paneCount() == 1 && container->panes().first()->isSftpPane()) {
+                setTabIcon(idx, IconHelper::sftpIcon());
+            }
+        }
+    }
+
+    int targetTab = qBound(0, workspace.activeTabIndex, count() - 1);
+    setCurrentIndex(targetTab);
+    onCurrentTabChanged(targetTab);
 }
 
 } // namespace NiceTerm

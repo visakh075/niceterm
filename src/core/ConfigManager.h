@@ -2,6 +2,7 @@
 #define NICETERM_CONFIGMANAGER_H
 
 #include "SessionConfig.h"
+#include "WorkspaceConfig.h"
 #include <QObject>
 #include <QList>
 #include <QStringList>
@@ -52,6 +53,13 @@ public:
 
     QString defaultStoragePath() const;
 
+    // Workspaces
+    void addOrUpdateWorkspace(const WorkspaceConfig& workspace);
+    void removeWorkspace(const QString& workspaceId);
+    WorkspaceConfig getWorkspace(const QString& workspaceId) const;
+    bool hasWorkspace(const QString& workspaceId) const;
+    QList<WorkspaceConfig> workspaces() const;
+
 signals:
     void sessionAdded(const SessionConfig& session);
     void sessionUpdated(const SessionConfig& session);
@@ -59,12 +67,14 @@ signals:
     void folderAdded(const QString& folderPath);
     void folderRemoved(const QString& folderPath);
     void folderRenamed(const QString& oldFolderPath, const QString& newFolderPath);
+    void workspacesChanged();
     void configLoaded();
 
 private:
     void populateDefaultSamples();
     QList<SessionConfig> m_sessions;
     QStringList m_folders;
+    QList<WorkspaceConfig> m_workspaces;
     QString m_currentFilePath;
     QString m_filePassphrase;
     bool m_isLocked = false;

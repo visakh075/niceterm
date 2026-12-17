@@ -37,6 +37,9 @@ public:
     TilingContainer* detachPaneToNewTab(TerminalPane* pane, int targetIndex = -1);
     void updateTabHeader(int index);
 
+    WorkspaceConfig exportWorkspace(const QString& name = QString()) const;
+    void restoreWorkspace(const WorkspaceConfig& workspace);
+
     bool isCurrentTabLoggingActive() const;
     void toggleCurrentTabLogging();
     void startCurrentTabLogging(const QString& baseFolder = QString());
@@ -51,6 +54,7 @@ signals:
     void newSessionDialogRequested();
     void openSftpRequested(const SessionConfig& config = SessionConfig());
     void importSshConfigRequested();
+    void openWorkspaceRequested(const QString& workspaceId);
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
