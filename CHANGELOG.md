@@ -2,6 +2,17 @@
 
 All notable changes to NiceTerm are documented in this file.
 
+## [1.2.9] - 2026-12-17
+
+### Added
+- **Workspaces (Multi-Tab & Split Layout Persistence)**:
+  - Save and restore all open tabs and nested `QSplitter` split-pane layouts (`SSH`, `Serial`, `Local`, and `SFTP` panes, including splitter orientations, sizes, active tab, and active pane).
+  - Stored inside `sessions.json` (and encrypted automatically when `sessions_enc.json` is locked).
+  - Accessible via `File -> Workspace` (`Save`, `Save As...`, `Open...`) and directly from the **Saved Workspaces** section on the Welcome tab.
+- **Splittable SFTP Tabs & Transfer Controls**:
+  - Host SFTP browsers directly inside `TerminalPane` tabs so SFTP panes can be split alongside terminal/serial panes.
+  - Split SFTP browse and concurrent transfer pipelines with per-ID pause/resume/cancel controls and cleaner transfer bar layout.
+
 ## [1.2.8] - 2026-12-16
 
 ### Added

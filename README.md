@@ -19,6 +19,7 @@ It focuses on SSH and Serial connectivity with an advanced **Tabs & Tiling Panes
      - 1+2 Layout (1 dominant pane + 2 stacked panes)
      - Dynamic arbitrary nested splits via draggable splitter handles.
    - **Pane Duplication (`Ctrl+Shift+D`)**: Instantly duplicates an active session in a new adjacent pane with identical settings.
+   - **Workspaces (`File -> Workspace`)**: Save and reopen complete multi-tab and split-pane arrangements (including SSH, Serial, Local, and SFTP panes) inside your sessions file and from the Welcome tab.
 
 2. **Session Navigator**:
    - Sidebar tree view with recursive folders and session configurations.
