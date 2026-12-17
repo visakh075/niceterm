@@ -131,6 +131,8 @@ private:
     void updateBottomProgressVisibility();
     void updateRowStatus(int row, const QString& status, const QColor& color, const QString& tooltip = QString());
     void updateRowActions(int row, const QString& id, const QString& status);
+    QStringList selectedTransferIds() const;
+    void updateTransferActionButtons();
     void updateProgressCell(int row, int percent, const QString& text, const QString& status = QString());
 
     SessionConfig m_config;
@@ -161,7 +163,6 @@ private:
     QToolButton* m_retryFailedBtn = nullptr;
     QToolButton* m_clearTransfersBtn = nullptr;
     QSpinBox* m_concurrencySpin = nullptr;
-    QLabel* m_transfersSummaryLabel = nullptr;
     QList<SftpTransferItem> m_transfers;
 
     // Bottom generic status elements

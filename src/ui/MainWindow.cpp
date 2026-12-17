@@ -158,19 +158,19 @@ void MainWindow::setupMenuBar() {
     auto editMenu = menuBar->addMenu("&Edit");
     editMenu->addAction("&Copy (Ctrl+Shift+C)", this, [this]() {
         auto pane = m_tabManager->activePane();
-        if (pane) pane->terminalWidget()->copySelectionToClipboard();
+        if (pane && pane->terminalWidget()) pane->terminalWidget()->copySelectionToClipboard();
     }, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C));
     editMenu->addAction("&Paste (Ctrl+Shift+V)", this, [this]() {
         auto pane = m_tabManager->activePane();
-        if (pane) pane->terminalWidget()->pasteFromClipboard();
+        if (pane && pane->terminalWidget()) pane->terminalWidget()->pasteFromClipboard();
     }, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_V));
     editMenu->addAction("Select &All", this, [this]() {
         auto pane = m_tabManager->activePane();
-        if (pane) pane->terminalWidget()->selectAll();
+        if (pane && pane->terminalWidget()) pane->terminalWidget()->selectAll();
     });
     editMenu->addAction("Clear &Buffer", this, [this]() {
         auto pane = m_tabManager->activePane();
-        if (pane) pane->terminalWidget()->clearScreen();
+        if (pane && pane->terminalWidget()) pane->terminalWidget()->clearScreen();
     });
 
     // View Menu
@@ -466,28 +466,9 @@ void MainWindow::onSplitHorizontalTriggered() {
     m_tabManager->splitActivePane(Qt::Vertical);
 }
 
-SftpDockWidget* MainWindow::openSftpSession(const SessionConfig& config, bool asDock) {
+SftpBrowserWidget* MainWindow::openSftpSession(const SessionConfig& config, bool asDock) {
     Q_UNUSED(asDock);
-    QString key = !config.id.isEmpty() ? config.id : (config.host + ":" + QString::number(config.port > 0 ? config.port : 22));
-    if (m_sftpDocks.contains(key) && m_sftpDocks[key]) {
-        auto dock = m_sftpDocks[key];
-        dock->show();
-        dock->raise();
-        dock->activateWindow();
-        return dock;
-    }
-
-    auto dock = new SftpDockWidget(config, this);
-    m_sftpDocks[key] = dock;
-    connect(dock, &QObject::destroyed, this, [this, key]() {
-        m_sftpDocks.remove(key);
-    });
-
-    addDockWidget(Qt::RightDockWidgetArea, dock);
-    dock->show();
-    dock->raise();
-    dock->activateWindow();
-    return dock;
+    return m_tabManager ? m_tabManager->openSftpTab(config) : nullptr;
 }
 
 void MainWindow::onSessionConnectRequested(const SessionConfig& config, ConnectMode mode) {
@@ -538,7 +519,7 @@ void MainWindow::onActivePaneChanged(TerminalPane* pane) {
     }
 
     SessionConfig cfg = pane->config();
-    bool connected = (pane->backend() && pane->backend()->isConnected());
+    bool connected = pane->isSftpPane() || (pane->backend() && pane->backend()->isConnected());
     m_statusDot->setStyleSheet(Theme::statusDotStyle(connected ? StatusState::Connected : StatusState::Disconnected));
 
     QString connDetails;
@@ -558,17 +539,21 @@ void MainWindow::onActivePaneChanged(TerminalPane* pane) {
     } else {
         m_statusSessionLabel->setText(QString("%1 — %2 (%3)").arg(cfg.name, connDetails, cfg.protocol));
     }
-    m_statusDimensionsLabel->setText(QString("%1 × %2").arg(pane->terminalWidget()->terminalCols()).arg(pane->terminalWidget()->terminalRows()));
+    if (pane->terminalWidget()) {
+        m_statusDimensionsLabel->setText(QString("%1 × %2").arg(pane->terminalWidget()->terminalCols()).arg(pane->terminalWidget()->terminalRows()));
+    } else {
+        m_statusDimensionsLabel->setText("SFTP");
+    }
 
-    if (pane->isIndividualLogging() && pane->isTabLogging()) {
+    if (pane->logger() && pane->isIndividualLogging() && pane->isTabLogging()) {
         m_statusLoggingLabel->setText(QString("● REC ALL (%1 KB)")
             .arg(pane->logger()->bytesWritten() / 1024));
         m_statusLoggingLabel->setStyleSheet(Theme::statusBarRecordingStyle(true));
-    } else if (pane->isTabLogging()) {
+    } else if (pane->logger() && pane->isTabLogging()) {
         m_statusLoggingLabel->setText(QString("● REC TAB (%1 KB)")
             .arg(pane->logger()->bytesWritten("tab_logging") / 1024));
         m_statusLoggingLabel->setStyleSheet(Theme::statusBarRecordingStyle(true));
-    } else if (pane->isIndividualLogging()) {
+    } else if (pane->logger() && pane->isIndividualLogging()) {
         m_statusLoggingLabel->setText(QString("● REC (%1 KB)")
             .arg(pane->logger()->bytesWritten("individual") / 1024));
         m_statusLoggingLabel->setStyleSheet(Theme::statusBarRecordingStyle(true));
@@ -640,11 +625,6 @@ void MainWindow::applyCurrentTheme() {
     if (m_saveSessionFileAsAct) m_saveSessionFileAsAct->setIcon(IconHelper::editIcon());
     if (m_sessionSecurityAct) m_sessionSecurityAct->setIcon(IconHelper::sshIcon());
     if (m_navAct) m_navAct->setIcon(IconHelper::sidebarIcon());
-    for (auto dock : m_sftpDocks.values()) {
-        if (dock) {
-            dock->applyTheme();
-        }
-    }
     updateLoggingUiState();
 }
 

@@ -21,41 +21,44 @@ namespace NiceTerm {
 TerminalPane::TerminalPane(const SessionConfig& config, QWidget* parent)
     : QWidget(parent), m_config(config)
 {
-    m_component = new TerminalComponent(m_config, this);
+    if (m_config.protocol.compare("SFTP", Qt::CaseInsensitive) == 0) {
+        m_sftpWidget = new SftpBrowserWidget(m_config, this);
+    } else {
+        m_component = new TerminalComponent(m_config, this);
 
-    connect(m_component, &TerminalComponent::connected, this, &TerminalPane::onBackendConnected);
-    connect(m_component, &TerminalComponent::disconnected, this, &TerminalPane::onBackendDisconnected);
-    connect(m_component, &TerminalComponent::errorOccurred, this, &TerminalPane::onBackendError);
-    connect(m_component, &TerminalComponent::titleChanged, this, &TerminalPane::titleChanged);
-    connect(m_component, &TerminalComponent::textCopied, this, &TerminalPane::textCopied);
-    connect(m_component, &TerminalComponent::contextMenuRequested, this, [this](QMenu* menu) {
-        if (menu) {
-            menu->addSeparator();
-            populatePaneMenu(menu);
-        }
-    });
-    connect(m_component, &TerminalComponent::loggingStarted, this, &TerminalPane::onLoggingStarted);
-    connect(m_component, &TerminalComponent::loggingStopped, this, &TerminalPane::onLoggingStopped);
-
-    connect(m_component, &TerminalComponent::filesDropped, this, [this](const QStringList& localFiles) {
-        auto btn = QMessageBox::question(this, "SFTP File Upload",
-            QString("Upload %1 dropped file(s) to remote server (%2) via SFTP?")
-            .arg(localFiles.size()).arg(this->config().host),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-        if (btn == QMessageBox::Yes) {
-            auto mainWin = qobject_cast<MainWindow*>(window());
-            if (mainWin) {
-                auto dock = mainWin->openSftpSession(this->config());
-                if (dock && dock->browserWidget()) {
-                    dock->browserWidget()->onFilesDropped(localFiles);
-                }
-            } else {
-                auto dialog = new SftpBrowserDialog(this->config(), this);
-                dialog->show();
-                dialog->onFilesDropped(localFiles);
+        connect(m_component, &TerminalComponent::connected, this, &TerminalPane::onBackendConnected);
+        connect(m_component, &TerminalComponent::disconnected, this, &TerminalPane::onBackendDisconnected);
+        connect(m_component, &TerminalComponent::errorOccurred, this, &TerminalPane::onBackendError);
+        connect(m_component, &TerminalComponent::titleChanged, this, &TerminalPane::titleChanged);
+        connect(m_component, &TerminalComponent::textCopied, this, &TerminalPane::textCopied);
+        connect(m_component, &TerminalComponent::contextMenuRequested, this, [this](QMenu* menu) {
+            if (menu) {
+                menu->addSeparator();
+                populatePaneMenu(menu);
             }
-        }
-    });
+        });
+        connect(m_component, &TerminalComponent::loggingStarted, this, &TerminalPane::onLoggingStarted);
+        connect(m_component, &TerminalComponent::loggingStopped, this, &TerminalPane::onLoggingStopped);
+
+        connect(m_component, &TerminalComponent::filesDropped, this, [this](const QStringList& localFiles) {
+            auto btn = QMessageBox::question(this, "SFTP File Upload",
+                QString("Upload %1 dropped file(s) to remote server (%2) via SFTP?")
+                .arg(localFiles.size()).arg(this->config().host),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+            if (btn == QMessageBox::Yes) {
+                auto mainWin = qobject_cast<MainWindow*>(window());
+                if (mainWin) {
+                    if (auto sftp = mainWin->openSftpSession(this->config())) {
+                        sftp->onFilesDropped(localFiles);
+                    }
+                } else {
+                    auto dialog = new SftpBrowserDialog(this->config(), this);
+                    dialog->show();
+                    dialog->onFilesDropped(localFiles);
+                }
+            }
+        });
+    }
 
     connect(&ConfigManager::instance(), &ConfigManager::sessionUpdated, this, [this](const SessionConfig& updated) {
         if (!m_config.id.isEmpty() && m_config.id == updated.id) {
@@ -97,7 +100,10 @@ void TerminalPane::setupUi() {
     headerLayout->setSpacing(6);
 
     // Title
-    m_titleLabel = new QLabel(m_config.name, m_headerWidget);
+    QString titleText = isSftpPane()
+        ? QString("SFTP: %1").arg(m_config.name.isEmpty() ? m_config.host : m_config.name)
+        : m_config.name;
+    m_titleLabel = new QLabel(titleText, m_headerWidget);
     m_titleLabel->setObjectName("paneTitle");
     m_titleLabel->setAttribute(Qt::WA_TranslucentBackground, true);
     m_titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
@@ -112,8 +118,8 @@ void TerminalPane::setupUi() {
     m_statusDot->setAttribute(Qt::WA_TransparentForMouseEvents, true);
     m_statusDot->setAutoFillBackground(false);
     m_statusDot->setFixedSize(8, 8);
-    m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Connecting));
-    m_statusDot->setToolTip("Connecting...");
+    m_statusDot->setStyleSheet(Theme::statusDotStyle(isSftpPane() ? StatusState::Connected : StatusState::Connecting));
+    m_statusDot->setToolTip(isSftpPane() ? "SFTP" : "Connecting...");
     headerLayout->addWidget(m_statusDot);
 
     // Log Badge
@@ -150,8 +156,8 @@ void TerminalPane::setupUi() {
     m_reconnectBtn->setVisible(false);
     connect(m_reconnectBtn, &QToolButton::clicked, this, &TerminalPane::reconnect);
 
-    // SFTP File Browser Button (for SSH and SFTP sessions only)
-    if (m_config.isRemoteSshOrSftp()) {
+    // SFTP File Browser Button (for SSH terminal sessions only)
+    if (!isSftpPane() && m_config.isRemoteSshOrSftp()) {
         m_sftpBtn = makeIconButton(IconHelper::sftpIcon(), "Open SFTP File Browser");
         connect(m_sftpBtn, &QToolButton::clicked, this, &TerminalPane::openSftpBrowser);
     }
@@ -174,9 +180,11 @@ void TerminalPane::setupUi() {
         emit splitRequested(this, Qt::Vertical);
     });
 
-    // Session Log Toggle
-    m_logBtn = makeIconButton(IconHelper::logIcon(), "Toggle Session Logging");
-    connect(m_logBtn, &QToolButton::clicked, this, &TerminalPane::toggleLogging);
+    // Session Log Toggle (terminal panes only)
+    if (!isSftpPane()) {
+        m_logBtn = makeIconButton(IconHelper::logIcon(), "Toggle Session Logging");
+        connect(m_logBtn, &QToolButton::clicked, this, &TerminalPane::toggleLogging);
+    }
 
     // Close Button with distinct red-hover style
     m_closeBtn = new QToolButton(m_headerWidget);
@@ -195,7 +203,11 @@ void TerminalPane::setupUi() {
     headerLayout->addWidget(m_closeBtn);
 
     mainLayout->addWidget(m_headerWidget);
-    mainLayout->addWidget(m_component, 1);
+    if (m_sftpWidget) {
+        mainLayout->addWidget(m_sftpWidget, 1);
+    } else if (m_component) {
+        mainLayout->addWidget(m_component, 1);
+    }
 }
 
 void TerminalPane::setActivePane(bool active) {
@@ -205,8 +217,9 @@ void TerminalPane::setActivePane(bool active) {
     if (m_titleLabel) {
         m_titleLabel->setStyleSheet(Theme::paneTitleStyle(active));
     }
-    if (active && m_component) {
-        m_component->setFocus();
+    if (active) {
+        if (m_component) m_component->setFocus();
+        else if (m_sftpWidget) m_sftpWidget->setFocus();
     }
 }
 
@@ -245,7 +258,7 @@ void TerminalPane::applyTheme() {
         m_closeBtn->setStyleSheet(Theme::paneCloseButtonStyle());
     }
     if (m_statusDot) {
-        StatusState st = (m_component && m_component->isConnected())
+        StatusState st = (isSftpPane() || (m_component && m_component->isConnected()))
             ? StatusState::Connected
             : StatusState::Disconnected;
         m_statusDot->setStyleSheet(Theme::statusDotStyle(st));
@@ -255,6 +268,9 @@ void TerminalPane::applyTheme() {
     }
     if (m_component) {
         m_component->applyTheme();
+    }
+    if (m_sftpWidget) {
+        m_sftpWidget->applyTheme();
     }
 }
 
@@ -387,6 +403,9 @@ void TerminalPane::contextMenuEvent(QContextMenuEvent* event) {
 }
 
 void TerminalPane::connectSession() {
+    if (isSftpPane()) {
+        return;
+    }
     m_statusDot->setStyleSheet(Theme::statusDotStyle(StatusState::Connecting));
     m_statusDot->setToolTip("Connecting...");
     if (m_reconnectBtn) {

@@ -544,16 +544,11 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
 
     layout->addLayout(barLayout);
 
-    // Row 2: Summary label (Ignored horizontal policy so it never widens the dock)
-    m_transfersSummaryLabel = new QLabel("No transfers in queue", tab);
-    m_transfersSummaryLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    layout->addWidget(m_transfersSummaryLabel);
-
     // Transfers Table
     m_transfersTable = new QTableWidget(tab);
     m_transfersTable->setMinimumWidth(0);
-    m_transfersTable->setColumnCount(8);
-    m_transfersTable->setHorizontalHeaderLabels({"File", "Type", "Size", "Progress", "Speed", "ETA", "Status", "Actions"});
+    m_transfersTable->setColumnCount(7);
+    m_transfersTable->setHorizontalHeaderLabels({"File", "Type", "Size", "Progress", "Speed", "ETA", "Status"});
     m_transfersTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_transfersTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_transfersTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -562,10 +557,9 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
     m_transfersTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     m_transfersTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
     m_transfersTable->horizontalHeader()->setSectionResizeMode(6, QHeaderView::ResizeToContents);
-    m_transfersTable->horizontalHeader()->setSectionResizeMode(7, QHeaderView::ResizeToContents);
 
     m_transfersTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_transfersTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_transfersTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_transfersTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_transfersTable->setShowGrid(false);
     m_transfersTable->setAlternatingRowColors(true);
@@ -574,6 +568,7 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
     m_transfersTable->setItemDelegateForColumn(3, new TransferProgressDelegate(m_transfersTable));
     m_transfersTable->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_transfersTable, &QTableWidget::customContextMenuRequested, this, &SftpBrowserWidget::onTransfersContextMenuRequested);
+    connect(m_transfersTable, &QTableWidget::itemSelectionChanged, this, &SftpBrowserWidget::updateTransferActionButtons);
 
     layout->addWidget(m_transfersTable, 1);
     return tab;
@@ -914,10 +909,6 @@ void SftpBrowserWidget::applyTheme() {
     if (m_clearTransfersBtn) m_clearTransfersBtn->setStyleSheet(actionBtnStyle);
     if (m_cancelTransfersBtn) m_cancelTransfersBtn->setStyleSheet(actionBtnStyle);
 
-    if (m_transfersSummaryLabel) {
-        m_transfersSummaryLabel->setStyleSheet(QString("color: %1; font-size: 11px;").arg(c.textMuted));
-    }
-
     // Redraw table viewports so the custom delegate and table stylesheet use current theme
     if (m_transfersTable) {
         m_transfersTable->viewport()->update();
@@ -1003,92 +994,48 @@ void SftpBrowserWidget::addTransferRecord(const QString& id, const QString& file
 }
 
 void SftpBrowserWidget::updateRowActions(int row, const QString& id, const QString& status) {
-    if (!m_transfersTable || row < 0 || row >= m_transfersTable->rowCount()) return;
+    Q_UNUSED(row);
+    Q_UNUSED(id);
+    Q_UNUSED(status);
+    updateTransferActionButtons();
+}
 
-    auto container = new QWidget(m_transfersTable);
-    auto layout = new QHBoxLayout(container);
-    layout->setContentsMargins(2, 1, 2, 1);
-    layout->setSpacing(4);
-
-    auto makeBtn = [container](const QIcon& icon, const QString& tooltip) -> QToolButton* {
-        auto btn = new QToolButton(container);
-        btn->setIcon(icon);
-        btn->setIconSize(QSize(13, 13));
-        btn->setFixedSize(22, 22);
-        btn->setAutoRaise(true);
-        btn->setCursor(Qt::PointingHandCursor);
-        btn->setToolTip(tooltip);
-        return btn;
-    };
-
-    if (status == "Transferring" || status == "Queued") {
-        auto pauseBtn = makeBtn(IconHelper::createIcon(
-            R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>)"),
-            "Pause");
-        connect(pauseBtn, &QToolButton::clicked, this, [this, id]() {
-            if (m_client) m_client->pauseTransfer(id);
-        });
-        layout->addWidget(pauseBtn);
-
-        auto cancelBtn = makeBtn(IconHelper::closeIcon(), "Cancel");
-        connect(cancelBtn, &QToolButton::clicked, this, [this, id]() {
-            if (m_client) m_client->cancelTransfer(id);
-        });
-        layout->addWidget(cancelBtn);
-    } else if (status == "Paused") {
-        auto resumeBtn = makeBtn(IconHelper::createIcon(
-            R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>)"),
-            "Resume");
-        connect(resumeBtn, &QToolButton::clicked, this, [this, id]() {
-            if (m_client) m_client->resumeTransfer(id);
-        });
-        layout->addWidget(resumeBtn);
-
-        auto cancelBtn = makeBtn(IconHelper::closeIcon(), "Cancel");
-        connect(cancelBtn, &QToolButton::clicked, this, [this, id]() {
-            if (m_client) m_client->cancelTransfer(id);
-        });
-        layout->addWidget(cancelBtn);
-    } else if (status == "Failed") {
-        auto retryBtn = makeBtn(IconHelper::refreshIcon(), "Retry");
-        connect(retryBtn, &QToolButton::clicked, this, [this, id]() {
-            if (!m_client) return;
-            auto t = findTransferById(id);
-            if (t) {
-                t->status = "Queued";
-                t->error.clear();
-            }
-            int r = findRowByTransferId(id);
-            if (r >= 0) {
-                updateProgressCell(r, 0, "Queued", "Queued");
-                updateRowStatus(r, "Queued", QColor(Theme::colors().textMuted));
-                updateRowActions(r, id, "Queued");
-            }
-            m_client->retryTransfer(id);
-            updateTransfersSummary();
-        });
-        layout->addWidget(retryBtn);
-
-        auto removeBtn = makeBtn(IconHelper::trashIcon(), "Remove");
-        connect(removeBtn, &QToolButton::clicked, this, [this, id]() {
-            int r = findRowByTransferId(id);
-            if (r >= 0) m_transfersTable->removeRow(r);
-            removeTransferById(id);
-            updateTransfersSummary();
-        });
-        layout->addWidget(removeBtn);
-    } else {
-        auto removeBtn = makeBtn(IconHelper::trashIcon(), "Remove");
-        connect(removeBtn, &QToolButton::clicked, this, [this, id]() {
-            int r = findRowByTransferId(id);
-            if (r >= 0) m_transfersTable->removeRow(r);
-            removeTransferById(id);
-            updateTransfersSummary();
-        });
-        layout->addWidget(removeBtn);
+QStringList SftpBrowserWidget::selectedTransferIds() const {
+    QStringList ids;
+    if (!m_transfersTable) return ids;
+    QSet<int> rows;
+    for (const auto& idx : m_transfersTable->selectionModel()->selectedRows()) {
+        rows.insert(idx.row());
     }
+    for (int r : rows) {
+        if (auto item = m_transfersTable->item(r, 0)) {
+            QString id = item->data(Qt::UserRole).toString();
+            if (!id.isEmpty()) ids.append(id);
+        }
+    }
+    return ids;
+}
 
-    m_transfersTable->setCellWidget(row, 7, container);
+void SftpBrowserWidget::updateTransferActionButtons() {
+    if (!m_pauseResumeBtn) return;
+    const QStringList ids = selectedTransferIds();
+    bool anyPaused = false;
+    bool anyActive = false;
+    for (const QString& id : ids) {
+        if (auto t = findTransferById(id)) {
+            if (t->status == "Paused") anyPaused = true;
+            else if (t->status == "Transferring" || t->status == "Queued") anyActive = true;
+        }
+    }
+    if (anyPaused && !anyActive) {
+        m_pauseResumeBtn->setText("Resume");
+        m_pauseResumeBtn->setIcon(IconHelper::createIcon(
+            R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>)"));
+    } else {
+        m_pauseResumeBtn->setText("Pause");
+        m_pauseResumeBtn->setIcon(IconHelper::createIcon(
+            R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>)"));
+    }
 }
 
 void SftpBrowserWidget::updateTransfersSummary() {
@@ -1113,15 +1060,6 @@ void SftpBrowserWidget::updateTransfersSummary() {
     } else {
         m_tabWidget->setTabText(1, "Transfers");
     }
-
-    m_transfersSummaryLabel->setText(
-        QString("Total: %1 | Active: %2 | Queued: %3 | Paused: %4 | Failed: %5 | Completed: %6")
-            .arg(m_transfers.size())
-            .arg(activeCount)
-            .arg(queuedCount)
-            .arg(pausedCount)
-            .arg(failedCount)
-            .arg(completedCount));
 }
 
 void SftpBrowserWidget::onTransferStarted(const QString& id, const QString& fileName, bool isUpload) {
@@ -1269,19 +1207,27 @@ void SftpBrowserWidget::onTransferResumed(const QString& id, const QString& file
 void SftpBrowserWidget::onPauseResumeClicked() {
     if (!m_client) return;
 
-    if (m_client->isPaused()) {
-        m_client->resumeTransfers();
-        m_pauseResumeBtn->setText("Pause");
-        m_pauseResumeBtn->setIcon(IconHelper::createIcon(
-            R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>)"));
-        m_statusLabel->setText("Transfer queue resumed.");
-    } else {
-        m_client->pauseTransfers();
-        m_pauseResumeBtn->setText("Resume");
-        m_pauseResumeBtn->setIcon(IconHelper::createIcon(
-            R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>)"));
-        m_statusLabel->setText("Transfer queue paused.");
+    if (sender() != m_pauseResumeBtn) {
+        if (m_client->isPaused()) {
+            m_client->resumeTransfers();
+        } else {
+            m_client->pauseTransfers();
+        }
+        updateBottomProgressVisibility();
+        return;
     }
+
+    const QStringList ids = selectedTransferIds();
+    for (const QString& id : ids) {
+        auto t = findTransferById(id);
+        if (!t) continue;
+        if (t->status == "Paused") {
+            m_client->resumeTransfer(id);
+        } else if (t->status == "Transferring" || t->status == "Queued") {
+            m_client->pauseTransfer(id);
+        }
+    }
+    updateTransferActionButtons();
     updateBottomProgressVisibility();
 }
 
@@ -1305,22 +1251,24 @@ void SftpBrowserWidget::updateBottomProgressVisibility() {
 void SftpBrowserWidget::onRetryFailedClicked() {
     if (!m_client) return;
 
+    const QStringList ids = selectedTransferIds();
+    if (ids.isEmpty()) return;
+
     const auto& c = Theme::colors();
-    for (auto& t : m_transfers) {
-        if (t.status == "Failed") {
-            t.status = "Queued";
-            t.error.clear();
-            int row = findRowByTransferId(t.id);
+    for (const QString& id : ids) {
+        auto t = findTransferById(id);
+        if (t && t->status == "Failed") {
+            t->status = "Queued";
+            t->error.clear();
+            int row = findRowByTransferId(id);
             if (row >= 0) {
                 updateProgressCell(row, 0, "Queued", "Queued");
                 updateRowStatus(row, "Queued", QColor(c.textMuted));
             }
+            m_client->retryTransfer(id);
         }
     }
-
-    m_client->retryFailedTransfers();
     updateTransfersSummary();
-    m_statusLabel->setText("Retrying failed transfers...");
 }
 
 void SftpBrowserWidget::onClearTransfersClicked() {
@@ -1339,28 +1287,35 @@ void SftpBrowserWidget::onClearTransfersClicked() {
 }
 
 void SftpBrowserWidget::onCancelTransfersClicked() {
-    if (m_client) {
-        m_client->cancelCurrentOperation();
-    }
+    if (!m_client) return;
 
-    const auto& c = Theme::colors();
-    for (auto& item : m_transfers) {
-        if (item.status == "Transferring" || item.status == "Queued" || item.status == "Paused") {
-            item.status = "Cancelled";
-            int row = findRowByTransferId(item.id);
-            if (row >= 0) {
-                int curVal = m_transfersTable->item(row, 3) ? m_transfersTable->item(row, 3)->data(Qt::UserRole).toInt() : 0;
-                updateProgressCell(row, curVal, "Cancelled", "Cancelled");
-                updateRowStatus(row, "Cancelled", QColor(c.statusYellow));
-                if (auto speed = m_transfersTable->item(row, 4)) speed->setText("-");
-                if (auto eta = m_transfersTable->item(row, 5)) eta->setText("-");
+    if (sender() != m_cancelTransfersBtn) {
+        m_client->cancelCurrentOperation();
+        const auto& c = Theme::colors();
+        for (auto& item : m_transfers) {
+            if (item.status == "Transferring" || item.status == "Queued" || item.status == "Paused") {
+                item.status = "Cancelled";
+                int row = findRowByTransferId(item.id);
+                if (row >= 0) {
+                    int curVal = m_transfersTable->item(row, 3) ? m_transfersTable->item(row, 3)->data(Qt::UserRole).toInt() : 0;
+                    updateProgressCell(row, curVal, "Cancelled", "Cancelled");
+                    updateRowStatus(row, "Cancelled", QColor(c.statusYellow));
+                    if (auto speed = m_transfersTable->item(row, 4)) speed->setText("-");
+                    if (auto eta = m_transfersTable->item(row, 5)) eta->setText("-");
+                }
             }
         }
+        m_miniProgressWidget->setVisible(false);
+        updateTransfersSummary();
+        return;
     }
 
-    m_miniProgressWidget->setVisible(false);
+    const QStringList ids = selectedTransferIds();
+    for (const QString& id : ids) {
+        m_client->cancelTransfer(id);
+    }
     updateTransfersSummary();
-    m_statusLabel->setText("Transfers cancelled.");
+    updateBottomProgressVisibility();
 }
 
 void SftpBrowserWidget::onTransfersContextMenuRequested(const QPoint& pos) {

@@ -662,7 +662,11 @@ void TilingContainer::dropEvent(QDropEvent* event) {
         int srcTabIndex = -1;
         quintptr ptrVal = 0;
         ds >> srcTabIndex >> ptrVal;
-        auto srcContainer = reinterpret_cast<TilingContainer*>(ptrVal);
+        auto srcContainer = qobject_cast<TilingContainer*>(reinterpret_cast<QWidget*>(ptrVal));
+        if (!srcContainer) {
+            event->ignore();
+            return;
+        }
 
         if (srcContainer == this) {
             if (tm && tm->count() > 1) {

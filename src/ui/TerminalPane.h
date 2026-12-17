@@ -8,6 +8,8 @@
 
 namespace NiceTerm {
 
+class SftpBrowserWidget;
+
 class TerminalPane : public QWidget {
     Q_OBJECT
 public:
@@ -15,6 +17,8 @@ public:
     ~TerminalPane() override;
 
     TerminalComponent* component() const { return m_component; }
+    SftpBrowserWidget* sftpWidget() const { return m_sftpWidget; }
+    bool isSftpPane() const { return m_sftpWidget != nullptr; }
     TerminalWidget* terminalWidget() const { return m_component ? m_component->terminalWidget() : nullptr; }
     ITerminalBackend* backend() const { return m_component ? m_component->backend() : nullptr; }
     SessionLogger* logger() const { return m_component ? m_component->logger() : nullptr; }
@@ -74,6 +78,7 @@ private:
 
     SessionConfig m_config;
     TerminalComponent* m_component = nullptr;
+    SftpBrowserWidget* m_sftpWidget = nullptr;
 
     // Header controls
     QWidget* m_headerWidget = nullptr;

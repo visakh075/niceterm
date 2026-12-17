@@ -1,5 +1,6 @@
 #include "TabManager.h"
 #include "WelcomeWidget.h"
+#include "SftpBrowserDialog.h"
 #include "NiceTabBar.h"
 #include "IconHelper.h"
 #include "Theme.h"
@@ -160,6 +161,43 @@ WelcomeWidget* TabManager::welcomeWidget() const {
     for (int i = 0; i < count(); ++i) {
         auto w = qobject_cast<WelcomeWidget*>(widget(i));
         if (w) return w;
+    }
+    return nullptr;
+}
+
+SftpBrowserWidget* TabManager::openSftpTab(const SessionConfig& config) {
+    QString key = !config.id.isEmpty()
+        ? config.id
+        : (config.host + ":" + QString::number(config.port > 0 ? config.port : 22));
+
+    for (int i = 0; i < count(); ++i) {
+        if (auto container = qobject_cast<TilingContainer*>(widget(i))) {
+            for (auto p : container->panes()) {
+                if (p && p->isSftpPane() && p->property("sftpKey").toString() == key) {
+                    setCurrentIndex(i);
+                    container->setActivePane(p);
+                    return p->sftpWidget();
+                }
+            }
+        }
+    }
+
+    SessionConfig sftpCfg = config;
+    sftpCfg.protocol = "SFTP";
+    if (sftpCfg.name.isEmpty()) {
+        sftpCfg.name = sftpCfg.host;
+    }
+
+    auto container = createTabWithSession(sftpCfg);
+    if (container && !container->panes().isEmpty()) {
+        auto pane = container->panes().first();
+        pane->setProperty("sftpKey", key);
+        int idx = indexOf(container);
+        if (idx >= 0) {
+            setTabIcon(idx, IconHelper::sftpIcon());
+            setTabText(idx, QString("SFTP: %1").arg(sftpCfg.name));
+        }
+        return pane->sftpWidget();
     }
     return nullptr;
 }
@@ -463,6 +501,11 @@ void TabManager::applyTheme() {
         auto welcome = qobject_cast<WelcomeWidget*>(widget(i));
         if (welcome) {
             welcome->applyTheme();
+        }
+        auto sftp = qobject_cast<SftpBrowserWidget*>(widget(i));
+        if (sftp) {
+            sftp->applyTheme();
+            setTabIcon(i, IconHelper::sftpIcon());
         }
     }
     tabBar()->style()->unpolish(tabBar());

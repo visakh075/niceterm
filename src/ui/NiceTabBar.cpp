@@ -150,7 +150,12 @@ void NiceTabBar::dropEvent(QDropEvent* event) {
             int localX = event->pos().x() - tr.left();
             bool isEdge = (localX < 14 || localX > tr.width() - 14);
 
-            if (isEdge) {
+            bool canClub = false;
+            if (auto tw = qobject_cast<QTabWidget*>(parentWidget())) {
+                canClub = qobject_cast<TilingContainer*>(tw->widget(srcTabIndex)) &&
+                          qobject_cast<TilingContainer*>(tw->widget(targetTab));
+            }
+            if (isEdge || !canClub) {
                 moveTab(srcTabIndex, targetTab);
             } else {
                 emit tabClubRequested(srcTabIndex, targetTab);
