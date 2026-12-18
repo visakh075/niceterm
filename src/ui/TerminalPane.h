@@ -30,6 +30,7 @@ public:
     void disconnectSession();
     void reconnect();
     void openSftpBrowser();
+    void openPortManager();
     void populatePaneMenu(QMenu* menu);
 
     bool isActivePane() const { return m_isActive; }
@@ -89,6 +90,7 @@ private:
 
     QToolButton* m_reconnectBtn = nullptr;
     QToolButton* m_sftpBtn = nullptr;
+    QToolButton* m_portsBtn = nullptr;
     QToolButton* m_duplicateBtn = nullptr;
     QToolButton* m_splitVBtn = nullptr;
     QToolButton* m_splitHBtn = nullptr;

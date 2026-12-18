@@ -73,6 +73,8 @@ set(NICETERM_SOURCES
     src/ui/SessionDialog.cpp
     src/ui/SftpBrowserDialog.h
     src/ui/SftpBrowserDialog.cpp
+    src/ui/PortForwardDialog.h
+    src/ui/PortForwardDialog.cpp
     src/ui/LoggingConfigDialog.h
     src/ui/LoggingConfigDialog.cpp
     src/ui/SessionUnlockDialog.h

@@ -105,10 +105,10 @@ private:
 
     // Tab 1: General (Sessions & SSH)
     QLineEdit* m_sessionsFileEdit = nullptr;
-    QToolButton* m_browseSessionsBtn = nullptr;
+    QPushButton* m_browseSessionsBtn = nullptr;
     QComboBox* m_sshModeCombo = nullptr;
     QLineEdit* m_customSshEdit = nullptr;
-    QToolButton* m_browseSshBtn = nullptr;
+    QPushButton* m_browseSshBtn = nullptr;
     QLabel* m_sshStatusLabel = nullptr;
     QLabel* m_sftpStatusLabel = nullptr;
 
@@ -139,8 +139,8 @@ private:
 
     // Tab 4: Logging
     QLineEdit* m_logDirEdit = nullptr;
-    QToolButton* m_browseLogDirBtn = nullptr;
-    QToolButton* m_openLogDirBtn = nullptr;
+    QPushButton* m_browseLogDirBtn = nullptr;
+    QPushButton* m_openLogDirBtn = nullptr;
     QComboBox* m_logModeCombo = nullptr;
     QLineEdit* m_timestampEdit = nullptr;
     QLabel* m_timestampPreviewLabel = nullptr;

@@ -786,6 +786,48 @@ void TabManager::restoreWorkspace(const WorkspaceConfig& workspace) {
         }
     }
 
+    // Stagger SSH panes that use ProxyJump through another SSH pane in the workspace
+    // so the jump host's ControlMaster mux socket authenticates (including 2FA) once first.
+    for (TerminalPane* sshPane : sshPanes) {
+        if (!sshPane->property("deferredSshConnect").toBool()) continue;
+
+        const QStringList hops = sshPane->config().proxyJump.split(',', Qt::SkipEmptyParts);
+        TerminalPane* jumpPane = nullptr;
+        for (const QString& rawHop : hops) {
+            QString hop = rawHop.trimmed();
+            if (hop.isEmpty()) continue;
+            for (TerminalPane* candidate : sshPanes) {
+                if (candidate == sshPane) continue;
+                const SessionConfig cCfg = candidate->config();
+                QString userHost = cCfg.username.isEmpty() ? cCfg.host : (cCfg.username + "@" + cCfg.host);
+                if (cCfg.name.compare(hop, Qt::CaseInsensitive) == 0 ||
+                    cCfg.host.compare(hop, Qt::CaseInsensitive) == 0 ||
+                    userHost.compare(hop, Qt::CaseInsensitive) == 0) {
+                    jumpPane = candidate;
+                    break;
+                }
+            }
+            if (jumpPane) break;
+        }
+
+        if (jumpPane) {
+            QPointer<TerminalPane> sshPtr(sshPane);
+            auto triggered = QSharedPointer<bool>::create(false);
+            auto launchSsh = [sshPtr, triggered]() {
+                if (*triggered || !sshPtr) return;
+                *triggered = true;
+                sshPtr->connectSession();
+            };
+            connect(jumpPane, &TerminalPane::firstOutputReceived, sshPane, [sshPtr, launchSsh]() {
+                if (!sshPtr) return;
+                QTimer::singleShot(350, sshPtr.data(), launchSsh);
+            });
+            QTimer::singleShot(15000, sshPane, launchSsh);
+        } else {
+            sshPane->connectSession();
+        }
+    }
+
     // Stagger SFTP panes that share a host with an SSH pane in the workspace so the
     // SSH ControlMaster mux socket authenticates (including 2FA/TOTP) once first.
     for (TerminalPane* sftpPane : sftpPanes) {
