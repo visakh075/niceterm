@@ -22,6 +22,7 @@ It focuses on SSH and Serial connectivity with an advanced **Tabs & Tiling Panes
    - **Workspaces (`File -> Workspace`)**: Save and reopen complete multi-tab and split-pane arrangements (including SSH, Serial, Local, and SFTP panes) inside your sessions file and from the Welcome tab.
    - **Embedded SSH Key Vault (`File -> Embedded Key Vault...`)**: Store SSH keys encrypted (`scrypt` + `AES-256-GCM`) inside `sessions_enc.json` for portable use, with `0600` `tmpfs` materialization and automatic key passphrase handling.
    - **Session-Aware ProxyJump & Diagnostics**: Resolve `ProxyJump` hops directly from saved NiceTerm sessions and inspect live SSH/ProxyJump commands in **Tools -> Application Logs**.
+   - **Live Port Manager (`ControlMaster`)**: Add or cancel `-L`, `-R`, and `-D` port forwards on an active SSH pane from the pane header bar without reconnecting.
 
 2. **Session Navigator**:
    - Sidebar tree view with recursive folders and session configurations.

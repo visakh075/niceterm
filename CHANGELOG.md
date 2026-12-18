@@ -2,6 +2,22 @@
 
 All notable changes to NiceTerm are documented in this file.
 
+## [2.1.0] - 2026-12-18
+
+### Added
+- **Live SSH ControlMaster Port Manager**:
+  - Added a **Manage Live Port Forwards** (`linkIcon`) button to SSH pane headers and **Manage Live Port Forwards...** to the pane context menu (`PortForwardDialog`).
+  - Supports adding and cancelling Local (`-L`), Remote (`-R`), and Dynamic SOCKS5 (`-D`) forwards on active Linux/macOS SSH sessions via `ssh -O forward` / `ssh -O cancel` without reconnecting or re-authenticating 2FA, with optional saving back to the session config.
+- **Workspace Management & Tab Renaming**:
+  - Added persistent tab renaming (double-click tab or right-click **Rename Tab...** / **Reset Tab Name**) preserved across workspace save/open.
+  - Added `[Workspace: <name>]` to the main window title, dynamic workspace listing in `File -> Workspace`, and **Manage Workspaces...** (`Workspace Manager` with Open, Rename, Duplicate, Delete).
+
+### Fixed
+- **Workspace 2FA Staggering**:
+  - Deferred SFTP panes and `ProxyJump` SSH panes during `TabManager::restoreWorkspace()` until their matching-host / jump-host SSH pane receives its first shell output (`firstOutputReceived()`), preventing simultaneous 2FA/TOTP replay errors.
+- **UI Consistency**:
+  - Converted `Browse...` and `Open Folder` `QToolButton`s in `PreferencesDialog` to themed `QPushButton`s with icons.
+
 ## [2.0.0] - 2026-12-18
 
 ### Added
