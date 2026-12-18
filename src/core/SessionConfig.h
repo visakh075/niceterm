@@ -23,6 +23,7 @@ struct SessionConfig {
     QString username = "";
     QString authType = "interactive"; // "interactive", "password", "key", "agent"
     QString keyPath = "";
+    QString embeddedKeyId = ""; // Optional ID referencing an EmbeddedKeyConfig in ConfigManager
     QString password = "";
     QString initialCommand = ""; // Command/shell to run on connection (e.g. "zsh", "/bin/bash -l", "tmux new -A -s main")
     int keepaliveInterval = 60;
@@ -116,6 +117,7 @@ struct SessionConfig {
             sshData["password"] = password;
             sshData["initialCommand"] = initialCommand;
             sshData["keyPath"] = keyPath;
+            if (!embeddedKeyId.isEmpty()) sshData["embeddedKeyId"] = embeddedKeyId;
             sshData["keepaliveInterval"] = keepaliveInterval;
 
             // Advanced SSH & Proxy
@@ -179,6 +181,7 @@ struct SessionConfig {
         obj["password"] = encryptSecrets ? CryptoHelper::encryptString(password) : password;
         obj["initialCommand"] = initialCommand;
         obj["keyPath"] = keyPath;
+        if (!embeddedKeyId.isEmpty()) obj["embeddedKeyId"] = embeddedKeyId;
         obj["keepaliveInterval"] = keepaliveInterval;
 
         // Advanced SSH & Proxy
@@ -286,6 +289,7 @@ struct SessionConfig {
         }
         if (dataObj.contains("initialCommand")) cfg.initialCommand = dataObj["initialCommand"].toString();
         if (dataObj.contains("keyPath")) cfg.keyPath = dataObj["keyPath"].toString();
+        if (dataObj.contains("embeddedKeyId")) cfg.embeddedKeyId = dataObj["embeddedKeyId"].toString();
         if (dataObj.contains("keepaliveInterval")) cfg.keepaliveInterval = dataObj["keepaliveInterval"].toInt(60);
 
         if (dataObj.contains("proxyType")) cfg.proxyType = dataObj["proxyType"].toString();

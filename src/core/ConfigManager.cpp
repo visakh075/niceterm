@@ -91,6 +91,7 @@ bool ConfigManager::load(const QString& filePath, const QString& passphrase) {
 
         QJsonParseError parseError;
         QJsonDocument plainDoc = QJsonDocument::fromJson(plainBytes, &parseError);
+        CryptoHelper::secureZero(plainBytes);
         if (parseError.error != QJsonParseError::NoError || !plainDoc.isObject()) {
             qWarning() << "Failed to parse decrypted JSON config:" << parseError.errorString();
             return false;
@@ -118,6 +119,8 @@ bool ConfigManager::load(const QString& filePath, const QString& passphrase) {
     m_sessions.clear();
     m_folders.clear();
     m_workspaces.clear();
+    scrubAllKeySecrets();
+    m_keys.clear();
 
     if (root.contains("folders") && root["folders"].isArray()) {
         QJsonArray foldersArray = root["folders"].toArray();
@@ -147,6 +150,15 @@ bool ConfigManager::load(const QString& filePath, const QString& passphrase) {
         for (const auto& w : wsArray) {
             if (w.isObject()) {
                 m_workspaces.append(WorkspaceConfig::fromJson(w.toObject()));
+            }
+        }
+    }
+
+    if (root.contains("keys") && root["keys"].isArray()) {
+        QJsonArray keysArray = root["keys"].toArray();
+        for (const auto& k : keysArray) {
+            if (k.isObject()) {
+                m_keys.append(EmbeddedKeyConfig::fromJson(k.toObject()));
             }
         }
     }
@@ -192,10 +204,24 @@ bool ConfigManager::save(const QString& filePath, const QString& passphrase) {
     }
     innerRoot["workspaces"] = workspacesArray;
 
+    bool encryptingFile = (m_isLocked && !m_filePassphrase.isEmpty());
+    if (encryptingFile) {
+        QJsonArray keysArray;
+        for (const auto& k : m_keys) {
+            keysArray.append(k.toJson());
+        }
+        innerRoot["keys"] = keysArray;
+    } else if (!m_keys.isEmpty()) {
+        qWarning() << "Refusing to write unencrypted embedded SSH keys to" << targetPath
+                   << "- lock/encrypt the session file first.";
+    }
+
     QByteArray finalData;
-    if (m_isLocked && !m_filePassphrase.isEmpty()) {
+    if (encryptingFile) {
         QJsonDocument innerDoc(innerRoot);
-        EncryptedPayload payload = CryptoHelper::encryptPayload(innerDoc.toJson(QJsonDocument::Compact), m_filePassphrase);
+        QByteArray plainJson = innerDoc.toJson(QJsonDocument::Compact);
+        EncryptedPayload payload = CryptoHelper::encryptPayload(plainJson, m_filePassphrase);
+        CryptoHelper::secureZero(plainJson);
         if (!payload.valid) {
             qWarning() << "Failed to encrypt session config file:" << targetPath;
             return false;
@@ -228,6 +254,8 @@ bool ConfigManager::createNewSessionFile(const QString& filePath, const QString&
     m_sessions.clear();
     m_folders.clear();
     m_workspaces.clear();
+    scrubAllKeySecrets();
+    m_keys.clear();
     populateDefaultSamples();
 
     m_currentFilePath = filePath;
@@ -580,9 +608,64 @@ QList<WorkspaceConfig> ConfigManager::workspaces() const {
     return m_workspaces;
 }
 
+void ConfigManager::addOrUpdateEmbeddedKey(const EmbeddedKeyConfig& key) {
+    if (!key.isValid()) return;
+    for (int i = 0; i < m_keys.size(); ++i) {
+        if (m_keys[i].id == key.id) {
+            m_keys[i].scrubSecrets();
+            m_keys[i] = key;
+            save();
+            emit embeddedKeysChanged();
+            return;
+        }
+    }
+    m_keys.append(key);
+    save();
+    emit embeddedKeysChanged();
+}
+
+void ConfigManager::removeEmbeddedKey(const QString& keyId) {
+    for (int i = 0; i < m_keys.size(); ++i) {
+        if (m_keys[i].id == keyId) {
+            m_keys[i].scrubSecrets();
+            m_keys.removeAt(i);
+            save();
+            emit embeddedKeysChanged();
+            return;
+        }
+    }
+}
+
+EmbeddedKeyConfig ConfigManager::getEmbeddedKey(const QString& keyId) const {
+    for (const auto& k : m_keys) {
+        if (k.id == keyId) return k;
+    }
+    return EmbeddedKeyConfig();
+}
+
+bool ConfigManager::hasEmbeddedKey(const QString& keyId) const {
+    for (const auto& k : m_keys) {
+        if (k.id == keyId) return true;
+    }
+    return false;
+}
+
+QList<EmbeddedKeyConfig> ConfigManager::embeddedKeys() const {
+    return m_keys;
+}
+
+void ConfigManager::scrubAllKeySecrets() {
+    for (auto& k : m_keys) {
+        k.scrubSecrets();
+    }
+}
+
 void ConfigManager::populateDefaultSamples() {
     m_folders.clear();
     m_sessions.clear();
+    m_workspaces.clear();
+    scrubAllKeySecrets();
+    m_keys.clear();
 
     m_folders.append("Servers");
     m_folders.append("Network Devices");

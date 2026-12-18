@@ -11,6 +11,8 @@
 #include <QUuid>
 #include <functional>
 #include "../core/SessionConfig.h"
+#include "../core/EmbeddedKeyMaterializer.h"
+#include "../core/ProxyJumpResolver.h"
 
 namespace NiceTerm {
 
@@ -164,6 +166,8 @@ private:
     int m_completedTasksInBatch = 0;
 
     QTimer* m_progressTimer = nullptr;
+    EmbeddedKeyMaterializer* m_keyMaterializer = nullptr;
+    ProxyJumpResolver* m_proxyJumpResolver = nullptr;
 };
 
 } // namespace NiceTerm

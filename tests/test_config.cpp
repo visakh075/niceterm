@@ -271,7 +271,7 @@ private slots:
         EncryptedPayload payload = CryptoHelper::encryptPayload(plainText, passphrase);
         QVERIFY(payload.valid);
         QCOMPARE(payload.kdf, QString("PBKDF2-SHA256"));
-        QCOMPARE(payload.iterations, 100000);
+        QCOMPARE(payload.iterations, 600000);
         QCOMPARE(payload.salt.size(), 16);
         QCOMPARE(payload.iv.size(), 12);
         QCOMPARE(payload.tag.size(), 16);

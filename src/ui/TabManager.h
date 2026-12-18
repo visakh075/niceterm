@@ -9,6 +9,7 @@ namespace NiceTerm {
 
 class WelcomeWidget;
 class SftpBrowserWidget;
+class AppLogWidget;
 
 class TabManager : public QTabWidget {
     Q_OBJECT
@@ -19,6 +20,7 @@ public:
     WelcomeWidget* showWelcomeTab();
     bool isWelcomeTabActive() const;
     WelcomeWidget* welcomeWidget() const;
+    AppLogWidget* showAppLogTab();
 
     TilingContainer* createTab(const QString& title = "Session");
     TilingContainer* createTabWithSession(const SessionConfig& config);

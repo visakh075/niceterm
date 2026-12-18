@@ -1,5 +1,6 @@
 #include "TabManager.h"
 #include "WelcomeWidget.h"
+#include "AppLogWidget.h"
 #include "SftpBrowserDialog.h"
 #include "NiceTabBar.h"
 #include "IconHelper.h"
@@ -153,6 +154,40 @@ WelcomeWidget* TabManager::showWelcomeTab() {
     tabBar()->setTabButton(idx, QTabBar::RightSide, closeBtn);
 
     return welcome;
+}
+
+AppLogWidget* TabManager::showAppLogTab() {
+    for (int i = 0; i < count(); ++i) {
+        auto w = qobject_cast<AppLogWidget*>(widget(i));
+        if (w) {
+            setCurrentIndex(i);
+            w->reloadLog();
+            return w;
+        }
+    }
+
+    auto logWidget = new AppLogWidget(this);
+    int idx = addTab(logWidget, IconHelper::logIcon(), "Application Logs");
+    setCurrentIndex(idx);
+
+    auto closeBtn = new QToolButton(tabBar());
+    closeBtn->setObjectName("tabCloseButton");
+    closeBtn->setIcon(IconHelper::closeIcon());
+    closeBtn->setIconSize(QSize(10, 10));
+    closeBtn->setFixedSize(18, 18);
+    closeBtn->setAutoRaise(true);
+    closeBtn->setCursor(Qt::PointingHandCursor);
+    closeBtn->setToolTip("Close Tab (Ctrl+W)");
+    closeBtn->setStyleSheet(Theme::tabCloseButtonStyle());
+    connect(closeBtn, &QToolButton::clicked, this, [this, logWidget]() {
+        int i = indexOf(logWidget);
+        if (i >= 0) {
+            onTabCloseRequested(i);
+        }
+    });
+    tabBar()->setTabButton(idx, QTabBar::RightSide, closeBtn);
+
+    return logWidget;
 }
 
 bool TabManager::isWelcomeTabActive() const {
@@ -508,6 +543,11 @@ void TabManager::applyTheme() {
         if (sftp) {
             sftp->applyTheme();
             setTabIcon(i, IconHelper::sftpIcon());
+        }
+        auto logWidget = qobject_cast<AppLogWidget*>(widget(i));
+        if (logWidget) {
+            logWidget->applyTheme();
+            setTabIcon(i, IconHelper::logIcon());
         }
     }
     tabBar()->style()->unpolish(tabBar());

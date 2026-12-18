@@ -292,19 +292,51 @@ QProcess* SftpClient::launchSftpBatch(const QStringList& commands, QString& outE
 #endif
     args << "-b" << "-";
 
-    if (m_config.port > 0 && m_config.port != 22) {
+    if (m_config.port > 0) {
         args << "-P" << QString::number(m_config.port);
     }
-    if (!m_config.keyPath.isEmpty()) {
+    QString effectiveKeyPassphrase;
+    if (!m_config.embeddedKeyId.isEmpty()) {
+        EmbeddedKeyConfig embKey = ConfigManager::instance().getEmbeddedKey(m_config.embeddedKeyId);
+        if (embKey.isValid()) {
+            if (!m_keyMaterializer) {
+                m_keyMaterializer = new EmbeddedKeyMaterializer(this);
+            }
+            if (m_keyMaterializer->materialize(embKey, ConfigManager::instance().filePassphrase())) {
+                args << "-i" << m_keyMaterializer->tempKeyPath();
+                args << "-o" << "IdentitiesOnly=yes";
+                effectiveKeyPassphrase = embKey.keyPassphrase;
+            }
+            embKey.scrubSecrets();
+        }
+    } else if (!m_config.keyPath.isEmpty()) {
         args << "-i" << m_config.keyPath;
     }
-    if (!m_config.customConfigFile.isEmpty()) {
-        args << "-F" << m_config.customConfigFile;
-    }
     if (m_config.proxyType == "ProxyJump" && !m_config.proxyJump.isEmpty()) {
-        args << "-J" << m_config.proxyJump;
-    } else if (m_config.proxyType == "ProxyCommand" && !m_config.proxyCommand.isEmpty()) {
-        args << "-o" << QString("ProxyCommand=%1").arg(m_config.proxyCommand);
+        if (!m_proxyJumpResolver) {
+            m_proxyJumpResolver = new ProxyJumpResolver(this);
+        }
+        QString pjErr;
+        if (m_proxyJumpResolver->resolve(m_config, ConfigManager::instance().sessions(),
+                                         ConfigManager::instance().filePassphrase(), &pjErr)) {
+            if (m_proxyJumpResolver->hasTempConfig()) {
+                args << "-F" << m_proxyJumpResolver->tempConfigPath();
+            } else if (!m_config.customConfigFile.isEmpty()) {
+                args << "-F" << m_config.customConfigFile;
+            }
+            args << "-J" << m_proxyJumpResolver->resolvedJumpArg();
+        } else {
+            outError = pjErr.isEmpty() ? "Failed to resolve ProxyJump session." : pjErr;
+            return nullptr;
+        }
+    } else {
+        if (m_proxyJumpResolver) m_proxyJumpResolver->cleanup();
+        if (!m_config.customConfigFile.isEmpty()) {
+            args << "-F" << m_config.customConfigFile;
+        }
+        if (m_config.proxyType == "ProxyCommand" && !m_config.proxyCommand.isEmpty()) {
+            args << "-o" << QString("ProxyCommand=%1").arg(m_config.proxyCommand);
+        }
     }
 
     if (m_config.compression) {
@@ -358,6 +390,10 @@ QProcess* SftpClient::launchSftpBatch(const QStringList& commands, QString& outE
     if (!m_config.password.isEmpty()) {
         env.insert("NICETERM_SSH_PASSWORD", m_config.password);
     }
+    if (!effectiveKeyPassphrase.isEmpty()) {
+        env.insert("NICETERM_KEY_PASSPHRASE", effectiveKeyPassphrase);
+    }
+    CryptoHelper::secureZero(effectiveKeyPassphrase);
     if (!m_config.totpSecret.isEmpty()) {
         env.insert("NICETERM_TOTP_SECRET", m_config.totpSecret);
         env.insert("NICETERM_AUTO_2FA", "1");
@@ -370,6 +406,15 @@ QProcess* SftpClient::launchSftpBatch(const QStringList& commands, QString& outE
     if (!filePass.isEmpty()) {
         env.insert("NICETERM_FILE_PASSPHRASE", filePass);
     }
+
+    qInfo().noquote() << QString("[SftpClient] Launching '%1' (%2) | ProxyJump=%3 | Command: %4 %5")
+                             .arg(m_config.name,
+                                  target,
+                                  m_proxyJumpResolver && !m_proxyJumpResolver->resolvedJumpArg().isEmpty()
+                                      ? m_proxyJumpResolver->resolvedJumpArg()
+                                      : QString("(none)"),
+                                  sftpExe,
+                                  args.join(' '));
 
     QProcess* proc = processParent ? m_browseProcess : new QProcess(this);
     proc->setProcessEnvironment(env);

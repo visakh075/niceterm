@@ -2,6 +2,23 @@
 
 All notable changes to NiceTerm are documented in this file.
 
+## [2.0.0] - 2026-12-18
+
+### Added
+- **Embedded SSH Key Vault (Portable Encrypted Key Storage)**:
+  - Store SSH private keys inside encrypted `sessions_enc.json` (`"keys"` vault) wrapped with memory-hard **scrypt** (`N=32768`, `r=8`, `p=1`) + **AES-256-GCM** and `OPENSSL_cleanse()` memory scrubbing.
+  - Strictly blocks writing embedded keys to unencrypted session files; materializes keys only to `0600` files in RAM-backed `tmpfs` (`RuntimeLocation`) during active connections and zero-wipes/deletes them on disconnect.
+  - Dedicated **Embedded SSH Key Vault** manager (`File -> Embedded Key Vault...`) with **Import**, **Paste**, **View**, **Passphrase** (add/remove OpenSSH key passphrase), **Export** (locked `.ntkey` backup or OpenSSH passphrase-protected key), **Rename**, and **Delete**.
+  - **Import to Vault** button and **Embedded Key (Vault)** selector in `SessionDialog`, with `NICETERM_KEY_PASSPHRASE` auto-fill support across `SshBackend`, `SftpClient`, and `niceterm-askpass`.
+- **NiceTerm Session-Aware `ProxyJump` Resolver**:
+  - `ProxyJumpResolver` resolves NiceTerm session names (including chained/nested `ProxyJump` and `ProxyCommand` hops) into an ephemeral `-F` SSH config in `tmpfs`, supporting external and embedded vault keys with cycle detection.
+- **Application Logs Tab & Diagnostics**:
+  - Live **Application Logs** tab (`Tools -> Application Logs` / `Help -> Application Logs`) tailing `niceterm.log` with filtering, auto-scroll, copy, and sanitized SSH/ProxyJump command logging.
+
+### Changed / Fixed
+- Upgraded `CryptoHelper::encryptPayload()` to `600,000` PBKDF2-SHA256 iterations (backward-compatible with `100,000`-iteration files).
+- Escaped `&` (`&&`) in `SessionDialog` group box titles, added global button icon spacing (`ButtonIconSpacingFilter`), and made dialogs freely resizable with `QScrollArea` and size grips.
+
 ## [1.2.9] - 2026-12-17
 
 ### Added

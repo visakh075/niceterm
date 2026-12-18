@@ -57,6 +57,7 @@ private:
     QLineEdit* m_userEdit = nullptr;
     QComboBox* m_authCombo = nullptr;
     QLineEdit* m_keyPathEdit = nullptr;
+    QComboBox* m_embeddedKeyCombo = nullptr;
     QLineEdit* m_passwordEdit = nullptr;
     QLineEdit* m_initialCommandEdit = nullptr;
 

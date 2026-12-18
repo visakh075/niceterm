@@ -36,6 +36,7 @@ int main(int argc, char* argv[]) {
 
     QString secret = qEnvironmentVariable("NICETERM_TOTP_SECRET");
     QString savedPassword = qEnvironmentVariable("NICETERM_SSH_PASSWORD");
+    QString savedKeyPassphrase = qEnvironmentVariable("NICETERM_KEY_PASSPHRASE");
 
     // If secret or password is not provided in env, look up in ConfigManager
     if (secret.isEmpty() || savedPassword.isEmpty()) {
@@ -75,7 +76,13 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // 2. If password prompt and saved password exists, output directly
+    // 2. If key passphrase prompt and saved key passphrase exists, output directly
+    if (!savedKeyPassphrase.isEmpty() && prompt.contains("passphrase", Qt::CaseInsensitive)) {
+        std::cout << savedKeyPassphrase.toStdString() << std::endl;
+        return 0;
+    }
+
+    // 3. If password prompt and saved password exists, output directly
     if (!savedPassword.isEmpty() && (!isTwoFactor || hasPasswordKeyword)) {
         std::cout << savedPassword.toStdString() << std::endl;
         return 0;

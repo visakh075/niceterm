@@ -1,6 +1,8 @@
 #include <QApplication>
 #include <QStyleFactory>
 #include <QToolTip>
+#include <QPushButton>
+#include <QEvent>
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
 #include "ui/IconHelper.h"
@@ -62,6 +64,23 @@ int main(int argc, char* argv[]) {
     // Use cross-platform Fusion style to prevent native GTK/X11 rendering glitches (e.g. black tab backgrounds)
     app.setStyle(QStyleFactory::create("Fusion"));
     app.setStyleSheet(NiceTerm::Theme::getDarkStyleSheet());
+
+    // Add a clean space between icon and text on all QPushButtons application-wide
+    class ButtonIconSpacingFilter : public QObject {
+    public:
+        using QObject::QObject;
+        bool eventFilter(QObject* obj, QEvent* event) override {
+            if (event->type() == QEvent::Polish || event->type() == QEvent::DynamicPropertyChange) {
+                if (auto* btn = qobject_cast<QPushButton*>(obj)) {
+                    if (!btn->icon().isNull() && !btn->text().isEmpty() && !btn->text().startsWith(' ')) {
+                        btn->setText(' ' + btn->text());
+                    }
+                }
+            }
+            return QObject::eventFilter(obj, event);
+        }
+    };
+    app.installEventFilter(new ButtonIconSpacingFilter(&app));
 
     NiceTerm::MainWindow window;
     window.show();
