@@ -235,9 +235,8 @@ QWidget* PreferencesDialog::createGeneralTab() {
     m_sessionsFileEdit = new QLineEdit(sessionGroup);
     sessRow->addWidget(m_sessionsFileEdit, 1);
 
-    m_browseSessionsBtn = new QToolButton(sessionGroup);
-    m_browseSessionsBtn->setText("Browse...");
-    connect(m_browseSessionsBtn, &QToolButton::clicked, this, &PreferencesDialog::onBrowseSessionsFile);
+    m_browseSessionsBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse...", sessionGroup);
+    connect(m_browseSessionsBtn, &QPushButton::clicked, this, &PreferencesDialog::onBrowseSessionsFile);
     sessRow->addWidget(m_browseSessionsBtn);
     sessLayout->addLayout(sessRow);
 
@@ -266,9 +265,8 @@ QWidget* PreferencesDialog::createGeneralTab() {
     m_customSshEdit->setPlaceholderText("Enter custom path to ssh binary (e.g. /usr/local/bin/ssh)");
     customRow->addWidget(m_customSshEdit, 1);
 
-    m_browseSshBtn = new QToolButton(sshGroup);
-    m_browseSshBtn->setText("Browse...");
-    connect(m_browseSshBtn, &QToolButton::clicked, this, &PreferencesDialog::onBrowseSshBinary);
+    m_browseSshBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse...", sshGroup);
+    connect(m_browseSshBtn, &QPushButton::clicked, this, &PreferencesDialog::onBrowseSshBinary);
     customRow->addWidget(m_browseSshBtn);
     sshLayout->addLayout(customRow);
 
@@ -669,14 +667,12 @@ QWidget* PreferencesDialog::createLoggingTab() {
     m_logDirEdit = new QLineEdit(dirGroup);
     dirRow->addWidget(m_logDirEdit, 1);
 
-    m_browseLogDirBtn = new QToolButton(dirGroup);
-    m_browseLogDirBtn->setText("Browse...");
-    connect(m_browseLogDirBtn, &QToolButton::clicked, this, &PreferencesDialog::onBrowseLogDirectory);
+    m_browseLogDirBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse...", dirGroup);
+    connect(m_browseLogDirBtn, &QPushButton::clicked, this, &PreferencesDialog::onBrowseLogDirectory);
     dirRow->addWidget(m_browseLogDirBtn);
 
-    m_openLogDirBtn = new QToolButton(dirGroup);
-    m_openLogDirBtn->setText("Open Folder");
-    connect(m_openLogDirBtn, &QToolButton::clicked, this, &PreferencesDialog::onOpenLogDirectory);
+    m_openLogDirBtn = new QPushButton(IconHelper::folderIcon(), "Open Folder", dirGroup);
+    connect(m_openLogDirBtn, &QPushButton::clicked, this, &PreferencesDialog::onOpenLogDirectory);
     dirRow->addWidget(m_openLogDirBtn);
     dirLayout->addLayout(dirRow);
     layout->addWidget(dirGroup);
