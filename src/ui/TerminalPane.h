@@ -13,7 +13,7 @@ class SftpBrowserWidget;
 class TerminalPane : public QWidget {
     Q_OBJECT
 public:
-    explicit TerminalPane(const SessionConfig& config, QWidget* parent = nullptr);
+    explicit TerminalPane(const SessionConfig& config, QWidget* parent = nullptr, bool autoConnect = true);
     ~TerminalPane() override;
 
     TerminalComponent* component() const { return m_component; }
@@ -56,6 +56,7 @@ signals:
     void closeRequested(TerminalPane* pane);
     void paneFocused(TerminalPane* pane);
     void titleChanged(const QString& title);
+    void firstOutputReceived();
     void loggingStateChanged(bool active);
     void textCopied(const QString& summary);
 

@@ -324,7 +324,7 @@ void SftpBrowserDialog::onFilesDropped(const QStringList& localPaths) {
 // SftpBrowserWidget
 // ============================================================================
 
-SftpBrowserWidget::SftpBrowserWidget(const SessionConfig& config, QWidget* parent)
+SftpBrowserWidget::SftpBrowserWidget(const SessionConfig& config, QWidget* parent, bool autoConnect)
     : QWidget(parent), m_config(config)
 {
     m_client = new SftpClient(this);
@@ -341,7 +341,9 @@ SftpBrowserWidget::SftpBrowserWidget(const SessionConfig& config, QWidget* paren
 
     setupUi();
 
-    navigateTo(".");
+    if (autoConnect) {
+        navigateTo(".");
+    }
 }
 
 SftpBrowserWidget::~SftpBrowserWidget() {

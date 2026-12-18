@@ -62,7 +62,7 @@ struct SftpTransferItem {
 class SftpBrowserWidget : public QWidget {
     Q_OBJECT
 public:
-    explicit SftpBrowserWidget(const SessionConfig& config, QWidget* parent = nullptr);
+    explicit SftpBrowserWidget(const SessionConfig& config, QWidget* parent = nullptr, bool autoConnect = true);
     ~SftpBrowserWidget() override;
 
     const SessionConfig& config() const { return m_config; }

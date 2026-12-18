@@ -61,6 +61,7 @@ public:
 
 signals:
     void connected();
+    void firstOutputReceived();
     void disconnected(const QString& reason);
     void errorOccurred(const QString& error);
     void authPromptDetected(const QString& prompt, bool isTwoFactor);
@@ -108,6 +109,7 @@ private:
 
     bool m_useGlobalConfig = true;
     bool m_handleAuthPrompts = true;
+    bool m_hasReceivedOutput = false;
     QString m_askpassBinary;
 };
 

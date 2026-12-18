@@ -287,6 +287,10 @@ bool TerminalComponent::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void TerminalComponent::onBackendDataReceived(const QByteArray& data) {
+    if (!m_hasReceivedOutput && !data.isEmpty()) {
+        m_hasReceivedOutput = true;
+        emit firstOutputReceived();
+    }
     if (m_terminalWidget) {
         m_terminalWidget->appendData(data);
     }

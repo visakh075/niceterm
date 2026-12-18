@@ -81,7 +81,7 @@ public:
     void applyTheme();
 
     WorkspaceNode exportLayout() const;
-    void restoreLayout(const WorkspaceNode& root);
+    void restoreLayout(const WorkspaceNode& root, bool deferSftpConnect = false);
 
 signals:
     void activePaneChanged(TerminalPane* pane);

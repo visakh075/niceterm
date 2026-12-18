@@ -18,15 +18,16 @@
 
 namespace NiceTerm {
 
-TerminalPane::TerminalPane(const SessionConfig& config, QWidget* parent)
+TerminalPane::TerminalPane(const SessionConfig& config, QWidget* parent, bool autoConnect)
     : QWidget(parent), m_config(config)
 {
     if (m_config.protocol.compare("SFTP", Qt::CaseInsensitive) == 0) {
-        m_sftpWidget = new SftpBrowserWidget(m_config, this);
+        m_sftpWidget = new SftpBrowserWidget(m_config, this, autoConnect);
     } else {
         m_component = new TerminalComponent(m_config, this);
 
         connect(m_component, &TerminalComponent::connected, this, &TerminalPane::onBackendConnected);
+        connect(m_component, &TerminalComponent::firstOutputReceived, this, &TerminalPane::firstOutputReceived);
         connect(m_component, &TerminalComponent::disconnected, this, &TerminalPane::onBackendDisconnected);
         connect(m_component, &TerminalComponent::errorOccurred, this, &TerminalPane::onBackendError);
         connect(m_component, &TerminalComponent::titleChanged, this, &TerminalPane::titleChanged);

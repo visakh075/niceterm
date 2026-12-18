@@ -11,6 +11,9 @@
 #include <QMenu>
 #include <QStyle>
 #include <QInputDialog>
+#include <QTimer>
+#include <QSharedPointer>
+#include <QPointer>
 #include <QMimeData>
 #include <QDropEvent>
 #include <QDragEnterEvent>
@@ -752,12 +755,15 @@ void TabManager::restoreWorkspace(const WorkspaceConfig& workspace) {
         return;
     }
 
+    QList<TerminalPane*> sshPanes;
+    QList<TerminalPane*> sftpPanes;
+
     for (const auto& tab : workspace.tabs) {
         auto container = createTab(tab.title);
         if (!tab.customTitle.isEmpty()) {
             container->setProperty("customTabTitle", tab.customTitle);
         }
-        container->restoreLayout(tab.root);
+        container->restoreLayout(tab.root, true);
         int idx = indexOf(container);
         if (idx >= 0) {
             updateTabHeader(idx);
@@ -769,6 +775,55 @@ void TabManager::restoreWorkspace(const WorkspaceConfig& workspace) {
             if (container->paneCount() == 1 && container->panes().first()->isSftpPane()) {
                 setTabIcon(idx, IconHelper::sftpIcon());
             }
+        }
+        for (TerminalPane* p : container->panes()) {
+            if (!p) continue;
+            if (p->isSftpPane()) {
+                sftpPanes.append(p);
+            } else if (p->config().protocol.compare("SSH", Qt::CaseInsensitive) == 0) {
+                sshPanes.append(p);
+            }
+        }
+    }
+
+    // Stagger SFTP panes that share a host with an SSH pane in the workspace so the
+    // SSH ControlMaster mux socket authenticates (including 2FA/TOTP) once first.
+    for (TerminalPane* sftpPane : sftpPanes) {
+        auto sftpWidget = sftpPane->sftpWidget();
+        if (!sftpWidget) continue;
+        QString targetDir = sftpPane->property("deferredSftpDir").toString();
+        if (targetDir.isEmpty()) targetDir = ".";
+
+        const SessionConfig sftpCfg = sftpPane->config();
+        TerminalPane* matchingSsh = nullptr;
+        for (TerminalPane* sshPane : sshPanes) {
+            const SessionConfig sshCfg = sshPane->config();
+            if (sshCfg.host.compare(sftpCfg.host, Qt::CaseInsensitive) == 0 &&
+                (sshCfg.username.isEmpty() || sftpCfg.username.isEmpty() ||
+                 sshCfg.username == sftpCfg.username)) {
+                matchingSsh = sshPane;
+                break;
+            }
+        }
+
+        if (matchingSsh) {
+            QPointer<SftpBrowserWidget> sftpPtr(sftpWidget);
+            auto triggered = QSharedPointer<bool>::create(false);
+            auto launchSftp = [sftpPtr, triggered, targetDir]() {
+                if (*triggered || !sftpPtr) return;
+                *triggered = true;
+                sftpPtr->navigateTo(targetDir);
+            };
+            connect(matchingSsh, &TerminalPane::firstOutputReceived, sftpWidget, [sftpPtr, launchSftp]() {
+                if (!sftpPtr) return;
+                QTimer::singleShot(350, sftpPtr.data(), launchSftp);
+            });
+            QTimer::singleShot(15000, sftpWidget, launchSftp);
+        } else {
+            QPointer<SftpBrowserWidget> sftpPtr(sftpWidget);
+            QTimer::singleShot(100, sftpWidget, [sftpPtr, targetDir]() {
+                if (sftpPtr) sftpPtr->navigateTo(targetDir);
+            });
         }
     }
 

@@ -856,7 +856,7 @@ WorkspaceNode TilingContainer::exportLayout() const {
     return exportSplitterNode(m_rootSplitter, m_activePane);
 }
 
-void TilingContainer::restoreLayout(const WorkspaceNode& root) {
+void TilingContainer::restoreLayout(const WorkspaceNode& root, bool deferSftpConnect) {
     // Clear existing panes
     for (auto p : m_panes) {
         if (p) {
@@ -888,16 +888,21 @@ void TilingContainer::restoreLayout(const WorkspaceNode& root) {
                         targetSplitter->addWidget(sub);
                         buildNode(child, sub);
                     } else {
-                        auto pane = new TerminalPane(child.session, targetSplitter);
+                        bool isSftp = (child.session.protocol.compare("SFTP", Qt::CaseInsensitive) == 0);
+                        auto pane = new TerminalPane(child.session, targetSplitter, !isSftp);
                         wirePaneSignals(pane);
                         m_panes.append(pane);
                         targetSplitter->addWidget(pane);
                         pane->connectSession();
-                        if (pane->isSftpPane() && pane->sftpWidget() && !child.session.workingDirectory.isEmpty()) {
-                            QString targetDir = child.session.workingDirectory;
-                            QTimer::singleShot(300, pane->sftpWidget(), [sftp = pane->sftpWidget(), targetDir]() {
-                                sftp->navigateTo(targetDir);
-                            });
+                        if (pane->isSftpPane() && pane->sftpWidget()) {
+                            QString targetDir = child.session.workingDirectory.isEmpty() ? QString(".") : child.session.workingDirectory;
+                            if (deferSftpConnect) {
+                                pane->setProperty("deferredSftpDir", targetDir);
+                            } else {
+                                QTimer::singleShot(100, pane->sftpWidget(), [sftp = pane->sftpWidget(), targetDir]() {
+                                    sftp->navigateTo(targetDir);
+                                });
+                            }
                         }
                         if (child.isActive) {
                             activeTarget = pane;
@@ -908,16 +913,21 @@ void TilingContainer::restoreLayout(const WorkspaceNode& root) {
                     pendingSizes.append({targetSplitter, node.sizes});
                 }
             } else {
-                auto pane = new TerminalPane(node.session, targetSplitter);
+                bool isSftp = (node.session.protocol.compare("SFTP", Qt::CaseInsensitive) == 0);
+                auto pane = new TerminalPane(node.session, targetSplitter, !isSftp);
                 wirePaneSignals(pane);
                 m_panes.append(pane);
                 targetSplitter->addWidget(pane);
                 pane->connectSession();
-                if (pane->isSftpPane() && pane->sftpWidget() && !node.session.workingDirectory.isEmpty()) {
-                    QString targetDir = node.session.workingDirectory;
-                    QTimer::singleShot(300, pane->sftpWidget(), [sftp = pane->sftpWidget(), targetDir]() {
-                        sftp->navigateTo(targetDir);
-                    });
+                if (pane->isSftpPane() && pane->sftpWidget()) {
+                    QString targetDir = node.session.workingDirectory.isEmpty() ? QString(".") : node.session.workingDirectory;
+                    if (deferSftpConnect) {
+                        pane->setProperty("deferredSftpDir", targetDir);
+                    } else {
+                        QTimer::singleShot(100, pane->sftpWidget(), [sftp = pane->sftpWidget(), targetDir]() {
+                            sftp->navigateTo(targetDir);
+                        });
+                    }
                 }
                 if (node.isActive) {
                     activeTarget = pane;
