@@ -1,4 +1,6 @@
 #include "SessionDialog.h"
+#include "KeyVaultDialog.h"
+#include "../core/ConfigManager.h"
 #include "Theme.h"
 #include "IconHelper.h"
 #include "../core/AppConfig.h"
@@ -19,6 +21,8 @@
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QLabel>
+#include <QScrollArea>
+#include <QFrame>
 
 namespace NiceTerm {
 
@@ -26,7 +30,9 @@ SessionDialog::SessionDialog(const SessionConfig& config, QWidget* parent)
     : QDialog(parent), m_config(config)
 {
     setWindowTitle(config.name.isEmpty() ? "Session Configuration" : QString("Edit Session: %1").arg(config.name));
-    resize(560, 520);
+    setSizeGripEnabled(true);
+    setMinimumSize(480, 400);
+    resize(640, 640);
     setupUi();
     populateFromConfig(m_config);
 }
@@ -34,6 +40,13 @@ SessionDialog::SessionDialog(const SessionConfig& config, QWidget* parent)
 void SessionDialog::setupUi() {
     auto mainLayout = new QVBoxLayout(this);
     m_tabWidget = new QTabWidget(this);
+    auto wrapInScroll = [](QWidget* page) {
+        auto scroll = new QScrollArea();
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidget(page);
+        return scroll;
+    };
 
     // ================= TAB 1: Connection & Proxy =================
     auto connTab = new QWidget();
@@ -54,7 +67,7 @@ void SessionDialog::setupUi() {
     generalForm->addRow("Protocol:", m_protocolCombo);
     connLayout->addWidget(generalGroup);
 
-    m_sshGroup = new QGroupBox("SSH Host & Authentication", connTab);
+    m_sshGroup = new QGroupBox("SSH Host && Authentication", connTab);
     auto sshForm = new QFormLayout(m_sshGroup);
 
     auto importBtn = new QPushButton(IconHelper::sshIcon(), "Import from SSH Config...", m_sshGroup);
@@ -82,9 +95,47 @@ void SessionDialog::setupUi() {
     auto keyLayout = new QHBoxLayout();
     m_keyPathEdit = new QLineEdit(m_config.keyPath, m_sshGroup);
     auto keyBrowseBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse...", m_sshGroup);
+    auto keyImportVaultBtn = new QPushButton(IconHelper::lockIcon(), "Import to Vault", m_sshGroup);
+    keyImportVaultBtn->setToolTip("Import this external key file into the encrypted Key Vault and select it");
     connect(keyBrowseBtn, &QPushButton::clicked, this, &SessionDialog::browseKeyFile);
     keyLayout->addWidget(m_keyPathEdit);
     keyLayout->addWidget(keyBrowseBtn);
+    keyLayout->addWidget(keyImportVaultBtn);
+
+    auto vaultLayout = new QHBoxLayout();
+    m_embeddedKeyCombo = new QComboBox(m_sshGroup);
+    auto populateVaultCombo = [this](const QString& selectId) {
+        m_embeddedKeyCombo->clear();
+        m_embeddedKeyCombo->addItem("(None - Use External Key File)", "");
+        const auto keys = ConfigManager::instance().embeddedKeys();
+        for (const auto& k : keys) {
+            m_embeddedKeyCombo->addItem(QString("%1 (%2)").arg(k.name, k.keyType), k.id);
+        }
+        int idx = m_embeddedKeyCombo->findData(selectId);
+        m_embeddedKeyCombo->setCurrentIndex(idx >= 0 ? idx : 0);
+    };
+    populateVaultCombo(m_config.embeddedKeyId);
+    connect(keyImportVaultBtn, &QPushButton::clicked, this, [this, populateVaultCombo]() {
+        QString path = m_keyPathEdit->text().trimmed();
+        if (path.isEmpty()) {
+            browseKeyFile();
+            path = m_keyPathEdit->text().trimmed();
+            if (path.isEmpty()) return;
+        }
+        QString newKeyId;
+        if (KeyVaultDialog::importKeyFromFile(this, path, &newKeyId) && !newKeyId.isEmpty()) {
+            populateVaultCombo(newKeyId);
+        }
+    });
+    auto manageVaultBtn = new QPushButton(IconHelper::lockIcon(), "Vault...", m_sshGroup);
+    connect(manageVaultBtn, &QPushButton::clicked, this, [this, populateVaultCombo]() {
+        QString curId = m_embeddedKeyCombo->currentData().toString();
+        KeyVaultDialog dlg(this);
+        dlg.exec();
+        populateVaultCombo(curId);
+    });
+    vaultLayout->addWidget(m_embeddedKeyCombo, 1);
+    vaultLayout->addWidget(manageVaultBtn);
 
     m_initialCommandEdit = new QLineEdit(m_config.initialCommand, m_sshGroup);
     m_initialCommandEdit->setPlaceholderText("e.g. /bin/zsh, bash -l, tmux new -A -s main, or custom command");
@@ -96,11 +147,12 @@ void SessionDialog::setupUi() {
     sshForm->addRow("Auth Method:", m_authCombo);
     sshForm->addRow("Password:", m_passwordEdit);
     sshForm->addRow("Private Key File:", keyLayout);
+    sshForm->addRow("Embedded Key (Vault):", vaultLayout);
     sshForm->addRow("Remote Command / Shell:", m_initialCommandEdit);
     connLayout->addWidget(m_sshGroup);
 
     // Proxy & Bastion Group
-    m_proxyGroup = new QGroupBox("Proxy & Bastion (Jump Host / ProxyCommand)", connTab);
+    m_proxyGroup = new QGroupBox("Proxy && Bastion (Jump Host / ProxyCommand)", connTab);
     auto proxyForm = new QFormLayout(m_proxyGroup);
 
     m_proxyTypeCombo = new QComboBox(m_proxyGroup);
@@ -268,13 +320,13 @@ void SessionDialog::setupUi() {
     connLayout->addWidget(m_localGroup);
 
     connLayout->addStretch();
-    m_tabWidget->addTab(connTab, "Connection");
+    m_tabWidget->addTab(wrapInScroll(connTab), "Connection");
 
     // ================= TAB 2: Advanced SSH =================
     m_advTab = new QWidget();
     auto advLayout = new QVBoxLayout(m_advTab);
 
-    auto configGroup = new QGroupBox("OpenSSH Config File & Flags", m_advTab);
+    auto configGroup = new QGroupBox("OpenSSH Config File && Flags", m_advTab);
     auto configForm = new QFormLayout(configGroup);
 
     auto cfgFileLayout = new QHBoxLayout();
@@ -318,7 +370,7 @@ void SessionDialog::setupUi() {
     configForm->addRow("", m_compressionCheck);
     advLayout->addWidget(configGroup);
 
-    auto tunnelsGroup = new QGroupBox("Port Forwarding & Tunnels", m_advTab);
+    auto tunnelsGroup = new QGroupBox("Port Forwarding && Tunnels", m_advTab);
     auto tunnelsForm = new QFormLayout(tunnelsGroup);
 
     m_localForwardEdit = new QLineEdit(m_config.localForwards.isEmpty() ? m_config.localForward : m_config.localForwards.join(", "), tunnelsGroup);
@@ -378,12 +430,12 @@ void SessionDialog::setupUi() {
     advLayout->addWidget(totpGroup);
 
     advLayout->addStretch();
-    m_tabWidget->addTab(m_advTab, "Advanced SSH");
+    m_tabWidget->addTab(wrapInScroll(m_advTab), "Advanced SSH");
 
     // ================= TAB 3: Terminal Appearance =================
     auto termTab = new QWidget();
     auto termLayout = new QVBoxLayout(termTab);
-    auto termGroup = new QGroupBox("Terminal Emulation & Font", termTab);
+    auto termGroup = new QGroupBox("Terminal Emulation && Font", termTab);
     auto termForm = new QFormLayout(termGroup);
 
     m_useDefaultFontCheck = new QCheckBox("Use Application Default Font", termGroup);
@@ -447,7 +499,7 @@ void SessionDialog::setupUi() {
 
     termLayout->addWidget(termGroup);
     termLayout->addStretch();
-    m_tabWidget->addTab(termTab, "Terminal");
+    m_tabWidget->addTab(wrapInScroll(termTab), "Terminal");
 
     // ================= TAB 4: Logging =================
     auto logTab = new QWidget();
@@ -480,7 +532,7 @@ void SessionDialog::setupUi() {
 
     logLayout->addWidget(logGroup);
     logLayout->addStretch();
-    m_tabWidget->addTab(logTab, "Logging");
+    m_tabWidget->addTab(wrapInScroll(logTab), "Logging");
 
     mainLayout->addWidget(m_tabWidget);
 
@@ -582,6 +634,7 @@ SessionConfig SessionDialog::sessionConfig() const {
     cfg.password = m_passwordEdit ? m_passwordEdit->text() : "";
     cfg.initialCommand = m_initialCommandEdit ? m_initialCommandEdit->text().trimmed() : "";
     cfg.keyPath = m_keyPathEdit->text().trimmed();
+    cfg.embeddedKeyId = m_embeddedKeyCombo ? m_embeddedKeyCombo->currentData().toString() : QString();
 
     cfg.proxyType = m_proxyTypeCombo->currentData().toString();
     cfg.proxyJump = m_proxyJumpEdit->text().trimmed();

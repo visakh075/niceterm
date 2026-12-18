@@ -108,7 +108,8 @@ PreferencesDialog::PreferencesDialog(QWidget* parent, PreferencesTab initialTab)
 {
     setWindowTitle("Preferences");
     setWindowIcon(IconHelper::settingsIcon());
-    setMinimumSize(920, 700);
+    setSizeGripEnabled(true);
+    setMinimumSize(640, 480);
     resize(960, 740);
 
     // Snapshot existing configurations for editing and rollback

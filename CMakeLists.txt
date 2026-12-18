@@ -23,6 +23,11 @@ set(NICETERM_SOURCES
     src/core/CryptoHelper.cpp
     src/core/SessionConfig.h
     src/core/WorkspaceConfig.h
+    src/core/EmbeddedKeyConfig.h
+    src/core/EmbeddedKeyMaterializer.h
+    src/core/EmbeddedKeyMaterializer.cpp
+    src/core/ProxyJumpResolver.h
+    src/core/ProxyJumpResolver.cpp
     src/core/ConfigManager.h
     src/core/ConfigManager.cpp
     src/core/TotpGenerator.h
@@ -74,6 +79,8 @@ set(NICETERM_SOURCES
     src/ui/SessionUnlockDialog.cpp
     src/ui/SessionSetupDialog.h
     src/ui/SessionSetupDialog.cpp
+    src/ui/KeyVaultDialog.h
+    src/ui/KeyVaultDialog.cpp
     src/ui/SshConfigImportDialog.h
     src/ui/SshConfigImportDialog.cpp
     src/ui/AuthPromptDialog.h
@@ -88,6 +95,8 @@ set(NICETERM_SOURCES
     src/ui/ThemeSettingsDialog.cpp
     src/ui/WelcomeWidget.h
     src/ui/WelcomeWidget.cpp
+    src/ui/AppLogWidget.h
+    src/ui/AppLogWidget.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
     src/backend/PtyProcess.h
@@ -151,3 +160,4 @@ qtapp_add_test(test_theme SOURCES tests/test_theme.cpp LINKS niceterm_core DEFS 
 qtapp_add_test(test_serial SOURCES tests/test_serial.cpp LINKS niceterm_core)
 qtapp_add_test(test_terminal_component SOURCES tests/test_terminal_component.cpp LINKS niceterm_core)
 qtapp_add_test(test_workspace SOURCES tests/test_workspace.cpp LINKS niceterm_core)
+qtapp_add_test(test_embedded_key_vault SOURCES tests/test_embedded_key_vault.cpp LINKS niceterm_core)

@@ -1,6 +1,7 @@
 #include "CryptoHelper.h"
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#include <openssl/crypto.h>
 #include <QFile>
 #include <QSysInfo>
 #include <QHostInfo>
@@ -91,31 +92,68 @@ QByteArray CryptoHelper::defaultMachineKey() {
     return QCryptographicHash::hash(entropy, QCryptographicHash::Sha256);
 }
 
-QByteArray CryptoHelper::deriveKey(const QString& passphrase, const QByteArray& salt) {
+void CryptoHelper::secureZero(QByteArray& buf) {
+    if (!buf.isEmpty()) {
+        OPENSSL_cleanse(buf.data(), static_cast<size_t>(buf.size()));
+        buf.clear();
+    }
+}
+
+void CryptoHelper::secureZero(QString& str) {
+    if (!str.isEmpty()) {
+        OPENSSL_cleanse(str.data(), static_cast<size_t>(str.size()) * sizeof(QChar));
+        str.clear();
+    }
+}
+
+QByteArray CryptoHelper::deriveKey(const QString& passphrase, const QByteArray& salt,
+                                   const QString& kdf, int iterations, bool allowMachineFallback) {
     QByteArray secret;
     if (!passphrase.isEmpty()) {
         secret = passphrase.toUtf8();
-    } else if (hasMasterPassword()) {
-        secret = s_masterPassword.toUtf8();
-    } else {
+    } else if (allowMachineFallback && hasMasterPassword()) {
+        secret = masterPassword().toUtf8();
+    } else if (allowMachineFallback) {
         secret = defaultMachineKey();
+    } else {
+        return QByteArray();
     }
 
     QByteArray derivedKey(32, 0);
-    const int iterations = 100000;
+    int ret = 0;
 
-    int ret = PKCS5_PBKDF2_HMAC(
-        secret.constData(),
-        secret.size(),
-        reinterpret_cast<const unsigned char*>(salt.constData()),
-        salt.size(),
-        iterations,
-        EVP_sha256(),
-        derivedKey.size(),
-        reinterpret_cast<unsigned char*>(derivedKey.data())
-    );
+    if (kdf.compare("scrypt", Qt::CaseInsensitive) == 0) {
+        const uint64_t N = 32768; // 2^15 (~32 MB RAM)
+        const uint64_t r = 8;
+        const uint64_t p = 1;
+        const uint64_t maxmem = 64ULL * 1024ULL * 1024ULL;
+        ret = EVP_PBE_scrypt(
+            secret.constData(),
+            static_cast<size_t>(secret.size()),
+            reinterpret_cast<const unsigned char*>(salt.constData()),
+            static_cast<size_t>(salt.size()),
+            N, r, p, maxmem,
+            reinterpret_cast<unsigned char*>(derivedKey.data()),
+            static_cast<size_t>(derivedKey.size())
+        );
+    } else {
+        int iters = iterations > 0 ? iterations : 100000;
+        ret = PKCS5_PBKDF2_HMAC(
+            secret.constData(),
+            secret.size(),
+            reinterpret_cast<const unsigned char*>(salt.constData()),
+            salt.size(),
+            iters,
+            EVP_sha256(),
+            derivedKey.size(),
+            reinterpret_cast<unsigned char*>(derivedKey.data())
+        );
+    }
+
+    secureZero(secret);
 
     if (ret != 1) {
+        secureZero(derivedKey);
         qWarning() << "CryptoHelper: Key derivation failed!";
         return QByteArray();
     }
@@ -192,6 +230,7 @@ QString CryptoHelper::encrypt(const QByteArray& plainData, const QString& custom
     QString ivB64 = QByteArray(reinterpret_cast<const char*>(iv), IV_LEN).toBase64();
     QString tagB64 = QByteArray(reinterpret_cast<const char*>(tag), TAG_LEN).toBase64();
     QString cipherB64 = ciphertext.toBase64();
+    secureZero(key);
 
     return QString("enc:v1:%1:%2:%3:%4").arg(saltB64, ivB64, tagB64, cipherB64);
 }
@@ -254,8 +293,10 @@ QByteArray CryptoHelper::decrypt(const QString& encodedCipher, const QString& cu
     int tmplen = 0;
     int ret = EVP_DecryptFinal_ex(ctx, reinterpret_cast<unsigned char*>(plaintext.data()) + outlen, &tmplen);
     EVP_CIPHER_CTX_free(ctx);
+    secureZero(key);
 
     if (ret <= 0) {
+        secureZero(plaintext);
         // Tag mismatch or corrupted payload
         return QByteArray();
     }
@@ -296,16 +337,21 @@ EncryptedPayload CryptoHelper::encryptPayload(const QByteArray& plainData, const
     if (RAND_bytes(iv, IV_LEN) != 1) return result;
 
     QByteArray saltBytes(reinterpret_cast<const char*>(salt), SALT_LEN);
-    QByteArray key = deriveKey(passphrase, saltBytes);
+    const int kPayloadIterations = 600000;
+    QByteArray key = deriveKey(passphrase, saltBytes, "PBKDF2-SHA256", kPayloadIterations, false);
     if (key.isEmpty()) return result;
 
     EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-    if (!ctx) return result;
+    if (!ctx) {
+        secureZero(key);
+        return result;
+    }
 
     if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) != 1 ||
         EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, IV_LEN, nullptr) != 1 ||
         EVP_EncryptInit_ex(ctx, nullptr, nullptr, reinterpret_cast<const unsigned char*>(key.constData()), iv) != 1) {
         EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
         return result;
     }
 
@@ -315,6 +361,7 @@ EncryptedPayload CryptoHelper::encryptPayload(const QByteArray& plainData, const
     if (EVP_EncryptUpdate(ctx, reinterpret_cast<unsigned char*>(ciphertext.data()), &outlen,
                           reinterpret_cast<const unsigned char*>(plainData.constData()), plainData.size()) != 1) {
         EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
         return result;
     }
     int totalLen = outlen;
@@ -322,6 +369,7 @@ EncryptedPayload CryptoHelper::encryptPayload(const QByteArray& plainData, const
     int tmplen = 0;
     if (EVP_EncryptFinal_ex(ctx, reinterpret_cast<unsigned char*>(ciphertext.data()) + outlen, &tmplen) != 1) {
         EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
         return result;
     }
     totalLen += tmplen;
@@ -330,13 +378,15 @@ EncryptedPayload CryptoHelper::encryptPayload(const QByteArray& plainData, const
     unsigned char tag[TAG_LEN];
     if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, TAG_LEN, tag) != 1) {
         EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
         return result;
     }
     EVP_CIPHER_CTX_free(ctx);
+    secureZero(key);
 
     result.valid = true;
     result.kdf = "PBKDF2-SHA256";
-    result.iterations = 100000;
+    result.iterations = kPayloadIterations;
     result.salt = saltBytes;
     result.iv = QByteArray(reinterpret_cast<const char*>(iv), IV_LEN);
     result.tag = QByteArray(reinterpret_cast<const char*>(tag), TAG_LEN);
@@ -350,11 +400,14 @@ QByteArray CryptoHelper::decryptPayload(const EncryptedPayload& payload, const Q
         return QByteArray();
     }
 
-    QByteArray key = deriveKey(passphrase, payload.salt);
+    QByteArray key = deriveKey(passphrase, payload.salt, payload.kdf, payload.iterations, false);
     if (key.isEmpty()) return QByteArray();
 
     EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-    if (!ctx) return QByteArray();
+    if (!ctx) {
+        secureZero(key);
+        return QByteArray();
+    }
 
     if (EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) != 1 ||
         EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, payload.iv.size(), nullptr) != 1 ||
@@ -362,6 +415,7 @@ QByteArray CryptoHelper::decryptPayload(const EncryptedPayload& payload, const Q
                            reinterpret_cast<const unsigned char*>(key.constData()),
                            reinterpret_cast<const unsigned char*>(payload.iv.constData())) != 1) {
         EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
         return QByteArray();
     }
 
@@ -371,6 +425,7 @@ QByteArray CryptoHelper::decryptPayload(const EncryptedPayload& payload, const Q
     if (EVP_DecryptUpdate(ctx, reinterpret_cast<unsigned char*>(plaintext.data()), &outlen,
                           reinterpret_cast<const unsigned char*>(payload.ciphertext.constData()), payload.ciphertext.size()) != 1) {
         EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
         return QByteArray();
     }
     int totalLen = outlen;
@@ -378,15 +433,159 @@ QByteArray CryptoHelper::decryptPayload(const EncryptedPayload& payload, const Q
     if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, payload.tag.size(),
                             const_cast<void*>(reinterpret_cast<const void*>(payload.tag.constData()))) != 1) {
         EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
         return QByteArray();
     }
 
     int tmplen = 0;
     int ret = EVP_DecryptFinal_ex(ctx, reinterpret_cast<unsigned char*>(plaintext.data()) + outlen, &tmplen);
     EVP_CIPHER_CTX_free(ctx);
+    secureZero(key);
 
     if (ret <= 0) {
+        secureZero(plaintext);
         // Tag mismatch or corrupted payload
+        return QByteArray();
+    }
+    totalLen += tmplen;
+    plaintext.resize(totalLen);
+    if (ok) *ok = true;
+    return plaintext;
+}
+
+QString CryptoHelper::encryptVaultSecret(const QByteArray& plainData, const QString& passphrase) {
+    if (plainData.isEmpty() || passphrase.isEmpty()) {
+        return QString();
+    }
+    const int SALT_LEN = 16;
+    const int IV_LEN = 12;
+    const int TAG_LEN = 16;
+
+    unsigned char salt[SALT_LEN];
+    unsigned char iv[IV_LEN];
+    if (RAND_bytes(salt, SALT_LEN) != 1 || RAND_bytes(iv, IV_LEN) != 1) {
+        return QString();
+    }
+
+    QByteArray saltBytes(reinterpret_cast<const char*>(salt), SALT_LEN);
+    QByteArray key = deriveKey(passphrase, saltBytes, "scrypt", 0, false);
+    if (key.isEmpty()) return QString();
+
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) {
+        secureZero(key);
+        return QString();
+    }
+
+    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) != 1 ||
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, IV_LEN, nullptr) != 1 ||
+        EVP_EncryptInit_ex(ctx, nullptr, nullptr, reinterpret_cast<const unsigned char*>(key.constData()), iv) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
+        return QString();
+    }
+
+    QByteArray ciphertext(plainData.size() + 16, 0);
+    int outlen = 0;
+    if (EVP_EncryptUpdate(ctx, reinterpret_cast<unsigned char*>(ciphertext.data()), &outlen,
+                          reinterpret_cast<const unsigned char*>(plainData.constData()), plainData.size()) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
+        return QString();
+    }
+    int totalLen = outlen;
+    int tmplen = 0;
+    if (EVP_EncryptFinal_ex(ctx, reinterpret_cast<unsigned char*>(ciphertext.data()) + outlen, &tmplen) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
+        return QString();
+    }
+    totalLen += tmplen;
+    ciphertext.resize(totalLen);
+
+    unsigned char tag[TAG_LEN];
+    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, TAG_LEN, tag) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
+        return QString();
+    }
+    EVP_CIPHER_CTX_free(ctx);
+    secureZero(key);
+
+    return QString("enc:scrypt:%1:%2:%3:%4")
+        .arg(QString::fromLatin1(saltBytes.toBase64()),
+             QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(iv), IV_LEN).toBase64()),
+             QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(tag), TAG_LEN).toBase64()),
+             QString::fromLatin1(ciphertext.toBase64()));
+}
+
+QByteArray CryptoHelper::decryptVaultSecret(const QString& encodedCipher, const QString& passphrase, bool* ok) {
+    if (ok) *ok = false;
+    if (passphrase.isEmpty()) return QByteArray();
+
+    if (!encodedCipher.startsWith("enc:scrypt:")) {
+        if (isEncrypted(encodedCipher)) {
+            QByteArray res = decrypt(encodedCipher, passphrase);
+            if (ok) *ok = !res.isEmpty();
+            return res;
+        }
+        return QByteArray();
+    }
+
+    QStringList parts = encodedCipher.split(':');
+    if (parts.size() != 6) return QByteArray();
+
+    QByteArray salt = QByteArray::fromBase64(parts[2].toLatin1());
+    QByteArray iv = QByteArray::fromBase64(parts[3].toLatin1());
+    QByteArray tag = QByteArray::fromBase64(parts[4].toLatin1());
+    QByteArray ciphertext = QByteArray::fromBase64(parts[5].toLatin1());
+    if (salt.size() != 16 || iv.size() != 12 || tag.size() != 16 || ciphertext.isEmpty()) {
+        return QByteArray();
+    }
+
+    QByteArray key = deriveKey(passphrase, salt, "scrypt", 0, false);
+    if (key.isEmpty()) return QByteArray();
+
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) {
+        secureZero(key);
+        return QByteArray();
+    }
+
+    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) != 1 ||
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, iv.size(), nullptr) != 1 ||
+        EVP_DecryptInit_ex(ctx, nullptr, nullptr,
+                           reinterpret_cast<const unsigned char*>(key.constData()),
+                           reinterpret_cast<const unsigned char*>(iv.constData())) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
+        return QByteArray();
+    }
+
+    QByteArray plaintext(ciphertext.size(), 0);
+    int outlen = 0;
+    if (EVP_DecryptUpdate(ctx, reinterpret_cast<unsigned char*>(plaintext.data()), &outlen,
+                          reinterpret_cast<const unsigned char*>(ciphertext.constData()), ciphertext.size()) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
+        return QByteArray();
+    }
+    int totalLen = outlen;
+
+    if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, tag.size(),
+                            const_cast<void*>(reinterpret_cast<const void*>(tag.constData()))) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        secureZero(key);
+        return QByteArray();
+    }
+
+    int tmplen = 0;
+    int ret = EVP_DecryptFinal_ex(ctx, reinterpret_cast<unsigned char*>(plaintext.data()) + outlen, &tmplen);
+    EVP_CIPHER_CTX_free(ctx);
+    secureZero(key);
+
+    if (ret <= 0) {
+        secureZero(plaintext);
         return QByteArray();
     }
     totalLen += tmplen;

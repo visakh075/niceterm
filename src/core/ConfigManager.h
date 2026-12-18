@@ -3,6 +3,7 @@
 
 #include "SessionConfig.h"
 #include "WorkspaceConfig.h"
+#include "EmbeddedKeyConfig.h"
 #include <QObject>
 #include <QList>
 #include <QStringList>
@@ -60,6 +61,14 @@ public:
     bool hasWorkspace(const QString& workspaceId) const;
     QList<WorkspaceConfig> workspaces() const;
 
+    // Embedded Key Vault (persisted only when session file is encrypted)
+    void addOrUpdateEmbeddedKey(const EmbeddedKeyConfig& key);
+    void removeEmbeddedKey(const QString& keyId);
+    EmbeddedKeyConfig getEmbeddedKey(const QString& keyId) const;
+    bool hasEmbeddedKey(const QString& keyId) const;
+    QList<EmbeddedKeyConfig> embeddedKeys() const;
+    void scrubAllKeySecrets();
+
 signals:
     void sessionAdded(const SessionConfig& session);
     void sessionUpdated(const SessionConfig& session);
@@ -68,6 +77,7 @@ signals:
     void folderRemoved(const QString& folderPath);
     void folderRenamed(const QString& oldFolderPath, const QString& newFolderPath);
     void workspacesChanged();
+    void embeddedKeysChanged();
     void configLoaded();
 
 private:
@@ -75,6 +85,7 @@ private:
     QList<SessionConfig> m_sessions;
     QStringList m_folders;
     QList<WorkspaceConfig> m_workspaces;
+    QList<EmbeddedKeyConfig> m_keys;
     QString m_currentFilePath;
     QString m_filePassphrase;
     bool m_isLocked = false;

@@ -48,6 +48,7 @@ private slots:
     void onOpenSessionFileTriggered();
     void onSaveSessionFileAsTriggered();
     void onSessionSecurityTriggered();
+    void onEmbeddedKeyVaultTriggered();
     void onSaveWorkspaceTriggered();
     void onSaveWorkspaceAsTriggered();
     void onOpenWorkspaceTriggered();

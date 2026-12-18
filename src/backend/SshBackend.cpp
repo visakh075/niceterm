@@ -36,16 +36,31 @@ void SshBackend::connectSession(const SessionConfig& config) {
     QStringList args;
     args << "-tt"; // Force pseudo-terminal allocation
 
-    // Custom SSH config file (-F)
-    if (!m_config.customConfigFile.isEmpty()) {
-        args << "-F" << m_config.customConfigFile;
-    }
-
-    // Proxy configuration (ProxyJump -J, or ProxyCommand -o ProxyCommand=...)
+    // Proxy configuration (ProxyJump -J resolved from NiceTerm sessions first, or ProxyCommand)
     if (m_config.proxyType == "ProxyJump" && !m_config.proxyJump.isEmpty()) {
-        args << "-J" << m_config.proxyJump;
-    } else if (m_config.proxyType == "ProxyCommand" && !m_config.proxyCommand.isEmpty()) {
-        args << "-o" << QString("ProxyCommand=%1").arg(m_config.proxyCommand);
+        if (!m_proxyJumpResolver) {
+            m_proxyJumpResolver = new ProxyJumpResolver(this);
+        }
+        QString pjErr;
+        if (!m_proxyJumpResolver->resolve(m_config, ConfigManager::instance().sessions(),
+                                          ConfigManager::instance().filePassphrase(), &pjErr)) {
+            emit errorOccurred(pjErr.isEmpty() ? "Failed to resolve ProxyJump session." : pjErr);
+            return;
+        }
+        if (m_proxyJumpResolver->hasTempConfig()) {
+            args << "-F" << m_proxyJumpResolver->tempConfigPath();
+        } else if (!m_config.customConfigFile.isEmpty()) {
+            args << "-F" << m_config.customConfigFile;
+        }
+        args << "-J" << m_proxyJumpResolver->resolvedJumpArg();
+    } else {
+        if (m_proxyJumpResolver) m_proxyJumpResolver->cleanup();
+        if (!m_config.customConfigFile.isEmpty()) {
+            args << "-F" << m_config.customConfigFile;
+        }
+        if (m_config.proxyType == "ProxyCommand" && !m_config.proxyCommand.isEmpty()) {
+            args << "-o" << QString("ProxyCommand=%1").arg(m_config.proxyCommand);
+        }
     }
 
     // Agent Forwarding (-A)
@@ -98,10 +113,30 @@ void SshBackend::connectSession(const SessionConfig& config) {
         }
     }
 
-    if (m_config.port > 0 && m_config.port != 22) {
+    if (m_config.port > 0) {
         args << "-p" << QString::number(m_config.port);
     }
-    if (!m_config.keyPath.isEmpty()) {
+
+    QString effectiveKeyPassphrase;
+    if (!m_config.embeddedKeyId.isEmpty()) {
+        EmbeddedKeyConfig embKey = ConfigManager::instance().getEmbeddedKey(m_config.embeddedKeyId);
+        if (!embKey.isValid()) {
+            emit errorOccurred("Embedded SSH key not found in vault. Please unlock the encrypted session file or select a valid key.");
+            return;
+        }
+        if (!m_keyMaterializer) {
+            m_keyMaterializer = new EmbeddedKeyMaterializer(this);
+        }
+        QString matErr;
+        if (!m_keyMaterializer->materialize(embKey, ConfigManager::instance().filePassphrase(), &matErr)) {
+            emit errorOccurred(matErr.isEmpty() ? "Failed to materialize embedded SSH key." : matErr);
+            return;
+        }
+        args << "-i" << m_keyMaterializer->tempKeyPath();
+        args << "-o" << "IdentitiesOnly=yes";
+        effectiveKeyPassphrase = embKey.keyPassphrase;
+        embKey.scrubSecrets();
+    } else if (!m_config.keyPath.isEmpty()) {
         args << "-i" << m_config.keyPath;
     }
 
@@ -158,6 +193,15 @@ void SshBackend::connectSession(const SessionConfig& config) {
         proxyInfo = QString(" [via ProxyCommand]");
     }
 
+    qInfo().noquote() << QString("[SshBackend] Connecting '%1' (%2) | ProxyJump=%3 | Command: %4 %5")
+                             .arg(m_config.name,
+                                  target,
+                                  m_proxyJumpResolver && !m_proxyJumpResolver->resolvedJumpArg().isEmpty()
+                                      ? m_proxyJumpResolver->resolvedJumpArg()
+                                      : QString("(none)"),
+                                  sshExe,
+                                  args.join(' '));
+
     QString cmdInfo;
     if (!m_config.initialCommand.trimmed().isEmpty()) {
         cmdInfo = QString(" [Command: %1]").arg(m_config.initialCommand.trimmed());
@@ -193,7 +237,7 @@ void SshBackend::connectSession(const SessionConfig& config) {
     }
 
     // Force SSH_ASKPASS when saved password or 2FA secret is available
-    bool hasSavedCredentials = !m_config.password.isEmpty() || !m_config.totpSecret.isEmpty();
+    bool hasSavedCredentials = !m_config.password.isEmpty() || !m_config.totpSecret.isEmpty() || !effectiveKeyPassphrase.isEmpty();
     if (hasSavedCredentials) {
         env.insert("SSH_ASKPASS_REQUIRE", "force");
     }
@@ -206,6 +250,10 @@ void SshBackend::connectSession(const SessionConfig& config) {
     if (!m_config.password.isEmpty()) {
         env.insert("NICETERM_SSH_PASSWORD", m_config.password);
     }
+    if (!effectiveKeyPassphrase.isEmpty()) {
+        env.insert("NICETERM_KEY_PASSPHRASE", effectiveKeyPassphrase);
+    }
+    CryptoHelper::secureZero(effectiveKeyPassphrase);
     if (!env.contains("TERM") || env.value("TERM").isEmpty()) {
         env.insert("TERM", "xterm-256color");
     }
@@ -227,6 +275,8 @@ void SshBackend::connectSession(const SessionConfig& config) {
     m_pty->setProcessEnvironment(env);
 
     if (!m_pty->start(sshExe, args, m_rows, m_cols)) {
+        if (m_keyMaterializer) m_keyMaterializer->cleanup();
+        if (m_proxyJumpResolver) m_proxyJumpResolver->cleanup();
         emit errorOccurred("Failed to launch SSH client (" + sshExe + ")");
         return;
     }
@@ -241,6 +291,12 @@ void SshBackend::connectSession(const SessionConfig& config) {
 void SshBackend::disconnectSession() {
     if (m_pty && m_pty->isRunning()) {
         m_pty->terminate();
+    }
+    if (m_keyMaterializer) {
+        m_keyMaterializer->cleanup();
+    }
+    if (m_proxyJumpResolver) {
+        m_proxyJumpResolver->cleanup();
     }
     if (m_connected) {
         m_connected = false;
@@ -312,6 +368,12 @@ void SshBackend::checkAuthPrompt(const QString& text) {
 
 void SshBackend::onPtyFinished(int exitCode) {
     m_connected = false;
+    if (m_keyMaterializer) {
+        m_keyMaterializer->cleanup();
+    }
+    if (m_proxyJumpResolver) {
+        m_proxyJumpResolver->cleanup();
+    }
     emit disconnected(QString("SSH process exited (code %1)").arg(exitCode));
 }
 

@@ -8,6 +8,7 @@
 #include "SftpBrowserDialog.h"
 #include "SshConfigImportDialog.h"
 #include "WelcomeWidget.h"
+#include "KeyVaultDialog.h"
 #include "../core/ConfigManager.h"
 #include "../core/AppConfig.h"
 #include "../backend/LocalBackend.h"
@@ -150,6 +151,7 @@ void MainWindow::setupMenuBar() {
     m_openSessionFileAct = fileMenu->addAction(IconHelper::folderIcon(), "&Open Session File...", this, &MainWindow::onOpenSessionFileTriggered, QKeySequence::Open);
     m_saveSessionFileAsAct = fileMenu->addAction(IconHelper::editIcon(), "&Save Session File As...", this, &MainWindow::onSaveSessionFileAsTriggered, QKeySequence::SaveAs);
     m_sessionSecurityAct = fileMenu->addAction(IconHelper::sshIcon(), "Session File &Security / Password...", this, &MainWindow::onSessionSecurityTriggered);
+    fileMenu->addAction(IconHelper::sshIcon(), "Embedded Key &Vault...", this, &MainWindow::onEmbeddedKeyVaultTriggered);
     fileMenu->addSeparator();
 
     auto wsMenu = fileMenu->addMenu(IconHelper::layoutIcon(), "&Workspace");
@@ -342,11 +344,17 @@ void MainWindow::setupMenuBar() {
             }
         }
     }, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S));
+    toolsMenu->addAction(IconHelper::logIcon(), "Application &Logs", this, [this]() {
+        m_tabManager->showAppLogTab();
+    });
 
     // Help Menu
     auto helpMenu = menuBar->addMenu("&Help");
     helpMenu->addAction(IconHelper::appIcon(), "&Welcome Screen", this, [this]() {
         m_tabManager->showWelcomeTab();
+    });
+    helpMenu->addAction(IconHelper::logIcon(), "Application &Logs", this, [this]() {
+        m_tabManager->showAppLogTab();
     });
     helpMenu->addAction("&About NiceTerm...", this, &MainWindow::onAboutTriggered);
 }
@@ -990,6 +998,11 @@ void MainWindow::onSessionSecurityTriggered() {
     }
 }
 
+void MainWindow::onEmbeddedKeyVaultTriggered() {
+    KeyVaultDialog dlg(this);
+    dlg.exec();
+}
+
 void MainWindow::onSaveWorkspaceTriggered() {
     if (!m_tabManager) return;
 
@@ -1058,6 +1071,7 @@ void MainWindow::onOpenWorkspaceTriggered() {
 
     QDialog dlg(this);
     dlg.setWindowTitle("Open Workspace");
+    dlg.setSizeGripEnabled(true);
     dlg.resize(440, 320);
 
     auto layout = new QVBoxLayout(&dlg);

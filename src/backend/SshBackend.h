@@ -3,6 +3,8 @@
 
 #include "ITerminalBackend.h"
 #include "PtyProcess.h"
+#include "../core/EmbeddedKeyMaterializer.h"
+#include "../core/ProxyJumpResolver.h"
 #include <QElapsedTimer>
 
 namespace NiceTerm {
@@ -32,6 +34,8 @@ private:
     void checkAuthPrompt(const QString& text);
 
     PtyProcess* m_pty = nullptr;
+    EmbeddedKeyMaterializer* m_keyMaterializer = nullptr;
+    ProxyJumpResolver* m_proxyJumpResolver = nullptr;
     SessionConfig m_config;
     bool m_connected = false;
     int m_rows = 24;

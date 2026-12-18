@@ -14,6 +14,8 @@ SshConfigImportDialog::SshConfigImportDialog(const QString& configFilePath, QWid
     : QDialog(parent), m_configFilePath(configFilePath)
 {
     setWindowTitle("Import OpenSSH Configurations");
+    setSizeGripEnabled(true);
+    setMinimumSize(540, 360);
     resize(760, 500);
 
     m_entries = SshConfigParser::parseFile(m_configFilePath);
