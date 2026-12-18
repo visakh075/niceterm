@@ -59,6 +59,7 @@ signals:
     void openSftpRequested(const SessionConfig& config = SessionConfig());
     void importSshConfigRequested();
     void openWorkspaceRequested(const QString& workspaceId);
+    void workspaceModified();
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -74,7 +75,9 @@ private slots:
 
 private:
     void setupUi();
+    void markWorkspaceModified();
     QToolButton* m_newTabBtn = nullptr;
+    bool m_restoringWorkspace = false;
 };
 
 } // namespace NiceTerm

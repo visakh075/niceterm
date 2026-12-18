@@ -37,6 +37,9 @@ void TabManager::setupUi() {
 
     connect(this, &QTabWidget::tabCloseRequested, this, &TabManager::onTabCloseRequested);
     connect(this, &QTabWidget::currentChanged, this, &TabManager::onCurrentTabChanged);
+    connect(tabBar(), &QTabBar::tabMoved, this, [this](int, int) {
+        markWorkspaceModified();
+    });
 
     auto tb = qobject_cast<NiceTabBar*>(tabBar());
     if (tb) {
@@ -261,6 +264,7 @@ TilingContainer* TabManager::createTab(const QString& title) {
     auto container = new TilingContainer(this);
     int idx = addTab(container, title);
     setCurrentIndex(idx);
+    markWorkspaceModified();
 
     // Dedicated custom close button on tab
     auto closeBtn = new QToolButton(tabBar());
@@ -303,6 +307,7 @@ TilingContainer* TabManager::createTab(const QString& title) {
         if (i >= 0) {
             updateTabHeader(i);
         }
+        markWorkspaceModified();
     });
 
     connect(container, &TilingContainer::detachPaneRequested, this, [this](TerminalPane* pane) {
@@ -463,6 +468,7 @@ void TabManager::renameTab(int index, const QString& newTitle) {
             setTabText(index, QString("SFTP: %1").arg(sftp->config().name));
         }
     }
+    markWorkspaceModified();
 }
 
 void TabManager::promptRenameTab(int index) {
@@ -631,6 +637,7 @@ void TabManager::onTabCloseRequested(int index) {
     if (count() == 0) {
         showWelcomeTab();
     }
+    markWorkspaceModified();
 }
 
 void TabManager::onCurrentTabChanged(int index) {
@@ -737,7 +744,14 @@ WorkspaceConfig TabManager::exportWorkspace(const QString& name) const {
     return ws;
 }
 
+void TabManager::markWorkspaceModified() {
+    if (!m_restoringWorkspace) {
+        emit workspaceModified();
+    }
+}
+
 void TabManager::restoreWorkspace(const WorkspaceConfig& workspace) {
+    m_restoringWorkspace = true;
     // Close all existing tabs cleanly
     bool prevBlocked = signalsBlocked();
     blockSignals(true);
@@ -872,6 +886,7 @@ void TabManager::restoreWorkspace(const WorkspaceConfig& workspace) {
     int targetTab = qBound(0, workspace.activeTabIndex, count() - 1);
     setCurrentIndex(targetTab);
     onCurrentTabChanged(targetTab);
+    m_restoringWorkspace = false;
 }
 
 } // namespace NiceTerm

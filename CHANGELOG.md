@@ -2,6 +2,12 @@
 
 All notable changes to NiceTerm are documented in this file.
 
+## [2.1.1] - 2026-12-18
+
+### Added
+- **Workspace Dirty Indicator**:
+  - Tracks workspace layout/tab modifications (`TabManager::workspaceModified()`) and displays `[Workspace: <name>*]` in the main window title until saved.
+
 ## [2.1.0] - 2026-12-18
 
 ### Added

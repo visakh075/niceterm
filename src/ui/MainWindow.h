@@ -96,6 +96,7 @@ private:
     QLabel* m_statusDimensionsLabel = nullptr;
     QLabel* m_statusLoggingLabel = nullptr;
     QString m_activeWorkspaceId;
+    bool m_workspaceDirty = false;
 };
 
 } // namespace NiceTerm

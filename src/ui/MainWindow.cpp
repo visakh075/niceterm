@@ -82,8 +82,16 @@ void MainWindow::setupUi() {
         if (!ws.id.isEmpty()) {
             m_tabManager->restoreWorkspace(ws);
             m_activeWorkspaceId = ws.id;
+            m_workspaceDirty = false;
             updateWindowTitle();
             statusBar()->showMessage(QString("Workspace '%1' opened.").arg(ws.name), 4000);
+        }
+    });
+    connect(m_tabManager, &TabManager::workspaceModified, this, [this]() {
+        if (!m_activeWorkspaceId.isEmpty() && !m_workspaceDirty &&
+            ConfigManager::instance().hasWorkspace(m_activeWorkspaceId)) {
+            m_workspaceDirty = true;
+            updateWindowTitle();
         }
     });
 
@@ -173,6 +181,7 @@ void MainWindow::setupMenuBar() {
                         if (!target.tabs.isEmpty() && m_tabManager) {
                             m_tabManager->restoreWorkspace(target);
                             m_activeWorkspaceId = target.id;
+                            m_workspaceDirty = false;
                             updateWindowTitle();
                             statusBar()->showMessage(QString("Workspace '%1' opened.").arg(target.name), 4000);
                         }
@@ -864,7 +873,8 @@ void MainWindow::updateWindowTitle() {
     QString lockStatus = ConfigManager::instance().isFileLocked() ? " [Locked]" : "";
     QString wsSuffix;
     if (!m_activeWorkspaceId.isEmpty() && ConfigManager::instance().hasWorkspace(m_activeWorkspaceId)) {
-        wsSuffix = QString(" [Workspace: %1]").arg(ConfigManager::instance().getWorkspace(m_activeWorkspaceId).name);
+        QString dirtyStar = m_workspaceDirty ? "*" : "";
+        wsSuffix = QString(" [Workspace: %1%2]").arg(ConfigManager::instance().getWorkspace(m_activeWorkspaceId).name, dirtyStar);
     }
     setWindowTitle(QString("NiceTerm — %1%2%3").arg(fi.fileName(), lockStatus, wsSuffix));
 }
@@ -1053,6 +1063,8 @@ void MainWindow::onSaveWorkspaceTriggered() {
     ws.id = existing.id;
     ConfigManager::instance().addOrUpdateWorkspace(ws);
     if (ConfigManager::instance().save()) {
+        m_workspaceDirty = false;
+        updateWindowTitle();
         statusBar()->showMessage(QString("Workspace '%1' saved (%2 tab(s), %3 pane(s)).")
             .arg(ws.name).arg(ws.tabs.size()).arg(ws.totalPaneCount()), 4000);
     }
@@ -1090,6 +1102,7 @@ void MainWindow::onSaveWorkspaceAsTriggered() {
     ConfigManager::instance().addOrUpdateWorkspace(ws);
     if (ConfigManager::instance().save()) {
         m_activeWorkspaceId = ws.id;
+        m_workspaceDirty = false;
         updateWindowTitle();
         statusBar()->showMessage(QString("Workspace '%1' saved (%2 tab(s), %3 pane(s)).")
             .arg(ws.name).arg(ws.tabs.size()).arg(ws.totalPaneCount()), 4000);
@@ -1212,6 +1225,7 @@ void MainWindow::onManageWorkspacesTriggered() {
         ConfigManager::instance().save();
         if (m_activeWorkspaceId == wsId) {
             m_activeWorkspaceId.clear();
+            m_workspaceDirty = false;
             updateWindowTitle();
         }
         reloadList();
@@ -1226,6 +1240,7 @@ void MainWindow::onManageWorkspacesTriggered() {
         if (!ws.tabs.isEmpty() && m_tabManager) {
             m_tabManager->restoreWorkspace(ws);
             m_activeWorkspaceId = ws.id;
+            m_workspaceDirty = false;
             updateWindowTitle();
             statusBar()->showMessage(QString("Workspace '%1' opened.").arg(ws.name), 4000);
         }
