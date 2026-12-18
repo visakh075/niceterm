@@ -30,6 +30,8 @@ private slots:
         s2.protocol = "Mock";
         auto tab2 = tm.createTabWithSession(s2);
         QVERIFY(tab2 != nullptr);
+        tm.renameTab(0, "My Custom Dev Tab");
+        QCOMPARE(tm.tabText(0), QString("My Custom Dev Tab"));
 
         WorkspaceConfig ws = tm.exportWorkspace("Dev Layout");
         QCOMPARE(ws.name, QString("Dev Layout"));
@@ -57,6 +59,9 @@ private slots:
         auto rTab1 = qobject_cast<TilingContainer*>(tm2.widget(0));
         QVERIFY(rTab1 != nullptr);
         QCOMPARE(rTab1->paneCount(), 2);
+        QCOMPARE(tm2.tabText(0), QString("My Custom Dev Tab"));
+        tm2.updateTabHeader(0);
+        QCOMPARE(tm2.tabText(0), QString("My Custom Dev Tab"));
         auto rTab2 = qobject_cast<TilingContainer*>(tm2.widget(1));
         QVERIFY(rTab2 != nullptr);
         QCOMPARE(rTab2->paneCount(), 1);

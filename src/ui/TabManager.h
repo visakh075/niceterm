@@ -38,6 +38,8 @@ public:
     void clubTabs(int sourceTabIndex, int targetTabIndex, DropZone zone = DropZone::Center);
     TilingContainer* detachPaneToNewTab(TerminalPane* pane, int targetIndex = -1);
     void updateTabHeader(int index);
+    void renameTab(int index, const QString& newTitle);
+    void promptRenameTab(int index);
 
     WorkspaceConfig exportWorkspace(const QString& name = QString()) const;
     void restoreWorkspace(const WorkspaceConfig& workspace);

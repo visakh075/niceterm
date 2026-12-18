@@ -71,12 +71,16 @@ struct WorkspaceNode {
 
 struct WorkspaceTab {
     QString title = "Session";
+    QString customTitle;
     int tilingMethod = 0;
     WorkspaceNode root;
 
     QJsonObject toJson(bool encryptSecrets = true) const {
         QJsonObject obj;
         obj["title"] = title;
+        if (!customTitle.isEmpty()) {
+            obj["customTitle"] = customTitle;
+        }
         obj["tilingMethod"] = tilingMethod;
         obj["root"] = root.toJson(encryptSecrets);
         return obj;
@@ -85,6 +89,7 @@ struct WorkspaceTab {
     static WorkspaceTab fromJson(const QJsonObject& obj) {
         WorkspaceTab tab;
         tab.title = obj.value("title").toString("Session");
+        tab.customTitle = obj.value("customTitle").toString();
         tab.tilingMethod = obj.value("tilingMethod").toInt(0);
         if (obj.contains("root") && obj.value("root").isObject()) {
             tab.root = WorkspaceNode::fromJson(obj.value("root").toObject());

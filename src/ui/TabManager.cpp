@@ -10,6 +10,7 @@
 #include <QToolButton>
 #include <QMenu>
 #include <QStyle>
+#include <QInputDialog>
 #include <QMimeData>
 #include <QDropEvent>
 #include <QDragEnterEvent>
@@ -43,12 +44,26 @@ void TabManager::setupUi() {
         connect(tb, &NiceTabBar::paneDropOnNewTabRequested, this, &TabManager::onPaneDropOnNewTabRequested);
     }
 
+    // Double-click tab to rename
+    connect(tabBar(), &QTabBar::tabBarDoubleClicked, this, &TabManager::promptRenameTab);
+
     // Custom context menu for tab bar
     tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(tabBar(), &QTabBar::customContextMenuRequested, this, [this](const QPoint& pos) {
         int tabIndex = tabBar()->tabAt(pos);
         if (tabIndex < 0) return;
         QMenu menu(this);
+        if (qobject_cast<TilingContainer*>(widget(tabIndex)) || qobject_cast<SftpBrowserWidget*>(widget(tabIndex))) {
+            menu.addAction(IconHelper::editIcon(), "Rename Tab...", this, [this, tabIndex]() {
+                promptRenameTab(tabIndex);
+            });
+            if (!widget(tabIndex)->property("customTabTitle").toString().isEmpty()) {
+                menu.addAction("Reset Tab Name", this, [this, tabIndex]() {
+                    renameTab(tabIndex, QString());
+                });
+            }
+            menu.addSeparator();
+        }
         menu.addAction(IconHelper::closeIcon(), "Close Tab", this, [this, tabIndex]() {
             onTabCloseRequested(tabIndex);
         });
@@ -428,16 +443,62 @@ TilingContainer* TabManager::detachPaneToNewTab(TerminalPane* pane, int targetIn
     return newContainer;
 }
 
+void TabManager::renameTab(int index, const QString& newTitle) {
+    if (index < 0 || index >= count()) return;
+    QWidget* w = widget(index);
+    if (!w) return;
+
+    QString trimmed = newTitle.trimmed();
+    w->setProperty("customTabTitle", trimmed);
+
+    if (qobject_cast<TilingContainer*>(w)) {
+        updateTabHeader(index);
+    } else if (auto sftp = qobject_cast<SftpBrowserWidget*>(w)) {
+        if (!trimmed.isEmpty()) {
+            setTabText(index, trimmed);
+        } else {
+            setTabText(index, QString("SFTP: %1").arg(sftp->config().name));
+        }
+    }
+}
+
+void TabManager::promptRenameTab(int index) {
+    if (index < 0 || index >= count()) return;
+    QWidget* w = widget(index);
+    if (!qobject_cast<TilingContainer*>(w) && !qobject_cast<SftpBrowserWidget*>(w)) return;
+
+    QString current = w->property("customTabTitle").toString();
+    if (current.isEmpty()) {
+        current = tabText(index);
+        if (current.startsWith("● ")) {
+            current = current.mid(2);
+        }
+    }
+
+    bool ok = false;
+    QString newTitle = QInputDialog::getText(
+        this,
+        "Rename Tab",
+        "Tab name (leave empty to reset):",
+        QLineEdit::Normal,
+        current,
+        &ok);
+    if (ok) {
+        renameTab(index, newTitle);
+    }
+}
+
 void TabManager::updateTabHeader(int index) {
     if (index < 0 || index >= count()) return;
     auto container = qobject_cast<TilingContainer*>(widget(index));
     if (!container || container->panes().isEmpty()) return;
 
     const auto& panes = container->panes();
+    QString customTitle = container->property("customTabTitle").toString().trimmed();
     QString title;
     if (panes.size() == 1) {
         auto pane = panes.first();
-        title = pane->config().name;
+        title = customTitle.isEmpty() ? pane->config().name : customTitle;
         QString proto = pane->config().protocol.trimmed().toUpper();
         QIcon tabIcon = (proto == "SSH") ? IconHelper::sshIcon() :
                         (proto == "SERIAL") ? IconHelper::serialIcon() :
@@ -445,7 +506,9 @@ void TabManager::updateTabHeader(int index) {
         setTabIcon(index, tabIcon);
     } else {
         auto active = container->activePane() ? container->activePane() : panes.first();
-        title = QString("%1 (+%2)").arg(active->config().name).arg(panes.size() - 1);
+        title = customTitle.isEmpty()
+            ? QString("%1 (+%2)").arg(active->config().name).arg(panes.size() - 1)
+            : customTitle;
         setTabIcon(index, IconHelper::splitVerticalIcon());
     }
 
@@ -657,7 +720,12 @@ WorkspaceConfig TabManager::exportWorkspace(const QString& name) const {
             ws.activeTabIndex = currentContainerIdx;
         }
         WorkspaceTab tab;
-        tab.title = tabText(i);
+        QString rawTitle = tabText(i);
+        if (rawTitle.startsWith("● ")) {
+            rawTitle = rawTitle.mid(2);
+        }
+        tab.title = rawTitle;
+        tab.customTitle = container->property("customTabTitle").toString().trimmed();
         tab.tilingMethod = static_cast<int>(container->currentTilingMethod());
         tab.root = container->exportLayout();
         ws.tabs.append(tab);
@@ -686,11 +754,16 @@ void TabManager::restoreWorkspace(const WorkspaceConfig& workspace) {
 
     for (const auto& tab : workspace.tabs) {
         auto container = createTab(tab.title);
+        if (!tab.customTitle.isEmpty()) {
+            container->setProperty("customTabTitle", tab.customTitle);
+        }
         container->restoreLayout(tab.root);
         int idx = indexOf(container);
         if (idx >= 0) {
             updateTabHeader(idx);
-            if (!tab.title.isEmpty()) {
+            if (!tab.customTitle.isEmpty()) {
+                setTabText(idx, container->isTabLoggingActive() ? ("● " + tab.customTitle) : tab.customTitle);
+            } else if (!tab.title.isEmpty()) {
                 setTabText(idx, tab.title);
             }
             if (container->paneCount() == 1 && container->panes().first()->isSftpPane()) {

@@ -51,7 +51,7 @@ private slots:
     void onEmbeddedKeyVaultTriggered();
     void onSaveWorkspaceTriggered();
     void onSaveWorkspaceAsTriggered();
-    void onOpenWorkspaceTriggered();
+    void onManageWorkspacesTriggered();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
