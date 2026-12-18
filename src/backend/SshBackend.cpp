@@ -402,10 +402,12 @@ void SshBackend::onPtyFinished(int exitCode) {
     if (m_proxyJumpResolver) {
         m_proxyJumpResolver->cleanup();
     }
+    qInfo().noquote() << QString("[SshBackend] Disconnected '%1' (exit code %2)").arg(m_config.name).arg(exitCode);
     emit disconnected(QString("SSH process exited (code %1)").arg(exitCode));
 }
 
 void SshBackend::onPtyError(const QString& error) {
+    qWarning().noquote() << QString("[SshBackend] Error on '%1': %2").arg(m_config.name, error);
     emit errorOccurred("SSH Process Error: " + error);
 }
 

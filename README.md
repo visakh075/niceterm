@@ -23,6 +23,7 @@ It focuses on SSH and Serial connectivity with an advanced **Tabs & Tiling Panes
    - **Embedded SSH Key Vault (`File -> Embedded Key Vault...`)**: Store SSH keys encrypted (`scrypt` + `AES-256-GCM`) inside `sessions_enc.json` for portable use, with `0600` `tmpfs` materialization and automatic key passphrase handling.
    - **Session-Aware ProxyJump & Diagnostics**: Resolve `ProxyJump` hops directly from saved NiceTerm sessions and inspect live SSH/ProxyJump commands in **Tools -> Application Logs**.
    - **Live Port Manager (`ControlMaster`)**: Add or cancel `-L`, `-R`, and `-D` port forwards on an active SSH pane from the pane header bar without reconnecting.
+   - **Multi-line Local Startup Commands**: Configure multi-line startup commands for Local shell sessions in **Local Shell Settings** (`Startup Commands`).
 
 2. **Session Navigator**:
    - Sidebar tree view with recursive folders and session configurations.
@@ -78,9 +79,10 @@ It focuses on SSH and Serial connectivity with an advanced **Tabs & Tiling Panes
 ## Building and Running
 
 ### Prerequisites
-- CMake 3.16+
+- CMake 3.23+
 - C++17 compatible compiler (GCC, Clang, or MSVC)
-- Qt 5 (Core, Gui, Widgets, Network, Test) or Qt 6
+- Qt 6 (Core, Gui, Widgets, Network, Svg, SerialPort, Test)
+- OpenSSL (`libssl-dev` / OpenSSL 3.x)
 
 ### Linux Build
 ```bash
@@ -89,9 +91,18 @@ cmake --build build -j$(nproc)
 ./build/niceterm
 ```
 
-### Windows Build (MSVC or MinGW)
+### Release & Docker Build (`qt-buildkit`)
+```bash
+# Build, test, and package Linux release (and standalone niceterm-cli)
+./scripts/release.sh --linux-only
+
+# Build, test, and package both Linux and Windows releases
+./scripts/release.sh
+```
+
+### Windows Build (Qt 6 / MinGW or MSVC)
 ```cmd
-cmake -B build -DCMAKE_PREFIX_PATH="C:/Qt/5.15.2/msvc2019_64"
+cmake -B build -DCMAKE_PREFIX_PATH="C:/Qt/6.8.2/msvc2022_64"
 cmake --build build --config Release
 .\build\Release\niceterm.exe
 ```

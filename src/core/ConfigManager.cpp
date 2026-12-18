@@ -163,6 +163,12 @@ bool ConfigManager::load(const QString& filePath, const QString& passphrase) {
         }
     }
 
+    qInfo().noquote() << QString("[ConfigManager] Loaded %1 (%2, %3 sessions, %4 workspaces, %5 keys)")
+                             .arg(targetPath,
+                                  isEncrypted ? "encrypted" : "plain")
+                             .arg(m_sessions.size())
+                             .arg(m_workspaces.size())
+                             .arg(m_keys.size());
     emit configLoaded();
     return true;
 }

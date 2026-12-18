@@ -43,10 +43,15 @@ bool SessionLogger::startLogging(const QString& filePath, LogMode mode, bool app
     }
 
     if (!sink->file->open(flags)) {
-        emit loggingError(QString("Failed to open log file (%1): %2").arg(filePath, sink->file->errorString()));
+        QString err = QString("Failed to open log file (%1): %2").arg(filePath, sink->file->errorString());
+        qWarning().noquote() << "[SessionLogger]" << err;
+        emit loggingError(err);
         return false;
     }
 
+    QString modeStr = (mode == LogMode::Raw) ? "Raw" : (mode == LogMode::Timestamped ? "Timestamped" : "Plain");
+    qInfo().noquote() << QString("[SessionLogger] Started logging (%1, mode=%2, append=%3) -> %4")
+                             .arg(id, modeStr, append ? "true" : "false", filePath);
     m_sinks.insert(id, sink);
     emit loggingStarted(filePath);
     return true;
@@ -69,6 +74,10 @@ void SessionLogger::stopLogging(const QString& sinkId) {
                 }
                 sink->file->flush();
                 sink->file->close();
+                qInfo().noquote() << QString("[SessionLogger] Stopped logging (%1, %2 bytes) -> %3")
+                                         .arg(sink->sinkId)
+                                         .arg(sink->bytesWritten)
+                                         .arg(sink->filePath);
             }
         }
         m_sinks.clear();
@@ -85,6 +94,10 @@ void SessionLogger::stopLogging(const QString& sinkId) {
             }
             sink->file->flush();
             sink->file->close();
+            qInfo().noquote() << QString("[SessionLogger] Stopped logging (%1, %2 bytes) -> %3")
+                                     .arg(sink->sinkId)
+                                     .arg(sink->bytesWritten)
+                                     .arg(sink->filePath);
         }
         if (m_sinks.isEmpty()) {
             emit loggingStopped();
@@ -97,9 +110,12 @@ void SessionLogger::pauseLogging(const QString& sinkId) {
         for (auto& sink : m_sinks) {
             if (sink) sink->isPaused = true;
         }
+        qInfo().noquote() << "[SessionLogger] Paused all logging sinks";
         emit loggingPaused(true);
     } else if (m_sinks.contains(sinkId)) {
         m_sinks[sinkId]->isPaused = true;
+        qInfo().noquote() << QString("[SessionLogger] Paused logging (%1) -> %2")
+                                 .arg(sinkId, m_sinks[sinkId]->filePath);
         emit loggingPaused(true);
     }
 }
@@ -109,9 +125,12 @@ void SessionLogger::resumeLogging(const QString& sinkId) {
         for (auto& sink : m_sinks) {
             if (sink) sink->isPaused = false;
         }
+        qInfo().noquote() << "[SessionLogger] Resumed all logging sinks";
         emit loggingPaused(false);
     } else if (m_sinks.contains(sinkId)) {
         m_sinks[sinkId]->isPaused = false;
+        qInfo().noquote() << QString("[SessionLogger] Resumed logging (%1) -> %2")
+                                 .arg(sinkId, m_sinks[sinkId]->filePath);
         emit loggingPaused(false);
     }
 }

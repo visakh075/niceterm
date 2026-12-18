@@ -62,6 +62,7 @@ void SerialBackend::connectSession(const SessionConfig& config) {
 
     if (!m_serialPort->open(QIODevice::ReadWrite)) {
         QString errStr = m_serialPort->errorString();
+        qWarning().noquote() << QString("[SerialBackend] Failed to open %1: %2").arg(port, errStr);
         emit errorOccurred(QString("Failed to open serial port %1: %2").arg(port, errStr));
         emit disconnected(QString("Port %1 open failed: %2").arg(port, errStr));
         return;
@@ -99,6 +100,7 @@ void SerialBackend::connectSession(const SessionConfig& config) {
         .arg(parityChar)
         .arg(m_config.stopBits.startsWith("2") ? "2" : m_config.stopBits.startsWith("1.5") ? "1.5" : "1");
 
+    qInfo().noquote() << QString("[SerialBackend] Connected '%1' on %2 (%3 baud)").arg(m_config.name, port).arg(m_config.baudRate > 0 ? m_config.baudRate : 115200);
     emit dataReceived(connMsg.toUtf8());
     emit connected();
 }
@@ -114,6 +116,7 @@ void SerialBackend::disconnectSession() {
 
     if (m_connected) {
         m_connected = false;
+        qInfo().noquote() << QString("[SerialBackend] Closed '%1' (%2)").arg(m_config.name, m_config.portName);
         emit disconnected("Serial port closed.");
     }
 }

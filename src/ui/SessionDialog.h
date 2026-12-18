@@ -98,6 +98,7 @@ private:
     QComboBox* m_localShellCombo = nullptr;
     QLineEdit* m_localArgsEdit = nullptr;
     QLineEdit* m_localWorkDirEdit = nullptr;
+    QPlainTextEdit* m_localInitCmdEdit = nullptr;
 
     // Advanced SSH
     QLineEdit* m_customConfigFileEdit = nullptr;

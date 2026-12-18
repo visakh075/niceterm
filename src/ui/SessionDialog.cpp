@@ -313,9 +313,14 @@ void SessionDialog::setupUi() {
     workDirLayout->addWidget(m_localWorkDirEdit);
     workDirLayout->addWidget(workDirBrowseBtn);
 
+    m_localInitCmdEdit = new QPlainTextEdit(m_config.initialCommand, m_localGroup);
+    m_localInitCmdEdit->setPlaceholderText("Optional multi-line commands to run after shell starts (one per line)");
+    m_localInitCmdEdit->setFixedHeight(78);
+
     localForm->addRow("Shell Binary:", m_localShellCombo);
     localForm->addRow("Shell Arguments:", m_localArgsEdit);
     localForm->addRow("Working Directory:", workDirLayout);
+    localForm->addRow("Startup Commands:", m_localInitCmdEdit);
 
     connLayout->addWidget(m_localGroup);
 
@@ -632,7 +637,11 @@ SessionConfig SessionDialog::sessionConfig() const {
     cfg.username = m_userEdit->text().trimmed();
     cfg.authType = m_authCombo->currentText();
     cfg.password = m_passwordEdit ? m_passwordEdit->text() : "";
-    cfg.initialCommand = m_initialCommandEdit ? m_initialCommandEdit->text().trimmed() : "";
+    if (cfg.protocol == "Local") {
+        cfg.initialCommand = m_localInitCmdEdit ? m_localInitCmdEdit->toPlainText().trimmed() : "";
+    } else {
+        cfg.initialCommand = m_initialCommandEdit ? m_initialCommandEdit->text().trimmed() : "";
+    }
     cfg.keyPath = m_keyPathEdit->text().trimmed();
     cfg.embeddedKeyId = m_embeddedKeyCombo ? m_embeddedKeyCombo->currentData().toString() : QString();
 
@@ -906,6 +915,9 @@ void SessionDialog::populateFromConfig(const SessionConfig& cfg) {
     }
     if (m_localWorkDirEdit) {
         m_localWorkDirEdit->setText(cfg.workingDirectory.isEmpty() ? QDir::homePath() : cfg.workingDirectory);
+    }
+    if (m_localInitCmdEdit) {
+        m_localInitCmdEdit->setPlainText(cfg.initialCommand);
     }
 
     // Appearance

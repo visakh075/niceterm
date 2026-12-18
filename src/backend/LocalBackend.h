@@ -28,9 +28,12 @@ private slots:
     void onPtyError(const QString& error);
 
 private:
+    void sendInitialCommandIfPending();
+
     SessionConfig m_config;
     PtyProcess* m_pty = nullptr;
     bool m_connected = false;
+    bool m_initialCommandSent = false;
     int m_rows = 24;
     int m_cols = 80;
     QString m_actualShell;

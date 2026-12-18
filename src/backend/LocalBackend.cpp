@@ -3,6 +3,8 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcessEnvironment>
+#include <QProcess>
+#include <QTimer>
 #include <QDebug>
 
 namespace NiceTerm {
@@ -23,6 +25,7 @@ void LocalBackend::connectSession(const SessionConfig& config) {
     }
 
     m_pty = new PtyProcess(this);
+    m_initialCommandSent = false;
     connect(m_pty, &PtyProcess::readyRead, this, &LocalBackend::onPtyReadyRead);
     connect(m_pty, &PtyProcess::finished, this, &LocalBackend::onPtyFinished);
     connect(m_pty, &PtyProcess::errorOccurred, this, &LocalBackend::onPtyError);
@@ -35,11 +38,7 @@ void LocalBackend::connectSession(const SessionConfig& config) {
 
     QStringList args;
     if (!m_config.localShellArgs.trimmed().isEmpty()) {
-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-        args = m_config.localShellArgs.split(' ', Qt::SkipEmptyParts);
-#else
-        args = m_config.localShellArgs.split(' ', QString::SkipEmptyParts);
-#endif
+        args = QProcess::splitCommand(m_config.localShellArgs);
     } else {
 #ifndef Q_OS_WIN
         if (shell.endsWith("bash") || shell.endsWith("zsh")) {
@@ -62,13 +61,18 @@ void LocalBackend::connectSession(const SessionConfig& config) {
     m_pty->setWorkingDirectory(workDir);
 
     if (!m_pty->start(shell, args, m_rows, m_cols)) {
+        qWarning().noquote() << QString("[LocalBackend] Failed to launch '%1' in %2").arg(shell, workDir);
         emit errorOccurred(QString("Failed to launch local shell '%1'").arg(shell));
         emit disconnected(QString("Shell launch failed: %1").arg(shell));
         return;
     }
 
     m_connected = true;
+    qInfo().noquote() << QString("[LocalBackend] Started '%1' in %2").arg(shell, workDir);
     emit connected();
+    if (!m_config.initialCommand.trimmed().isEmpty()) {
+        QTimer::singleShot(400, this, &LocalBackend::sendInitialCommandIfPending);
+    }
 }
 
 void LocalBackend::disconnectSession() {
@@ -82,6 +86,7 @@ void LocalBackend::disconnectSession() {
 
     if (m_connected) {
         m_connected = false;
+        qInfo().noquote() << QString("[LocalBackend] Disconnected '%1'").arg(m_config.name);
         emit disconnected("Local session ended.");
     }
 }
@@ -150,9 +155,29 @@ QStringList LocalBackend::availableShells() {
     return shells;
 }
 
+void LocalBackend::sendInitialCommandIfPending() {
+    if (m_initialCommandSent || !m_connected || !m_pty || !m_pty->isRunning()) {
+        return;
+    }
+    QString cmd = m_config.initialCommand;
+    cmd.replace("\r\n", "\n");
+    if (cmd.trimmed().isEmpty()) {
+        m_initialCommandSent = true;
+        return;
+    }
+    if (!cmd.endsWith('\n')) {
+        cmd.append('\n');
+    }
+    m_initialCommandSent = true;
+    m_pty->write(cmd.toUtf8());
+}
+
 void LocalBackend::onPtyReadyRead(const QByteArray& data) {
     if (!data.isEmpty()) {
         emit dataReceived(data);
+        if (!m_initialCommandSent && !m_config.initialCommand.trimmed().isEmpty()) {
+            QTimer::singleShot(50, this, &LocalBackend::sendInitialCommandIfPending);
+        }
     }
 }
 

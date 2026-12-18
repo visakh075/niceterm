@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.23)
-project(niceterm VERSION 1.2.0 LANGUAGES CXX)
+project(niceterm VERSION 2.2.0 LANGUAGES CXX)
 
 # Include qt-buildkit modules
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/buildkit/cmake")

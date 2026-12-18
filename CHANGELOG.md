@@ -2,6 +2,19 @@
 
 All notable changes to NiceTerm are documented in this file.
 
+## [2.2.0] - 2026-12-18
+
+### Added
+- **Multi-line Local Startup Commands**:
+  - Added **Startup Commands** (`QPlainTextEdit`) to **Local Shell Settings** in `SessionDialog`, executed by `LocalBackend` once the local shell starts.
+  - Updated `LocalBackend` to parse `localShellArgs` via `QProcess::splitCommand()` so quoted arguments work properly.
+- **Expanded Application Log Diagnostics**:
+  - Added `[SessionLogger]` start, stop (with byte count), pause, resume, and open-error logs.
+  - Added non-secret lifecycle/error logs for `SshBackend`, `SerialBackend`, `LocalBackend`, `ConfigManager`, and `TabManager` workspace restores.
+
+### Changed
+- Updated `CMakeLists.txt` project version to `2.2.0` and refreshed `README.md` build prerequisites/commands for Qt 6, CMake 3.23+, OpenSSL, and `./scripts/release.sh`.
+
 ## [2.1.1] - 2026-12-18
 
 ### Added

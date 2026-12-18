@@ -752,6 +752,10 @@ void TabManager::markWorkspaceModified() {
 
 void TabManager::restoreWorkspace(const WorkspaceConfig& workspace) {
     m_restoringWorkspace = true;
+    qInfo().noquote() << QString("[Workspace] Restoring '%1' (%2 tab(s), %3 pane(s))")
+                             .arg(workspace.name)
+                             .arg(workspace.tabs.size())
+                             .arg(workspace.totalPaneCount());
     // Close all existing tabs cleanly
     bool prevBlocked = signalsBlocked();
     blockSignals(true);
