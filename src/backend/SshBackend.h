@@ -25,6 +25,14 @@ public:
     void setUseGlobalConfig(bool enabled) { m_useGlobalConfig = enabled; }
     void setAskpassBinary(const QString& path) { m_askpassBinary = path; }
 
+    // Live ControlMaster mux port forwarding (Linux/macOS)
+    bool supportsMuxForwarding() const;
+    bool addPortForward(const QString& type, const QString& spec, QString* errorOut = nullptr);
+    bool cancelPortForward(const QString& type, const QString& spec, QString* errorOut = nullptr);
+    QStringList activeLocalForwards() const { return m_activeLocalForwards; }
+    QStringList activeRemoteForwards() const { return m_activeRemoteForwards; }
+    QStringList activeDynamicForwards() const { return m_activeDynamicForwards; }
+
 private slots:
     void onPtyReadyRead(const QByteArray& data);
     void onPtyFinished(int exitCode);
@@ -45,6 +53,12 @@ private:
     QElapsedTimer m_authTimer;
     qint64 m_lastTwoFaMs = -15000;
     qint64 m_lastPassMs = -5000;
+    QString m_muxSshExe;
+    QStringList m_muxBaseArgs;
+    QString m_muxTarget;
+    QStringList m_activeLocalForwards;
+    QStringList m_activeRemoteForwards;
+    QStringList m_activeDynamicForwards;
 };
 
 } // namespace NiceTerm

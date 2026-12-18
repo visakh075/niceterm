@@ -2,7 +2,9 @@
 #include "MainWindow.h"
 #include "IconHelper.h"
 #include "SftpBrowserDialog.h"
+#include "PortForwardDialog.h"
 #include "Theme.h"
+#include "../backend/SshBackend.h"
 #include "../core/ConfigManager.h"
 #include <QMessageBox>
 #include <QHBoxLayout>
@@ -157,10 +159,13 @@ void TerminalPane::setupUi() {
     m_reconnectBtn->setVisible(false);
     connect(m_reconnectBtn, &QToolButton::clicked, this, &TerminalPane::reconnect);
 
-    // SFTP File Browser Button (for SSH terminal sessions only)
+    // SFTP File Browser Button & Port Manager Button (for SSH terminal sessions only)
     if (!isSftpPane() && m_config.isRemoteSshOrSftp()) {
         m_sftpBtn = makeIconButton(IconHelper::sftpIcon(), "Open SFTP File Browser");
         connect(m_sftpBtn, &QToolButton::clicked, this, &TerminalPane::openSftpBrowser);
+
+        m_portsBtn = makeIconButton(IconHelper::linkIcon(), "Manage Live Port Forwards");
+        connect(m_portsBtn, &QToolButton::clicked, this, &TerminalPane::openPortManager);
     }
 
     // Duplicate Pane Icon Button
@@ -237,6 +242,10 @@ void TerminalPane::applyTheme() {
     if (m_sftpBtn) {
         m_sftpBtn->setIcon(IconHelper::sftpIcon());
         m_sftpBtn->setStyleSheet(Theme::headerIconButtonStyle());
+    }
+    if (m_portsBtn) {
+        m_portsBtn->setIcon(IconHelper::linkIcon());
+        m_portsBtn->setStyleSheet(Theme::headerIconButtonStyle());
     }
     if (m_duplicateBtn) {
         m_duplicateBtn->setIcon(IconHelper::duplicateIcon());
@@ -360,6 +369,13 @@ void TerminalPane::openSftpBrowser() {
     }
 }
 
+void TerminalPane::openPortManager() {
+    auto sshBackend = qobject_cast<SshBackend*>(backend());
+    if (!sshBackend) return;
+    PortForwardDialog dlg(sshBackend, config(), this);
+    dlg.exec();
+}
+
 void TerminalPane::populatePaneMenu(QMenu* menu) {
     if (!menu) return;
 
@@ -369,6 +385,9 @@ void TerminalPane::populatePaneMenu(QMenu* menu) {
     }
     if (config().isRemoteSshOrSftp()) {
         menu->addAction(IconHelper::sftpIcon(), "Open SFTP File Browser...", this, &TerminalPane::openSftpBrowser);
+        if (!isSftpPane()) {
+            menu->addAction(IconHelper::linkIcon(), "Manage Live Port Forwards...", this, &TerminalPane::openPortManager);
+        }
         menu->addSeparator();
     }
     menu->addAction(IconHelper::duplicateIcon(), "Duplicate Pane (Ctrl+Shift+D)", this, [this]() {

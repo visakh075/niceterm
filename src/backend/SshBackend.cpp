@@ -186,6 +186,34 @@ void SshBackend::connectSession(const SessionConfig& config) {
         args << m_config.initialCommand.trimmed();
     }
 
+    m_muxSshExe = sshExe;
+    m_muxTarget = target;
+    m_muxBaseArgs.clear();
+    if (m_proxyJumpResolver && m_proxyJumpResolver->hasTempConfig()) {
+        m_muxBaseArgs << "-F" << m_proxyJumpResolver->tempConfigPath();
+    } else if (!m_config.customConfigFile.isEmpty()) {
+        m_muxBaseArgs << "-F" << m_config.customConfigFile;
+    }
+    if (m_config.port > 0 && m_config.port != 22) {
+        m_muxBaseArgs << "-p" << QString::number(m_config.port);
+    }
+#ifndef Q_OS_WIN
+    m_muxBaseArgs << "-S" << "/tmp/niceterm_mux_%C";
+#endif
+
+    m_activeLocalForwards = m_config.localForwards;
+    if (m_activeLocalForwards.isEmpty() && !m_config.localForward.trimmed().isEmpty()) {
+        m_activeLocalForwards << m_config.localForward.trimmed();
+    }
+    m_activeRemoteForwards = m_config.remoteForwards;
+    if (m_activeRemoteForwards.isEmpty() && !m_config.remoteForward.trimmed().isEmpty()) {
+        m_activeRemoteForwards << m_config.remoteForward.trimmed();
+    }
+    m_activeDynamicForwards.clear();
+    if (!m_config.dynamicForward.trimmed().isEmpty()) {
+        m_activeDynamicForwards << m_config.dynamicForward.trimmed();
+    }
+
     QString proxyInfo;
     if (m_config.proxyType == "ProxyJump" && !m_config.proxyJump.isEmpty()) {
         proxyInfo = QString(" [via Jump: %1]").arg(m_config.proxyJump);
@@ -379,6 +407,90 @@ void SshBackend::onPtyFinished(int exitCode) {
 
 void SshBackend::onPtyError(const QString& error) {
     emit errorOccurred("SSH Process Error: " + error);
+}
+
+bool SshBackend::supportsMuxForwarding() const {
+#ifdef Q_OS_WIN
+    return false;
+#else
+    return isConnected() && !m_muxSshExe.isEmpty() && !m_muxTarget.isEmpty();
+#endif
+}
+
+bool SshBackend::addPortForward(const QString& type, const QString& spec, QString* errorOut) {
+    QString cleanSpec = spec.trimmed();
+    QString cleanType = type.trimmed().toUpper();
+    if (cleanSpec.isEmpty() || (cleanType != "L" && cleanType != "R" && cleanType != "D")) {
+        if (errorOut) *errorOut = "Invalid port forward specification.";
+        return false;
+    }
+    if (!supportsMuxForwarding()) {
+        if (errorOut) *errorOut = "Live mux port forwarding requires an active SSH connection on Linux/macOS.";
+        return false;
+    }
+
+    QStringList cmdArgs = m_muxBaseArgs;
+    cmdArgs << "-O" << "forward" << ("-" + cleanType) << cleanSpec << m_muxTarget;
+
+    QProcess proc;
+    proc.start(m_muxSshExe, cmdArgs);
+    if (!proc.waitForFinished(5000)) {
+        proc.kill();
+        if (errorOut) *errorOut = "Timed out waiting for SSH ControlMaster.";
+        return false;
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+        if (err.isEmpty()) err = QString("ssh -O forward exited with code %1").arg(proc.exitCode());
+        if (errorOut) *errorOut = err;
+        qWarning().noquote() << QString("[SshBackend] Failed to add -%1 %2: %3").arg(cleanType, cleanSpec, err);
+        return false;
+    }
+
+    if (cleanType == "L" && !m_activeLocalForwards.contains(cleanSpec)) m_activeLocalForwards.append(cleanSpec);
+    else if (cleanType == "R" && !m_activeRemoteForwards.contains(cleanSpec)) m_activeRemoteForwards.append(cleanSpec);
+    else if (cleanType == "D" && !m_activeDynamicForwards.contains(cleanSpec)) m_activeDynamicForwards.append(cleanSpec);
+
+    qInfo().noquote() << QString("[SshBackend] Added live -%1 %2 on '%3'").arg(cleanType, cleanSpec, m_config.name);
+    return true;
+}
+
+bool SshBackend::cancelPortForward(const QString& type, const QString& spec, QString* errorOut) {
+    QString cleanSpec = spec.trimmed();
+    QString cleanType = type.trimmed().toUpper();
+    if (cleanSpec.isEmpty() || (cleanType != "L" && cleanType != "R" && cleanType != "D")) {
+        if (errorOut) *errorOut = "Invalid port forward specification.";
+        return false;
+    }
+    if (!supportsMuxForwarding()) {
+        if (errorOut) *errorOut = "Live mux port forwarding requires an active SSH connection on Linux/macOS.";
+        return false;
+    }
+
+    QStringList cmdArgs = m_muxBaseArgs;
+    cmdArgs << "-O" << "cancel" << ("-" + cleanType) << cleanSpec << m_muxTarget;
+
+    QProcess proc;
+    proc.start(m_muxSshExe, cmdArgs);
+    if (!proc.waitForFinished(5000)) {
+        proc.kill();
+        if (errorOut) *errorOut = "Timed out waiting for SSH ControlMaster.";
+        return false;
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+        if (err.isEmpty()) err = QString("ssh -O cancel exited with code %1").arg(proc.exitCode());
+        if (errorOut) *errorOut = err;
+        qWarning().noquote() << QString("[SshBackend] Failed to cancel -%1 %2: %3").arg(cleanType, cleanSpec, err);
+        return false;
+    }
+
+    if (cleanType == "L") m_activeLocalForwards.removeAll(cleanSpec);
+    else if (cleanType == "R") m_activeRemoteForwards.removeAll(cleanSpec);
+    else if (cleanType == "D") m_activeDynamicForwards.removeAll(cleanSpec);
+
+    qInfo().noquote() << QString("[SshBackend] Cancelled live -%1 %2 on '%3'").arg(cleanType, cleanSpec, m_config.name);
+    return true;
 }
 
 } // namespace NiceTerm
