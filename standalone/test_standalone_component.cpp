@@ -177,6 +177,24 @@ int main() {
     assert(getCachedVaultKeys(tmpVaultFile).size() == 1);
     std::remove(tmpVaultFile.c_str());
 
+    // 7. CLI Application Log write / read / clear
+    const std::string tmpAppLog = "/tmp/niceterm_cli_app_log_test.log";
+    std::remove(tmpAppLog.c_str());
+    appLogInfo("Test info entry", tmpAppLog);
+    appLogWarn("Test warn entry", tmpAppLog);
+    auto logLines = readAppLogLines(100, tmpAppLog);
+    assert(logLines.size() == 2);
+    assert(logLines[0].find("[INFO] Test info entry") != std::string::npos);
+    assert(logLines[1].find("[WARN] Test warn entry") != std::string::npos);
+    assert(clearAppLog(tmpAppLog));
+    assert(readAppLogLines(100, tmpAppLog).empty());
+    std::remove(tmpAppLog.c_str());
+
+    // 8. 2FA TOTP generation validation (RFC 6238 SHA1 test vector at t=59)
+    // "12345678901234567890" in Base32 is GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ -> 8 digits 94287082 -> 6 digits 287082
+    assert(generateTotp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59) == "287082");
+    assert(generateTotp("!!!").empty());
+
     std::cout << "All zero-Qt standalone tests passed.\n";
     return 0;
 }

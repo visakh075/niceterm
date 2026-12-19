@@ -453,10 +453,12 @@ QWidget* SftpBrowserWidget::createFilesTab() {
     m_table = new SftpFileTableWidget(tab);
     m_table->setColumnCount(4);
     m_table->setHorizontalHeaderLabels({"Name", "Size", "Permissions", "Modified"});
-    m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setStretchLastSection(false);
+    const int fileColWidths[] = {280, 95, 110, 145};
+    for (int col = 0; col < 4; ++col) {
+        m_table->horizontalHeader()->setSectionResizeMode(col, QHeaderView::Interactive);
+        m_table->horizontalHeader()->resizeSection(col, fileColWidths[col]);
+    }
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -549,16 +551,14 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
     // Transfers Table
     m_transfersTable = new QTableWidget(tab);
     m_transfersTable->setMinimumWidth(0);
-    m_transfersTable->setColumnCount(7);
-    m_transfersTable->setHorizontalHeaderLabels({"File", "Type", "Size", "Progress", "Speed", "ETA", "Status"});
-    m_transfersTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_transfersTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    m_transfersTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    m_transfersTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Interactive);
-    m_transfersTable->horizontalHeader()->resizeSection(3, 190);
-    m_transfersTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    m_transfersTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
-    m_transfersTable->horizontalHeader()->setSectionResizeMode(6, QHeaderView::ResizeToContents);
+    m_transfersTable->setColumnCount(9);
+    m_transfersTable->setHorizontalHeaderLabels({"File", "Type", "Size", "Progress", "Speed", "ETA", "Status", "Transferred", "Remaining"});
+    m_transfersTable->horizontalHeader()->setStretchLastSection(false);
+    const int transferColWidths[] = {170, 85, 85, 165, 85, 70, 90, 95, 95};
+    for (int col = 0; col < 9; ++col) {
+        m_transfersTable->horizontalHeader()->setSectionResizeMode(col, QHeaderView::Interactive);
+        m_transfersTable->horizontalHeader()->resizeSection(col, transferColWidths[col]);
+    }
 
     m_transfersTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_transfersTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -989,6 +989,17 @@ void SftpBrowserWidget::addTransferRecord(const QString& id, const QString& file
     statusItem->setForeground(QColor(c.textMuted));
     m_transfersTable->setItem(row, 6, statusItem);
 
+    // Col 7: Transferred
+    auto xferItem = new QTableWidgetItem("0 B");
+    xferItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_transfersTable->setItem(row, 7, xferItem);
+
+    // Col 8: Remaining
+    QString remStr = isDirectory ? "-" : (totalBytes > 0 ? SftpClient::formatBytes(totalBytes) : "-");
+    auto remItem = new QTableWidgetItem(remStr);
+    remItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_transfersTable->setItem(row, 8, remItem);
+
     // Col 7: Per-entry Actions
     m_transfers.append(record);
     updateRowActions(row, id, "Queued");
@@ -1098,11 +1109,27 @@ void SftpBrowserWidget::onTransferProgress(const TransferProgress& progress) {
             : SftpClient::formatBytes(progress.bytesTransferred);
         updateProgressCell(row, progress.percent, pText, "Transferring");
 
+        if (auto item = m_transfersTable->item(row, 2)) {
+            if (progress.totalBytes > 0) {
+                item->setText(SftpClient::formatBytes(progress.totalBytes));
+            }
+        }
         if (auto item = m_transfersTable->item(row, 4)) {
             item->setText(progress.formattedSpeed());
         }
         if (auto item = m_transfersTable->item(row, 5)) {
             item->setText(progress.formattedEta());
+        }
+        if (auto item = m_transfersTable->item(row, 7)) {
+            item->setText(SftpClient::formatBytes(progress.bytesTransferred));
+        }
+        if (auto item = m_transfersTable->item(row, 8)) {
+            if (progress.totalBytes > 0) {
+                qint64 rem = qMax<qint64>(0, progress.totalBytes - progress.bytesTransferred);
+                item->setText(SftpClient::formatBytes(rem));
+            } else {
+                item->setText("-");
+            }
         }
         const auto& c = Theme::colors();
         updateRowStatus(row, "Transferring", QColor(c.accentBlue));
@@ -1150,6 +1177,15 @@ void SftpBrowserWidget::onTransferFinished(const QString& id, const QString& fil
 
         if (auto item = m_transfersTable->item(row, 4)) item->setText("-");
         if (auto item = m_transfersTable->item(row, 5)) item->setText(success ? "Done" : "-");
+        if (success) {
+            qint64 doneBytes = (t && t->totalBytes > 0) ? t->totalBytes : (t ? t->bytesTransferred : 0);
+            if (auto item = m_transfersTable->item(row, 7)) {
+                item->setText(doneBytes > 0 ? SftpClient::formatBytes(doneBytes) : "-");
+            }
+            if (auto item = m_transfersTable->item(row, 8)) {
+                item->setText("0 B");
+            }
+        }
         updateRowActions(row, id, t ? t->status : (success ? "Completed" : "Failed"));
     }
 

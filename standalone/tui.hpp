@@ -458,6 +458,7 @@ inline bool runSessionEditorTui(SessionConfig& cfg,
             fields.push_back({"Password", cfg.password.empty() ? "" : "********", 0});
             fields.push_back({"TOTP 2FA Secret", cfg.totpSecret.empty() ? "" : "********", 0});
             fields.push_back({"Auto Submit 2FA (toggle)", cfg.autoSubmit2Fa ? "true" : "false", 10});
+            fields.push_back({"Test 2FA OTP (Enter to test)", cfg.totpSecret.empty() ? "(No secret set)" : "Press Enter to generate", 13});
             fields.push_back({"Proxy Type (Enter to cycle)", cfg.proxyType, 7});
             if (cfg.proxyType == "ProxyJump") {
                 fields.push_back({"ProxyJump", cfg.proxyJump, 0});
@@ -553,6 +554,28 @@ inline bool runSessionEditorTui(SessionConfig& cfg,
                 cfg.compression = !cfg.compression;
             } else if (f.action == 10) {
                 cfg.autoSubmit2Fa = !cfg.autoSubmit2Fa;
+            } else if (f.action == 13) {
+                while (true) {
+                    std::ostringstream otpOss;
+                    otpOss << "\x1b[2J\x1b[H\x1b[1;36m=== 2FA TOTP Verification ===\x1b[0m\r\n\r\n";
+                    if (cfg.totpSecret.empty()) {
+                        otpOss << "  \x1b[1;33mNo TOTP 2FA Secret configured.\x1b[0m\r\n";
+                    } else {
+                        std::string code = generateTotp(cfg.totpSecret);
+                        int rem = 30 - static_cast<int>(std::time(nullptr) % 30);
+                        if (code.empty()) {
+                            otpOss << "  \x1b[1;31mInvalid Base32 TOTP secret.\x1b[0m\r\n";
+                        } else {
+                            otpOss << "  Current OTP Code : \x1b[1;32m" << code << "\x1b[0m\r\n";
+                            otpOss << "  Valid For        : \x1b[33m" << rem << "s\x1b[0m\r\n";
+                        }
+                    }
+                    otpOss << "\r\n  \x1b[2mr/Enter: Refresh  |  Any other key: Back\x1b[0m\r\n";
+                    tuiWrite(STDOUT_FILENO, otpOss.str());
+                    int rk = readTuiKey(rawMode);
+                    if (rk == 'r' || rk == 'R' || rk == '\r' || rk == '\n') continue;
+                    break;
+                }
             } else if (f.action == 11) {
                 cfg.logAppend = !cfg.logAppend;
             } else if (f.action == 12) {
@@ -674,6 +697,121 @@ inline int runSshImportTui(std::vector<SessionConfig>& savedSessions, const stru
                 }
             }
             return count;
+        }
+    }
+}
+
+inline void runAppLogTui(const struct termios& rawMode,
+                         const std::string& customLogPath = {}) {
+    std::string logPath = resolveCliAppLogPath(customLogPath);
+    std::vector<std::string> allLines = readAppLogLines(1000, logPath);
+    std::string filter;
+    std::string statusMsg;
+    bool followBottom = true;
+    size_t scrollOff = 0;
+
+    while (true) {
+        std::string lf = toLowerStr(filter);
+        std::vector<std::string> shown;
+        shown.reserve(allLines.size());
+        for (const auto& line : allLines) {
+            if (lf.empty() || toLowerStr(line).find(lf) != std::string::npos) {
+                shown.push_back(line);
+            }
+        }
+
+        int rows = 24, cols = 80;
+        getTuiViewportSize(rows, cols);
+        size_t maxVisible = static_cast<size_t>(std::max(5, rows - 8));
+        size_t maxScroll = shown.size() > maxVisible ? (shown.size() - maxVisible) : 0;
+        if (followBottom) {
+            scrollOff = maxScroll;
+        } else if (scrollOff > maxScroll) {
+            scrollOff = maxScroll;
+        }
+
+        std::ostringstream oss;
+        oss << "\x1b[2J\x1b[H";
+        oss << "\x1b[1;36m==========================================================================\x1b[0m\n";
+        oss << "  \x1b[1;97mApplication Logs\x1b[0m  |  " << shown.size() << " line(s)\n";
+        oss << "  \x1b[2mFile: " << logPath << "\x1b[0m\n";
+        oss << "\x1b[1;36m==========================================================================\x1b[0m\n";
+        oss << "  \x1b[33mUp/Dn/PgUp/PgDn\x1b[0m: Scroll  \x1b[33mg/G\x1b[0m: Top/End  \x1b[33mr\x1b[0m: Refresh  \x1b[33mc\x1b[0m: Clear  \x1b[33mq/Esc\x1b[0m: Back\n";
+        if (!filter.empty()) oss << "  \x1b[33mFilter:\x1b[0m " << filter << "\n";
+        if (!statusMsg.empty()) oss << "  \x1b[32m" << statusMsg << "\x1b[0m\n";
+        oss << "\n";
+
+        if (shown.empty()) {
+            oss << "  \x1b[2m(No log entries" << (filter.empty() ? "" : " matching filter") << ")\x1b[0m\n";
+        } else {
+            size_t endIdx = std::min(shown.size(), scrollOff + maxVisible);
+            size_t maxCols = static_cast<size_t>(std::max(20, cols - 4));
+            for (size_t i = scrollOff; i < endIdx; ++i) {
+                std::string line = shown[i];
+                if (line.size() > maxCols) line = line.substr(0, maxCols - 3) + "...";
+                if (line.find("[WARN]") != std::string::npos || line.find("[ERROR]") != std::string::npos) {
+                    oss << "  \x1b[33m" << line << "\x1b[0m\n";
+                } else {
+                    oss << "  " << line << "\n";
+                }
+            }
+            if (shown.size() > maxVisible) {
+                oss << "  \x1b[2m(Lines " << (scrollOff + 1) << "-" << endIdx << " of " << shown.size() << ")\x1b[0m\n";
+            }
+        }
+        tuiWrite(STDOUT_FILENO, oss.str());
+
+        int k = readTuiKey(rawMode);
+        statusMsg.clear();
+        if (k < 0) return;
+        if (k == 0x1b) {
+            if (!filter.empty()) {
+                filter.clear();
+                followBottom = true;
+            } else {
+                return;
+            }
+        } else if ((k == 'q' || k == 'Q') && filter.empty()) {
+            return;
+        } else if (k == 1000) { // Up
+            followBottom = false;
+            if (scrollOff > 0) --scrollOff;
+        } else if (k == 1001) { // Down
+            if (scrollOff < maxScroll) ++scrollOff;
+            if (scrollOff >= maxScroll) followBottom = true;
+        } else if (k == 1003) { // PgUp
+            followBottom = false;
+            scrollOff = (scrollOff > maxVisible) ? (scrollOff - maxVisible) : 0;
+        } else if (k == 1004) { // PgDn
+            scrollOff = std::min(maxScroll, scrollOff + maxVisible);
+            if (scrollOff >= maxScroll) followBottom = true;
+        } else if (k == 'g' && filter.empty()) {
+            followBottom = false;
+            scrollOff = 0;
+        } else if (k == 'G' && filter.empty()) {
+            followBottom = true;
+            scrollOff = maxScroll;
+        } else if ((k == 'r' || k == 'R') && filter.empty()) {
+            allLines = readAppLogLines(1000, logPath);
+            followBottom = true;
+            statusMsg = "Logs refreshed.";
+        } else if ((k == 'c' || k == 'C') && filter.empty()) {
+            if (clearAppLog(logPath)) {
+                allLines.clear();
+                scrollOff = 0;
+                followBottom = true;
+                statusMsg = "Application log cleared.";
+            } else {
+                statusMsg = "Failed to clear application log.";
+            }
+        } else if (k == 127 || k == '\b') {
+            if (!filter.empty()) {
+                filter.pop_back();
+                followBottom = true;
+            }
+        } else if (k >= 32 && k < 127) {
+            filter.push_back(static_cast<char>(k));
+            followBottom = true;
         }
     }
 }
@@ -833,6 +971,7 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         addAction("Import from SSH Config (~/.ssh/config)...", "[IMPORT]", "Browse & import hosts from ~/.ssh/config", 5);
         addAction("New Session...", "[NEW]", "Create a new saved session", 7);
         addAction("Embedded Key Vault...", "[VAULT]", "Import, passphrase, rename, or delete vault SSH keys (Ctrl+K)", 8);
+        addAction("Application Logs...", "[LOGS]", "View niceterm-cli application & SSH diagnostics log (Ctrl+G)", 9);
         addAction("Open / Switch Sessions File...", "[FILE]", "Browse or create a sessions.json file", 6);
         addAction("Quit", "[EXIT]", "Exit NiceTerm CLI", 4);
 
@@ -867,7 +1006,7 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         oss << "\x1b[1;97m  NiceTerm CLI Workspace\x1b[0;37m  |  " << savedSessions.size() << " saved session(s)\x1b[0m\n";
         oss << "  \x1b[2mFile: " << sessionsPath << (isEncrypted ? " [Encrypted]" : " [Plain]") << "\x1b[0m\n";
         oss << "\x1b[1;36m==========================================================================\x1b[0m\n";
-        oss << "  \x1b[33mEnter\x1b[0m: Open/Toggle  \x1b[33mCtrl+N\x1b[0m: New  \x1b[33mCtrl+E\x1b[0m: Edit  \x1b[33mCtrl+D\x1b[0m: Del  \x1b[33mCtrl+K\x1b[0m: Vault  \x1b[33mCtrl+S\x1b[0m: Import  \x1b[33mCtrl+O\x1b[0m: File\n";
+        oss << "  \x1b[33mEnter\x1b[0m: Open/Toggle  \x1b[33mCtrl+N\x1b[0m: New  \x1b[33mCtrl+E\x1b[0m: Edit  \x1b[33mCtrl+D\x1b[0m: Del  \x1b[33mCtrl+K\x1b[0m: Vault  \x1b[33mCtrl+G\x1b[0m: Logs  \x1b[33mCtrl+S\x1b[0m: Import  \x1b[33mCtrl+O\x1b[0m: File\n";
         if (!filter.empty()) oss << "  \x1b[33mFilter:\x1b[0m " << filter << "\n";
         if (!statusMsg.empty()) oss << "  \x1b[32m" << statusMsg << "\x1b[0m\n";
         oss << "\n";
@@ -966,6 +1105,8 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
             }
         } else if (k == 11) { // Ctrl+K -> Embedded Key Vault
             runKeyVaultTui(sessionsPath, passphrase, isEncrypted, savedSessions, raw);
+        } else if (k == 7) { // Ctrl+G -> Application Logs
+            runAppLogTui(raw);
         } else if (k == 4 || k == 1002) { // Ctrl+D or Del -> Delete Selected
             if (!visible.empty() && items[visible[selected]].kind == 0) {
                 size_t idx = items[visible[selected]].sessionIdx;
@@ -1026,6 +1167,10 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
             }
             if (picked.kind == 8) {
                 runKeyVaultTui(sessionsPath, passphrase, isEncrypted, savedSessions, raw);
+                continue;
+            }
+            if (picked.kind == 9) {
+                runAppLogTui(raw);
                 continue;
             }
             cleanupAndExit(PickerAction::ConnectSession);

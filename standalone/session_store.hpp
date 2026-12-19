@@ -7,8 +7,10 @@
 #include <cctype>
 #include <cstring>
 #include <ctime>
+#include <deque>
 #include <fstream>
 #include <iomanip>
+#include <mutex>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -70,6 +72,8 @@ struct SessionConfig {
 
 enum class LogMode { Plain, Raw, Timestamped };
 
+inline void appLogInfo(const std::string& message, const std::string& customPath);
+
 class SessionLogger {
 public:
     ~SessionLogger() { stop(); }
@@ -83,10 +87,13 @@ public:
         mode_ = mode;
         paused_ = false;
         active_ = true;
+        appLogInfo("SessionLogger started: " + path_, {});
         return true;
     }
 
     void stop() {
+        bool wasActive = active_;
+        std::string prevPath = path_;
         if (file_.is_open()) {
             if (active_ && mode_ == LogMode::Timestamped && !lineBuf_.empty()) {
                 std::time_t t = std::time(nullptr);
@@ -103,10 +110,27 @@ public:
         active_ = false;
         paused_ = false;
         lineBuf_.clear();
+        if (wasActive) {
+            appLogInfo("SessionLogger stopped: " + prevPath, {});
+        }
     }
 
-    void pause() { paused_ = true; }
-    void resume() { paused_ = false; }
+    void pause() {
+        if (active_ && !paused_) {
+            paused_ = true;
+            appLogInfo("SessionLogger paused: " + path_, {});
+        } else {
+            paused_ = true;
+        }
+    }
+    void resume() {
+        if (active_ && paused_) {
+            paused_ = false;
+            appLogInfo("SessionLogger resumed: " + path_, {});
+        } else {
+            paused_ = false;
+        }
+    }
     bool isActive() const { return active_; }
     bool isPaused() const { return paused_; }
     const std::string& path() const { return path_; }
@@ -837,6 +861,75 @@ inline std::string sessionToJsonString(const SessionConfig& s, const std::string
     oss << i2 << "\"logAppend\": " << (s.logAppend ? "true" : "false") << "\n";
     oss << indent << "}";
     return oss.str();
+}
+
+inline std::string resolveCliAppLogPath(const std::string& customPath = {}) {
+    if (!customPath.empty()) return customPath;
+    if (const char* envLog = std::getenv("NICETERM_CLI_LOG_FILE"); envLog && envLog[0] != '\0') {
+        return std::string(envLog);
+    }
+    const char* home = std::getenv("HOME");
+    if (home && home[0] != '\0') {
+        std::string baseDir = std::string(home) + "/.niceterm";
+        ::mkdir(baseDir.c_str(), 0700);
+        std::string logDir = baseDir + "/logs";
+        ::mkdir(logDir.c_str(), 0700);
+        std::string candidate = logDir + "/niceterm-cli.log";
+        std::ofstream probe(candidate, std::ios::app);
+        if (probe.is_open()) return candidate;
+    }
+    const char* tmpDir = std::getenv("TMPDIR");
+    std::string tmpBase = (tmpDir && tmpDir[0] != '\0') ? std::string(tmpDir) : "/tmp";
+    while (tmpBase.size() > 1 && tmpBase.back() == '/') tmpBase.pop_back();
+    return tmpBase + "/niceterm-cli.log";
+}
+
+inline void appLogWrite(const std::string& level,
+                        const std::string& message,
+                        const std::string& customPath = {}) {
+    static std::mutex logMtx;
+    std::lock_guard<std::mutex> lock(logMtx);
+    std::string path = resolveCliAppLogPath(customPath);
+    std::ofstream out(path, std::ios::app);
+    if (!out.is_open()) return;
+    std::time_t t = std::time(nullptr);
+    std::tm tmBuf {};
+    localtime_r(&t, &tmBuf);
+    char ts[32];
+    std::strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmBuf);
+    out << "[" << ts << "] [" << level << "] " << message << "\n";
+    out.flush();
+}
+
+inline void appLogInfo(const std::string& message, const std::string& customPath = {}) {
+    appLogWrite("INFO", message, customPath);
+}
+
+inline void appLogWarn(const std::string& message, const std::string& customPath = {}) {
+    appLogWrite("WARN", message, customPath);
+}
+
+inline std::vector<std::string> readAppLogLines(size_t maxLines = 1000,
+                                                const std::string& customPath = {}) {
+    std::string path = resolveCliAppLogPath(customPath);
+    std::ifstream in(path);
+    if (!in.is_open()) return {};
+    std::deque<std::string> ring;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        ring.push_back(std::move(line));
+        if (maxLines > 0 && ring.size() > maxLines) {
+            ring.pop_front();
+        }
+    }
+    return {ring.begin(), ring.end()};
+}
+
+inline bool clearAppLog(const std::string& customPath = {}) {
+    std::string path = resolveCliAppLogPath(customPath);
+    std::ofstream out(path, std::ios::trunc);
+    return out.is_open();
 }
 
 inline bool saveSavedSessions(const std::string& path,

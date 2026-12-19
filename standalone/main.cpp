@@ -566,6 +566,7 @@ void printHelp() {
               << "  --list-sessions             List saved NiceTerm sessions\n"
               << "  --vault                     Open Embedded SSH Key Vault manager\n"
               << "  --list-keys                 List Embedded SSH Key Vault entries\n"
+              << "  --logs                      View application diagnostics log\n"
               << "  --import-ssh [path]         Import hosts from ~/.ssh/config into sessions.json\n"
               << "  --add-session               Interactively add & save a new session\n"
               << "  --delete-session <name|id>  Delete a saved session\n"
@@ -596,7 +597,7 @@ void printHelp() {
 int main(int argc, char* argv[]) {
     bool hasHost = false, hasSession = false, listSessions = false, forceLocal = false, hasSerial = false;
     bool addSession = false, deleteSession = false, initSessions = false, encryptSessions = false, decryptSessions = false, encryptFlag = false;
-    bool hasLog = false, noAppend = false, importSsh = false, openVault = false, listKeys = false;
+    bool hasLog = false, noAppend = false, importSsh = false, openVault = false, listKeys = false, showLogs = false;
     std::string hostArg, sessionArg, deleteArg, sessionsFileArg, passphraseArg, serialArg, userArg, keyArg, authArg, totpArg, passArg, cmdArg, logArg, importSshPath;
     std::string logModeArg = "plain";
     int portArg = 22, baudArg = 115200;
@@ -617,6 +618,7 @@ int main(int argc, char* argv[]) {
         else if (a == "--list-sessions") { listSessions = true; }
         else if (a == "--vault") { openVault = true; }
         else if (a == "--list-keys") { listKeys = true; }
+        else if (a == "--logs") { showLogs = true; }
         else if (a == "--import-ssh") {
             importSsh = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
@@ -666,9 +668,14 @@ int main(int argc, char* argv[]) {
             activePassphrase = (envP && envP[0]) ? std::string(envP) : promptPassphrase();
         }
         if (!loadSavedSessions(activeSessionsPath, activePassphrase, out)) {
+            appLogWarn("Failed to load sessions from " + activeSessionsPath);
             std::cerr << "Failed to load/decrypt sessions from: " << activeSessionsPath << "\n";
             return false;
         }
+        appLogInfo("Loaded " + std::to_string(out.size()) + " session(s), " +
+                   std::to_string(getCachedVaultKeys(activeSessionsPath).size()) +
+                   " vault key(s) from " + activeSessionsPath +
+                   (activeEncrypted ? " [Encrypted]" : " [Plain]"));
         return true;
     };
 
@@ -782,6 +789,27 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
+    if (showLogs) {
+        if (!isatty(STDIN_FILENO)) {
+            for (const auto& line : readAppLogLines(200)) {
+                std::cout << line << "\n";
+            }
+            return 0;
+        }
+        struct termios orig {}, raw {};
+        tcgetattr(STDIN_FILENO, &orig);
+        raw = orig;
+        raw.c_lflag &= ~static_cast<tcflag_t>(ICANON | ECHO);
+        raw.c_cc[VMIN] = 1;
+        raw.c_cc[VTIME] = 0;
+        tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+        tuiWrite(STDOUT_FILENO, "\x1b[?1049h\x1b[?25l");
+        runAppLogTui(raw);
+        tuiWrite(STDOUT_FILENO, "\x1b[?25h\x1b[?1049l");
+        tcsetattr(STDIN_FILENO, TCSANOW, &orig);
+        return 0;
+    }
+
     if (openVault) {
         if (!isatty(STDIN_FILENO)) {
             std::cerr << "--vault requires an interactive terminal.\n";
@@ -887,13 +915,16 @@ int main(int argc, char* argv[]) {
     if (cfg.protocol == "Serial") {
         backendFd = openSerialPort(cfg);
         if (backendFd < 0) {
+            appLogWarn("Failed to open Serial port: " + cfg.portName + " (" + std::to_string(cfg.baudRate) + " baud)");
             std::cerr << "Failed to open UART/Serial port: " << cfg.portName << "\n";
             cleanupTemps();
             return 1;
         }
+        appLogInfo("Opened Serial port: " + cfg.portName + " (" + std::to_string(cfg.baudRate) + " baud)");
     } else if (cfg.protocol == "Local") {
         const char* sh = std::getenv("SHELL");
         std::vector<std::string> args = {sh && sh[0] ? std::string(sh) : "/bin/sh", "-l"};
+        appLogInfo("Starting Local shell: " + args[0]);
         childPid = spawnPtyCommand(args, ptyRows, cols, backendFd);
         isPty = true;
     } else {
@@ -901,10 +932,19 @@ int main(int argc, char* argv[]) {
         auto args = buildSshArgs(cfg, allSavedSessions, activeSessionsPath, activePassphrase,
                                  tempFilesToClean, activeKeyPassphrase, sshErr);
         if (args.empty()) {
+            appLogWarn("Failed to prepare SSH session '" + cfg.name + "': " + (sshErr.empty() ? "unknown error" : sshErr));
             std::cerr << (sshErr.empty() ? "Failed to prepare SSH session." : sshErr) << "\n";
             cleanupTemps();
             return 1;
         }
+        std::ostringstream cmdOss;
+        for (size_t ai = 0; ai < args.size(); ++ai) {
+            if (ai > 0) cmdOss << ' ';
+            cmdOss << args[ai];
+        }
+        appLogInfo("Connecting '" + cfg.name + "' | Proxy=" + cfg.proxyType +
+                   (cfg.proxyJump.empty() ? "" : ("(" + cfg.proxyJump + ")")) +
+                   " | Command: " + cmdOss.str());
         childPid = spawnPtyCommand(args, ptyRows, cols, backendFd);
         isPty = true;
     }
@@ -1075,6 +1115,7 @@ int main(int argc, char* argv[]) {
         int status = 0;
         waitpid(childPid, &status, WNOHANG);
     }
+    appLogInfo("Session ended: " + cfg.name + " (" + cfg.protocol + ")");
     cleanupTemps();
     return 0;
 }
