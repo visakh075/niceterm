@@ -8,6 +8,7 @@
 #include <QProcess>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QSocketNotifier>
 #include <QUuid>
 #include <functional>
 #include "../core/SessionConfig.h"
@@ -90,6 +91,8 @@ public:
 
     // Static Helpers
     static QList<SftpFileInfo> parseLsOutput(const QString& output);
+    static bool parseSftpProgressLine(const QString& line, int& outPercent, qint64& outBytes,
+                                      double& outSpeedBytesPerSec, int& outEtaSeconds);
     static QString formatBytes(qint64 bytes);
     static QString cleanRemotePath(const QString& basePath, const QString& subPath);
     static QString escapeSftpPath(const QString& path);
@@ -125,10 +128,20 @@ private:
     };
 
     struct ActiveTransferWorker {
+        ~ActiveTransferWorker();
         TransferTask task;
         QProcess* process = nullptr;
         QByteArray stdoutBuffer;
         QByteArray stderrBuffer;
+        int ptyMasterFd = -1;
+        QSocketNotifier* ptyNotifier = nullptr;
+        QByteArray ptyLineBuffer;
+        bool hasPtyProgress = false;
+        int ptyPercent = 0;
+        qint64 ptyBytes = 0;
+        double ptySpeedBytesPerSec = 0.0;
+        int ptyEtaSeconds = 0;
+        qint64 ptyLastUpdateMs = 0;
         QElapsedTimer timer;
         qint64 lastBytesTransferred = 0;
         qint64 lastTimeMs = 0;
@@ -136,7 +149,8 @@ private:
         bool isPausing = false;
     };
 
-    QProcess* launchSftpBatch(const QStringList& commands, QString& outError, QObject* processParent);
+    QProcess* launchSftpBatch(const QStringList& commands, QString& outError, QObject* processParent,
+                              int* outPtyMasterFd = nullptr);
     void executeBatchCommands(const QStringList& commands, const QString& opDescription,
                               std::function<void(bool success, const QString& stdoutStr, const QString& stderrStr)> onComplete);
     void queueTransfer(const TransferTask& task);

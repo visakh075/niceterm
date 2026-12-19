@@ -180,6 +180,53 @@ private slots:
         delegate.paint(&painter, option, idx);
         painter.end();
     }
+
+    void testParseSftpProgressLine() {
+        int pct = -1;
+        qint64 bytes = -1;
+        double speed = -1.0;
+        int eta = -1;
+
+        QVERIFY(SftpClient::parseSftpProgressLine(
+            "backup.tar.gz                     42%   12MB   1.5MB/s   00:12 ETA",
+            pct, bytes, speed, eta));
+        QCOMPARE(pct, 42);
+        QCOMPARE(bytes, qint64(12) * 1024 * 1024);
+        QVERIFY(qAbs(speed - 1.5 * 1024.0 * 1024.0) < 1.0);
+        QCOMPARE(eta, 12);
+
+        QVERIFY(SftpClient::parseSftpProgressLine(
+            "zero.bin                           0%    0     0.0KB/s   --:-- ETA",
+            pct, bytes, speed, eta));
+        QCOMPARE(pct, 0);
+        QCOMPARE(bytes, qint64(0));
+        QCOMPARE(speed, 0.0);
+        QCOMPARE(eta, 0);
+
+        QVERIFY(SftpClient::parseSftpProgressLine(
+            "large.iso                         15%  512KB 128.0KB/s   01:02:03 ETA",
+            pct, bytes, speed, eta));
+        QCOMPARE(pct, 15);
+        QCOMPARE(bytes, qint64(512) * 1024);
+        QCOMPARE(eta, 3723);
+
+        QVERIFY(SftpClient::parseSftpProgressLine(
+            "stalled.bin                       60%   10MB   0.0KB/s - stalled -",
+            pct, bytes, speed, eta));
+        QCOMPARE(pct, 60);
+        QCOMPARE(speed, 0.0);
+        QCOMPARE(eta, 0);
+
+        QVERIFY(SftpClient::parseSftpProgressLine(
+            "done.zip                         100%   28MB   2.3MB/s   00:12    ",
+            pct, bytes, speed, eta));
+        QCOMPARE(pct, 100);
+        QCOMPARE(bytes, qint64(28) * 1024 * 1024);
+        QCOMPARE(eta, 0);
+
+        QVERIFY(!SftpClient::parseSftpProgressLine("sftp> put \"done.zip\"", pct, bytes, speed, eta));
+        QVERIFY(!SftpClient::parseSftpProgressLine("Uploading done.zip to /tmp/done.zip", pct, bytes, speed, eta));
+    }
 };
 
 QTEST_MAIN(TestSftp)

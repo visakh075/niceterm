@@ -1085,8 +1085,10 @@ void SftpBrowserWidget::onTransferStarted(const QString& id, const QString& file
 
     int row = findRowByTransferId(id);
     if (row >= 0) {
-        const auto& c = Theme::colors();
-        updateRowStatus(row, "Transferring", QColor(c.accentBlue));
+        if (!m_transfersTable->item(row, 6) || m_transfersTable->item(row, 6)->text() != "Transferring") {
+            const auto& c = Theme::colors();
+            updateRowStatus(row, "Transferring", QColor(c.accentBlue));
+        }
         updateProgressCell(row, 0, "Starting...", "Transferring");
         updateRowActions(row, id, "Transferring");
     }
@@ -1131,8 +1133,10 @@ void SftpBrowserWidget::onTransferProgress(const TransferProgress& progress) {
                 item->setText("-");
             }
         }
-        const auto& c = Theme::colors();
-        updateRowStatus(row, "Transferring", QColor(c.accentBlue));
+        if (!m_transfersTable->item(row, 6) || m_transfersTable->item(row, 6)->text() != "Transferring") {
+            const auto& c = Theme::colors();
+            updateRowStatus(row, "Transferring", QColor(c.accentBlue));
+        }
     }
 
     updateTransfersSummary();

@@ -7,6 +7,18 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <algorithm>
+#if defined(Q_OS_UNIX) && !defined(Q_OS_WIN)
+#ifdef Q_OS_MACOS
+#include <util.h>
+#else
+#include <pty.h>
+#endif
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#endif
 
 namespace NiceTerm {
 
@@ -204,6 +216,63 @@ QList<SftpFileInfo> SftpClient::parseLsOutput(const QString& output) {
     return result;
 }
 
+SftpClient::ActiveTransferWorker::~ActiveTransferWorker() {
+    if (ptyNotifier) {
+        ptyNotifier->setEnabled(false);
+        ptyNotifier->deleteLater();
+        ptyNotifier = nullptr;
+    }
+#if defined(Q_OS_UNIX) && !defined(Q_OS_WIN)
+    if (ptyMasterFd >= 0) {
+        ::close(ptyMasterFd);
+        ptyMasterFd = -1;
+    }
+#endif
+}
+
+bool SftpClient::parseSftpProgressLine(const QString& line, int& outPercent, qint64& outBytes,
+                                       double& outSpeedBytesPerSec, int& outEtaSeconds) {
+    static const QRegularExpression ansiRe(QStringLiteral(R"(\x1B\[[0-9;?]*[ -/]*[@-~])"));
+    QString clean = line;
+    clean.remove(ansiRe);
+    clean = clean.trimmed();
+    if (clean.isEmpty()) return false;
+
+    static const QRegularExpression progRe(QStringLiteral(
+        R"((\d{1,3})%\s+(\d+(?:\.\d+)?)\s*([KMGT]?i?B|[KMGT])?\s+(\d+(?:\.\d+)?)\s*([KMGT]?i?B|[KMGT])?/s\s+(?:(?:(\d+):)?(\d{1,2}):(\d{2})(\s+ETA)?|--:--\s+ETA|-\s*stalled\s*-))"),
+        QRegularExpression::CaseInsensitiveOption);
+    QRegularExpressionMatch m = progRe.match(clean);
+    if (!m.hasMatch()) return false;
+
+    auto unitMult = [](const QString& u) -> double {
+        QString upper = u.trimmed().toUpper();
+        if (upper.startsWith('K')) return 1024.0;
+        if (upper.startsWith('M')) return 1024.0 * 1024.0;
+        if (upper.startsWith('G')) return 1024.0 * 1024.0 * 1024.0;
+        if (upper.startsWith('T')) return 1024.0 * 1024.0 * 1024.0 * 1024.0;
+        return 1.0;
+    };
+
+    bool okPct = false, okBytes = false, okSpeed = false;
+    int pct = m.captured(1).toInt(&okPct);
+    double bytesVal = m.captured(2).toDouble(&okBytes);
+    double speedVal = m.captured(4).toDouble(&okSpeed);
+    if (!okPct || !okBytes || !okSpeed) return false;
+
+    outPercent = qBound(0, pct, 100);
+    outBytes = static_cast<qint64>(bytesVal * unitMult(m.captured(3)));
+    outSpeedBytesPerSec = speedVal * unitMult(m.captured(5));
+
+    outEtaSeconds = 0;
+    if (!m.captured(9).isEmpty()) { // Explicit "ETA" suffix
+        int h = m.captured(6).isEmpty() ? 0 : m.captured(6).toInt();
+        int min = m.captured(7).toInt();
+        int sec = m.captured(8).toInt();
+        outEtaSeconds = h * 3600 + min * 60 + sec;
+    }
+    return true;
+}
+
 SftpClient::SftpClient(QObject* parent) : QObject(parent) {
     m_browseProcess = new QProcess(this);
     connect(m_browseProcess, &QProcess::readyReadStandardOutput, this, &SftpClient::onBrowseProcessReadyRead);
@@ -263,7 +332,8 @@ void SftpClient::cancelCurrentOperation() {
     m_onBrowseComplete = nullptr;
 }
 
-QProcess* SftpClient::launchSftpBatch(const QStringList& commands, QString& outError, QObject* processParent) {
+QProcess* SftpClient::launchSftpBatch(const QStringList& commands, QString& outError, QObject* processParent,
+                                    int* outPtyMasterFd) {
     if (m_config.password.isEmpty() || m_config.totpSecret.isEmpty()) {
         auto& cfgMgr = ConfigManager::instance();
         if (!m_config.id.isEmpty() && cfgMgr.hasSession(m_config.id)) {
@@ -418,10 +488,55 @@ QProcess* SftpClient::launchSftpBatch(const QStringList& commands, QString& outE
 
     QProcess* proc = processParent ? m_browseProcess : new QProcess(this);
     proc->setProcessEnvironment(env);
+
+    int ptyMaster = -1;
+    int ptySlave = -1;
+#if defined(Q_OS_UNIX) && !defined(Q_OS_WIN)
+    if (outPtyMasterFd) {
+        *outPtyMasterFd = -1;
+        struct winsize ws {};
+        ws.ws_col = 120;
+        ws.ws_row = 24;
+        if (::openpty(&ptyMaster, &ptySlave, nullptr, nullptr, &ws) == 0) {
+            struct termios tio {};
+            if (::tcgetattr(ptySlave, &tio) == 0) {
+                tio.c_oflag &= ~static_cast<tcflag_t>(ONLCR);
+                ::tcsetattr(ptySlave, TCSANOW, &tio);
+            }
+            ::fcntl(ptyMaster, F_SETFL, ::fcntl(ptyMaster, F_GETFL, 0) | O_NONBLOCK);
+            ::fcntl(ptyMaster, F_SETFD, FD_CLOEXEC);
+            ::fcntl(ptySlave, F_SETFD, FD_CLOEXEC);
+            proc->setChildProcessModifier([ptyMaster, ptySlave]() {
+                ::setsid();
+                ::ioctl(ptySlave, TIOCSCTTY, 0);
+                ::dup2(ptySlave, STDOUT_FILENO);
+                if (ptyMaster >= 0) ::close(ptyMaster);
+                if (ptySlave > 2) ::close(ptySlave);
+            });
+            *outPtyMasterFd = ptyMaster;
+        }
+    }
+#else
+    Q_UNUSED(outPtyMasterFd);
+#endif
+
     proc->start(sftpExe, args);
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_WIN)
+    if (ptySlave >= 0) {
+        ::close(ptySlave);
+        ptySlave = -1;
+    }
+#endif
 
     if (!proc->waitForStarted(5000)) {
         outError = QString("Failed to start SFTP process (%1): %2").arg(sftpExe, proc->errorString());
+#if defined(Q_OS_UNIX) && !defined(Q_OS_WIN)
+        if (ptyMaster >= 0) {
+            ::close(ptyMaster);
+            if (outPtyMasterFd) *outPtyMasterFd = -1;
+        }
+#endif
         if (!processParent) {
             proc->deleteLater();
         }
@@ -681,6 +796,9 @@ void SftpClient::dispatchTransferWorkers() {
         QString fileName = QFileInfo(worker->task.localPath).fileName();
 
         QStringList commands;
+#if defined(Q_OS_UNIX) && !defined(Q_OS_WIN)
+        commands << "progress";
+#endif
         if (worker->task.isUpload) {
             QString targetDir = cleanRemotePath(m_currentDirectory, "");
             if (!targetDir.isEmpty() && targetDir != ".") {
@@ -704,7 +822,8 @@ void SftpClient::dispatchTransferWorkers() {
         }
 
         QString err;
-        QProcess* proc = launchSftpBatch(commands, err, nullptr);
+        int ptyMasterFd = -1;
+        QProcess* proc = launchSftpBatch(commands, err, nullptr, &ptyMasterFd);
         if (!proc) {
             worker->task.status = "Failed";
             worker->task.error = err;
@@ -717,7 +836,50 @@ void SftpClient::dispatchTransferWorkers() {
         }
 
         worker->process = proc;
+        worker->ptyMasterFd = ptyMasterFd;
         m_activeWorkers.append(worker);
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_WIN)
+        if (ptyMasterFd >= 0) {
+            worker->ptyNotifier = new QSocketNotifier(ptyMasterFd, QSocketNotifier::Read, this);
+            connect(worker->ptyNotifier, &QSocketNotifier::activated, this, [worker]() {
+                char buf[4096];
+                while (worker->ptyMasterFd >= 0) {
+                    ssize_t n = ::read(worker->ptyMasterFd, buf, sizeof(buf));
+                    if (n > 0) {
+                        worker->ptyLineBuffer.append(buf, static_cast<qsizetype>(n));
+                    } else {
+                        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+                            if (worker->ptyNotifier) worker->ptyNotifier->setEnabled(false);
+                        }
+                        break;
+                    }
+                }
+                int start = 0;
+                const QByteArray& raw = worker->ptyLineBuffer;
+                for (int i = 0; i < raw.size(); ++i) {
+                    if (raw.at(i) == '\r' || raw.at(i) == '\n') {
+                        QString seg = QString::fromUtf8(raw.mid(start, i - start));
+                        start = i + 1;
+                        int pct = 0, eta = 0;
+                        qint64 bytes = 0;
+                        double spd = 0.0;
+                        if (SftpClient::parseSftpProgressLine(seg, pct, bytes, spd, eta)) {
+                            worker->hasPtyProgress = true;
+                            worker->ptyPercent = pct;
+                            worker->ptyBytes = bytes;
+                            worker->ptySpeedBytesPerSec = spd;
+                            worker->ptyEtaSeconds = eta;
+                            worker->ptyLastUpdateMs = worker->timer.elapsed();
+                        }
+                    }
+                }
+                if (start > 0) {
+                    worker->ptyLineBuffer.remove(0, start);
+                }
+            });
+        }
+#endif
 
         connect(proc, &QProcess::readyReadStandardOutput, this, [worker]() {
             if (worker->process) worker->stdoutBuffer.append(worker->process->readAllStandardOutput());
@@ -944,41 +1106,113 @@ void SftpClient::onProgressTick() {
     for (ActiveTransferWorker* worker : m_activeWorkers) {
         qint64 currentBytes = 0;
         qint64 totalBytes = worker->task.totalBytes;
+        int percent = 0;
+        double speedBps = worker->smoothedSpeed;
+        int etaSeconds = 0;
 
-        if (worker->task.isUpload) {
-            qint64 pos = getUploadBytesTransferred(worker);
-            currentBytes = (pos >= 0) ? pos : worker->lastBytesTransferred;
-        } else {
+        if (!worker->task.isUpload && !worker->task.isDirectory) {
+            // #2: Downloads write directly to localPath; disk size updates smoothly every tick
             QFileInfo fi(worker->task.localPath);
             if (fi.exists()) {
                 currentBytes = fi.size();
+            } else if (worker->hasPtyProgress) {
+                currentBytes = worker->ptyBytes;
             }
-        }
+            if (totalBytes > 0 && currentBytes > totalBytes) {
+                currentBytes = totalBytes;
+            }
 
-        qint64 nowMs = worker->timer.elapsed();
-        qint64 dt = nowMs - worker->lastTimeMs;
-        if (dt >= 150) {
-            qint64 deltaBytes = currentBytes - worker->lastBytesTransferred;
-            if (deltaBytes >= 0 && dt > 0) {
-                double instantSpeed = (deltaBytes * 1000.0) / dt;
-                if (worker->smoothedSpeed <= 0.0) {
-                    worker->smoothedSpeed = instantSpeed;
+            qint64 nowMs = worker->timer.elapsed();
+            qint64 dt = nowMs - worker->lastTimeMs;
+            if (dt >= 150) {
+                qint64 deltaBytes = currentBytes - worker->lastBytesTransferred;
+                if (deltaBytes >= 0 && dt > 0) {
+                    double instantSpeed = (deltaBytes * 1000.0) / dt;
+                    if (worker->smoothedSpeed <= 0.0) {
+                        worker->smoothedSpeed = instantSpeed;
+                    } else {
+                        worker->smoothedSpeed = 0.7 * worker->smoothedSpeed + 0.3 * instantSpeed;
+                    }
+                }
+                worker->lastBytesTransferred = currentBytes;
+                worker->lastTimeMs = nowMs;
+            }
+
+            if (totalBytes > 0) {
+                percent = qBound(0, int((currentBytes * 100) / totalBytes), 100);
+            } else if (worker->hasPtyProgress) {
+                percent = worker->ptyPercent;
+            }
+            speedBps = (worker->hasPtyProgress && worker->ptySpeedBytesPerSec > 0.0)
+                ? worker->ptySpeedBytesPerSec
+                : worker->smoothedSpeed;
+            if (speedBps > 512.0 && totalBytes > currentBytes) {
+                etaSeconds = int((totalBytes - currentBytes) / speedBps);
+            } else if (worker->hasPtyProgress) {
+                etaSeconds = worker->ptyEtaSeconds;
+            }
+        } else if (worker->hasPtyProgress) {
+            // #1: Interpolate between sftp's 1s PTY ticks using reported speed
+            speedBps = worker->ptySpeedBytesPerSec;
+            if (worker->ptyPercent >= 100 && totalBytes > 0) {
+                currentBytes = totalBytes;
+                percent = 100;
+                etaSeconds = 0;
+            } else {
+                qint64 elapsedSincePty = std::clamp<qint64>(worker->timer.elapsed() - worker->ptyLastUpdateMs, 0, 1100);
+                qint64 interpBytes = worker->ptyBytes +
+                    static_cast<qint64>((static_cast<double>(elapsedSincePty) * speedBps) / 1000.0);
+                currentBytes = qMax(worker->ptyBytes, interpBytes);
+                if (totalBytes > 0) {
+                    if (currentBytes >= totalBytes) {
+                        currentBytes = totalBytes - 1;
+                    }
+                    percent = qBound(0, int((currentBytes * 100) / totalBytes), 99);
                 } else {
-                    worker->smoothedSpeed = 0.7 * worker->smoothedSpeed + 0.3 * instantSpeed;
+                    percent = worker->ptyPercent;
+                }
+                if (speedBps > 512.0 && totalBytes > currentBytes) {
+                    etaSeconds = int((totalBytes - currentBytes) / speedBps);
+                } else {
+                    etaSeconds = worker->ptyEtaSeconds;
                 }
             }
             worker->lastBytesTransferred = currentBytes;
-            worker->lastTimeMs = nowMs;
-        }
+            worker->smoothedSpeed = speedBps;
+        } else {
+            if (worker->task.isUpload) {
+                qint64 pos = getUploadBytesTransferred(worker);
+                currentBytes = (pos >= 0) ? pos : worker->lastBytesTransferred;
+            } else {
+                QFileInfo fi(worker->task.localPath);
+                if (fi.exists()) {
+                    currentBytes = fi.size();
+                }
+            }
 
-        int percent = 0;
-        if (totalBytes > 0) {
-            percent = qBound(0, int((currentBytes * 100) / totalBytes), 100);
-        }
+            qint64 nowMs = worker->timer.elapsed();
+            qint64 dt = nowMs - worker->lastTimeMs;
+            if (dt >= 150) {
+                qint64 deltaBytes = currentBytes - worker->lastBytesTransferred;
+                if (deltaBytes >= 0 && dt > 0) {
+                    double instantSpeed = (deltaBytes * 1000.0) / dt;
+                    if (worker->smoothedSpeed <= 0.0) {
+                        worker->smoothedSpeed = instantSpeed;
+                    } else {
+                        worker->smoothedSpeed = 0.7 * worker->smoothedSpeed + 0.3 * instantSpeed;
+                    }
+                }
+                worker->lastBytesTransferred = currentBytes;
+                worker->lastTimeMs = nowMs;
+            }
 
-        int etaSeconds = 0;
-        if (worker->smoothedSpeed > 512.0 && totalBytes > currentBytes) {
-            etaSeconds = int((totalBytes - currentBytes) / worker->smoothedSpeed);
+            if (totalBytes > 0) {
+                percent = qBound(0, int((currentBytes * 100) / totalBytes), 100);
+            }
+            speedBps = worker->smoothedSpeed;
+            if (worker->smoothedSpeed > 512.0 && totalBytes > currentBytes) {
+                etaSeconds = int((totalBytes - currentBytes) / worker->smoothedSpeed);
+            }
         }
 
         TransferProgress p;
@@ -987,7 +1221,7 @@ void SftpClient::onProgressTick() {
         p.isUpload = worker->task.isUpload;
         p.bytesTransferred = currentBytes;
         p.totalBytes = totalBytes;
-        p.speedBytesPerSec = worker->smoothedSpeed;
+        p.speedBytesPerSec = speedBps;
         p.percent = percent;
         p.etaSeconds = etaSeconds;
         p.queueIndex = m_completedTasksInBatch + 1;
