@@ -130,6 +130,9 @@ def cmd_check(args, meta, root_dir):
         "x86_64-w64-mingw32-objdump": shutil.which("x86_64-w64-mingw32-objdump"),
         "makensis": shutil.which("makensis"),
         "windeployqt": shutil.which("windeployqt"),
+        "linuxdeploy": shutil.which("linuxdeploy"),
+        "linuxdeploy-plugin-qt": shutil.which("linuxdeploy-plugin-qt"),
+        "appimagetool": shutil.which("appimagetool"),
         "qmake6": shutil.which("qmake6") or shutil.which("qmake")
     }
     for tool, p in tools.items():
@@ -262,10 +265,88 @@ def cmd_stage(args, meta, root_dir):
     print(f"[qtbuild] Staging complete: {stage_dir}")
     return stage_dir
 
+def package_appimage(meta, root_dir, build_dir, stage_dir, releases_dir):
+    """Build a portable Linux AppImage from staged files if linuxdeploy/appimagetool is available."""
+    linuxdeploy = shutil.which("linuxdeploy")
+    appimagetool = shutil.which("appimagetool")
+    if not linuxdeploy and not appimagetool:
+        print("[qtbuild] Notice: linuxdeploy/appimagetool not found. Skipping AppImage generation.")
+        return
+
+    app_name = meta["name"]
+    app_id = meta["id"]
+    version = meta["version"]
+    appimage_name = f"{app_name}-v{version}-linux-x86_64.AppImage"
+    appimage_path = os.path.join(releases_dir, appimage_name)
+
+    appdir = os.path.join(build_dir, "AppDir")
+    if os.path.exists(appdir):
+        shutil.rmtree(appdir)
+    usr_dir = os.path.join(appdir, "usr")
+    shutil.copytree(stage_dir, usr_dir, symlinks=True)
+
+    desktop_src = os.path.join(stage_dir, "share", "applications", f"{app_id}.desktop")
+    desktop_dest = os.path.join(appdir, f"{app_id}.desktop")
+    if os.path.exists(desktop_src):
+        shutil.copy2(desktop_src, desktop_dest)
+
+    icon_dest = os.path.join(appdir, f"{app_id}.png")
+    for candidate in (
+        os.path.join(root_dir, "resources", f"{app_id}.png"),
+        os.path.join(root_dir, "resources", f"{app_id}-256.png"),
+        os.path.join(stage_dir, "share", "icons", "hicolor", "256x256", "apps", f"{app_id}.png"),
+    ):
+        if os.path.exists(candidate):
+            shutil.copy2(candidate, icon_dest)
+            break
+
+    if linuxdeploy:
+        env = os.environ.copy()
+        env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+        env["VERSION"] = version
+        env["OUTPUT"] = appimage_path
+        qmake = shutil.which("qmake6") or shutil.which("qmake")
+        if qmake:
+            env["QMAKE"] = qmake
+        cmd = [linuxdeploy, "--appdir", appdir]
+        main_bin = os.path.join(usr_dir, "bin", meta["main_executable"])
+        if os.path.exists(main_bin):
+            cmd.extend(["--executable", main_bin])
+        for helper in meta.get("helper_executables", []):
+            helper_bin = os.path.join(usr_dir, "bin", helper)
+            if os.path.exists(helper_bin):
+                cmd.extend(["--executable", helper_bin])
+        if os.path.exists(desktop_dest):
+            cmd.extend(["--desktop-file", desktop_dest])
+        if os.path.exists(icon_dest):
+            cmd.extend(["--icon-file", icon_dest])
+        if shutil.which("linuxdeploy-plugin-qt"):
+            cmd.extend(["--plugin", "qt"])
+        cmd.extend(["--output", "appimage"])
+        print(f"[qtbuild] Creating Linux AppImage: {appimage_path}...")
+        run_command(cmd, cwd=releases_dir, env=env)
+    else:
+        apprun_path = os.path.join(appdir, "AppRun")
+        with open(apprun_path, "w", encoding="utf-8") as f:
+            f.write("#!/usr/bin/env bash\n")
+            f.write('HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n')
+            f.write(f'exec "$HERE/usr/bin/{meta["main_executable"]}" "$@"\n')
+        os.chmod(apprun_path, 0o755)
+        print(f"[qtbuild] Creating Linux AppImage: {appimage_path}...")
+        env = os.environ.copy()
+        env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+        run_command([appimagetool, appdir, appimage_path], cwd=releases_dir, env=env)
+
+    if os.path.exists(appimage_path):
+        size_mb = os.path.getsize(appimage_path) / (1024 * 1024)
+        print(f"[qtbuild] Created: {appimage_name} ({size_mb:.2f} MB)")
+
+
 def cmd_package(args, meta, root_dir):
-    """Package staged files into distribution archives (.tar.gz, .zip, NSIS .exe)."""
+    """Package staged files into distribution archives (.tar.gz, .AppImage, .zip, NSIS .exe)."""
     preset = args.preset or detect_default_preset(args.target)
     is_windows = "win" in preset
+    build_dir = os.path.join(root_dir, "build", preset)
     
     # 1. Build and Stage
     cmd_build(args, meta, root_dir)
@@ -277,7 +358,7 @@ def cmd_package(args, meta, root_dir):
     app_name = meta["name"]
     version = meta["version"]
 
-    # 2. Package Linux Tarball
+    # 2. Package Linux Tarball + AppImage
     if not is_windows:
         tar_name = f"{app_name}-v{version}-linux-x86_64.tar.gz"
         tar_path = os.path.join(releases_dir, tar_name)
@@ -289,12 +370,14 @@ def cmd_package(args, meta, root_dir):
         size_mb = os.path.getsize(tar_path) / (1024 * 1024)
         print(f"[qtbuild] Created: {tar_name} ({size_mb:.2f} MB)")
 
-    # 3. Package Windows Zip + NSIS Installer
+        package_appimage(meta, root_dir, build_dir, stage_dir, releases_dir)
+
+    # 3. Package Windows Zip + Portable Zip + NSIS Installer
     else:
-        # Portable Zip
+        # Standard Zip
         zip_name = f"{app_name}-v{version}-windows-x64.zip"
         zip_path = os.path.join(releases_dir, zip_name)
-        print(f"[qtbuild] Creating Windows Portable ZIP: {zip_path}...")
+        print(f"[qtbuild] Creating Windows ZIP: {zip_path}...")
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             for root, _, files in os.walk(stage_dir):
                 for f in files:
@@ -303,6 +386,20 @@ def cmd_package(args, meta, root_dir):
                     zf.write(full_p, arcname=rel_p)
         size_mb = os.path.getsize(zip_path) / (1024 * 1024)
         print(f"[qtbuild] Created: {zip_name} ({size_mb:.2f} MB)")
+
+        # Portable USB Zip (includes 'portable' marker file at root)
+        portable_zip_name = f"{app_name}-v{version}-windows-x64-portable.zip"
+        portable_zip_path = os.path.join(releases_dir, portable_zip_name)
+        print(f"[qtbuild] Creating Windows Portable USB ZIP: {portable_zip_path}...")
+        with zipfile.ZipFile(portable_zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for root, _, files in os.walk(stage_dir):
+                for f in files:
+                    full_p = os.path.join(root, f)
+                    rel_p = os.path.relpath(full_p, stage_dir)
+                    zf.write(full_p, arcname=rel_p)
+            zf.writestr("portable", "NiceTerm Portable Mode\n")
+        p_size_mb = os.path.getsize(portable_zip_path) / (1024 * 1024)
+        print(f"[qtbuild] Created: {portable_zip_name} ({p_size_mb:.2f} MB)")
 
         # NSIS Installer
         makensis = shutil.which("makensis")
@@ -337,7 +434,22 @@ def cmd_release(args, meta, root_dir):
     releases_dir = os.path.join(root_dir, "releases")
     os.makedirs(releases_dir, exist_ok=True)
 
-    cmd_package(args, meta, root_dir)
+    if args.target == "all":
+        targets = ["linux", "windows-cross"] if platform.system().lower() == "linux" else ["windows-msvc"]
+        for t in targets:
+            t_args = argparse.Namespace(**vars(args))
+            t_args.target = t
+            t_args.preset = None
+            cmd_package(t_args, meta, root_dir)
+    elif not args.target and not args.preset and platform.system().lower() == "linux":
+        cmd_package(args, meta, root_dir)
+        if shutil.which("x86_64-w64-mingw32-gcc"):
+            win_args = argparse.Namespace(**vars(args))
+            win_args.target = "windows-cross"
+            win_args.preset = None
+            cmd_package(win_args, meta, root_dir)
+    else:
+        cmd_package(args, meta, root_dir)
 
     print("[qtbuild] Generating releases/SHA256SUMS.txt...")
     sums = []
@@ -368,7 +480,7 @@ def main():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", default=os.getcwd(), help="Project root directory")
     common.add_argument("--preset", help="CMake preset to use")
-    common.add_argument("--target", choices=["linux", "windows-cross", "windows-mingw", "windows-msvc"], help="Target platform")
+    common.add_argument("--target", choices=["linux", "windows-cross", "windows-mingw", "windows-msvc", "all"], help="Target platform")
 
     parser = argparse.ArgumentParser(description="qt-buildkit unified build CLI", parents=[common])
     subparsers = parser.add_subparsers(dest="command", required=True)

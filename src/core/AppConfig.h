@@ -29,6 +29,8 @@ public:
     explicit AppConfig(QObject* parent = nullptr);
     static AppConfig& instance();
 
+    static bool isPortableMode();
+    static QString portableDirectory();
     static QString defaultDirectory();
     static QString defaultAppConfigPath();
     static QString defaultSessionsPath();

@@ -643,27 +643,44 @@ bool Theme::loadTheme(const QString& filePath) {
     QString targetPath = filePath.trimmed();
 
     if (targetPath.isEmpty()) {
-        // Search default locations in priority order
-        const QString candidates[] = {
-            defaultThemePath(),
-            QDir::homePath() + "/.config/NiceTerm/NiceTerm/theme.json",
-            QDir::homePath() + "/.config/NiceTerm/theme.json",
-            QDir::homePath() + "/.config/niceterm/theme.json",
-            QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) + "/theme.json",
-            QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + "/niceterm/theme.json",
-            QCoreApplication::applicationDirPath() + "/theme.json",
-            QDir::currentPath() + "/theme.json",
-            QCoreApplication::applicationDirPath() + "/themes/niceterm-dark.json",
-            QDir::currentPath() + "/themes/niceterm-dark.json",
-            QCoreApplication::applicationDirPath() + "/../share/niceterm/themes/niceterm-dark.json",
-            QDir::homePath() + "/.local/share/niceterm/themes/niceterm-dark.json",
-            "/usr/local/share/niceterm/themes/niceterm-dark.json",
-            "/usr/share/niceterm/themes/niceterm-dark.json"
-        };
-        for (const auto& path : candidates) {
-            if (QFileInfo::exists(path)) {
-                targetPath = path;
-                break;
+        if (AppConfig::isPortableMode()) {
+            const QString portableDir = AppConfig::portableDirectory();
+            const QString appDir = QCoreApplication::applicationDirPath();
+            const QString portableCandidates[] = {
+                defaultThemePath(),
+                portableDir + "/themes/niceterm-dark.json",
+                appDir + "/theme.json",
+                appDir + "/themes/niceterm-dark.json"
+            };
+            for (const auto& path : portableCandidates) {
+                if (QFileInfo::exists(path)) {
+                    targetPath = path;
+                    break;
+                }
+            }
+        } else {
+            // Search default locations in priority order
+            const QString candidates[] = {
+                defaultThemePath(),
+                QDir::homePath() + "/.config/NiceTerm/NiceTerm/theme.json",
+                QDir::homePath() + "/.config/NiceTerm/theme.json",
+                QDir::homePath() + "/.config/niceterm/theme.json",
+                QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) + "/theme.json",
+                QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + "/niceterm/theme.json",
+                QCoreApplication::applicationDirPath() + "/theme.json",
+                QDir::currentPath() + "/theme.json",
+                QCoreApplication::applicationDirPath() + "/themes/niceterm-dark.json",
+                QDir::currentPath() + "/themes/niceterm-dark.json",
+                QCoreApplication::applicationDirPath() + "/../share/niceterm/themes/niceterm-dark.json",
+                QDir::homePath() + "/.local/share/niceterm/themes/niceterm-dark.json",
+                "/usr/local/share/niceterm/themes/niceterm-dark.json",
+                "/usr/share/niceterm/themes/niceterm-dark.json"
+            };
+            for (const auto& path : candidates) {
+                if (QFileInfo::exists(path)) {
+                    targetPath = path;
+                    break;
+                }
             }
         }
     } else if (!QFileInfo::exists(targetPath)) {

@@ -248,6 +248,23 @@ int main() {
     std::remove(sshIncFile.c_str());
     std::remove(sshMainFile.c_str());
 
+    // 7. Portable path discovery
+    {
+        const std::string portableDir = "/tmp/niceterm_cli_portable_test";
+        ensureParentDir(portableDir + "/app_config.json");
+        {
+            std::ofstream cfgOut(portableDir + "/app_config.json");
+            cfgOut << "{\"sessionConfigPath\": \"usb_sessions.json\"}\n";
+        }
+        setenv("NICETERM_PORTABLE_DIR", portableDir.c_str(), 1);
+        assert(portableDataDir() == portableDir);
+        assert(defaultNiceTermAppConfigPath() == portableDir + "/app_config.json");
+        assert(defaultNiceTermSessionsPath() == portableDir + "/usb_sessions.json");
+        unsetenv("NICETERM_PORTABLE_DIR");
+        std::remove((portableDir + "/app_config.json").c_str());
+        rmdir(portableDir.c_str());
+    }
+
     std::cout << "All zero-Qt standalone tests passed.\n";
     return 0;
 }
