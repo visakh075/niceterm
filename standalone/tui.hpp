@@ -709,6 +709,19 @@ inline int runSshImportTui(std::vector<SessionConfig>& savedSessions,
             std::string nf = promptLineTui("Target Folder", targetFolder);
             if (!nf.empty()) targetFolder = nf;
         } else if (k == '\r' || k == '\n') {
+            bool hasKeysToImport = false;
+            for (size_t i = 0; i < imported.size(); ++i) {
+                if (selected[i] && !imported[i].keyPath.empty()) {
+                    hasKeysToImport = true;
+                    break;
+                }
+            }
+            if (isEncrypted && hasKeysToImport && !importVaultKeys) {
+                std::string ans = promptLineTui("Import referenced SSH key(s) into Embedded Key Vault? (y/N)", "n");
+                if (toLowerStr(ans) == "y" || toLowerStr(ans) == "yes") {
+                    importVaultKeys = true;
+                }
+            }
             std::vector<SessionConfig> chosen;
             std::map<std::string, std::string> importedKeyMap;
             for (size_t i = 0; i < imported.size(); ++i) {
