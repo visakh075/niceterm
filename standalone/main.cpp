@@ -564,6 +564,8 @@ void printHelp() {
               << "  -v, --version               Show version\n"
               << "  -s, --session <name_or_id>  Open a saved NiceTerm session\n"
               << "  --list-sessions             List saved NiceTerm sessions\n"
+              << "  --vault                     Open Embedded SSH Key Vault manager\n"
+              << "  --list-keys                 List Embedded SSH Key Vault entries\n"
               << "  --import-ssh [path]         Import hosts from ~/.ssh/config into sessions.json\n"
               << "  --add-session               Interactively add & save a new session\n"
               << "  --delete-session <name|id>  Delete a saved session\n"
@@ -594,7 +596,7 @@ void printHelp() {
 int main(int argc, char* argv[]) {
     bool hasHost = false, hasSession = false, listSessions = false, forceLocal = false, hasSerial = false;
     bool addSession = false, deleteSession = false, initSessions = false, encryptSessions = false, decryptSessions = false, encryptFlag = false;
-    bool hasLog = false, noAppend = false, importSsh = false;
+    bool hasLog = false, noAppend = false, importSsh = false, openVault = false, listKeys = false;
     std::string hostArg, sessionArg, deleteArg, sessionsFileArg, passphraseArg, serialArg, userArg, keyArg, authArg, totpArg, passArg, cmdArg, logArg, importSshPath;
     std::string logModeArg = "plain";
     int portArg = 22, baudArg = 115200;
@@ -613,6 +615,8 @@ int main(int argc, char* argv[]) {
         else if (a == "-H" || a == "--host") { hasHost = true; hostArg = needVal(a.c_str()); }
         else if (a == "-s" || a == "--session") { hasSession = true; sessionArg = needVal(a.c_str()); }
         else if (a == "--list-sessions") { listSessions = true; }
+        else if (a == "--vault") { openVault = true; }
+        else if (a == "--list-keys") { listKeys = true; }
         else if (a == "--import-ssh") {
             importSsh = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') {
@@ -766,6 +770,36 @@ int main(int argc, char* argv[]) {
         for (const auto& s : sessions) {
             std::cout << formatSessionSummary(s) << "  [id: " << s.id << "]\n";
         }
+        return 0;
+    }
+
+    if (listKeys) {
+        std::vector<SessionConfig> sessions;
+        if (!loadSessionsHelper(sessions, false)) return 1;
+        for (const auto& k : getCachedVaultKeys(activeSessionsPath)) {
+            std::cout << k.name << " (" << k.keyType << ")  [id: " << k.id << "]\n";
+        }
+        return 0;
+    }
+
+    if (openVault) {
+        if (!isatty(STDIN_FILENO)) {
+            std::cerr << "--vault requires an interactive terminal.\n";
+            return 1;
+        }
+        std::vector<SessionConfig> sessions;
+        if (!loadSessionsHelper(sessions, true)) return 1;
+        struct termios orig {}, raw {};
+        tcgetattr(STDIN_FILENO, &orig);
+        raw = orig;
+        raw.c_lflag &= ~static_cast<tcflag_t>(ICANON | ECHO);
+        raw.c_cc[VMIN] = 1;
+        raw.c_cc[VTIME] = 0;
+        tcsetattr(STDIN_FILENO, TCSANOW, &raw);
+        tuiWrite(STDOUT_FILENO, "\x1b[?1049h\x1b[?25l");
+        runKeyVaultTui(activeSessionsPath, activePassphrase, activeEncrypted, sessions, raw);
+        tcsetattr(STDIN_FILENO, TCSANOW, &orig);
+        tuiWrite(STDOUT_FILENO, "\x1b[?25h\x1b[?1049l");
         return 0;
     }
 

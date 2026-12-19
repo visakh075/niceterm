@@ -301,7 +301,129 @@ inline std::string joinCommaList(const std::vector<std::string>& v) {
     return out;
 }
 
-inline bool runSessionEditorTui(SessionConfig& cfg, bool isNew, const struct termios& rawMode) {
+inline std::string detectKeyTypeCli(const std::string& pem) {
+    if (pem.find("BEGIN OPENSSH PRIVATE KEY") != std::string::npos) return "OpenSSH";
+    if (pem.find("BEGIN RSA PRIVATE KEY") != std::string::npos) return "RSA";
+    if (pem.find("BEGIN EC PRIVATE KEY") != std::string::npos) return "ECDSA";
+    if (pem.find("BEGIN DSA PRIVATE KEY") != std::string::npos) return "DSA";
+    if (pem.find("BEGIN ENCRYPTED PRIVATE KEY") != std::string::npos) return "PKCS#8 (Encrypted)";
+    if (pem.find("BEGIN PRIVATE KEY") != std::string::npos) return "PKCS#8";
+    return "SSH";
+}
+
+inline void runKeyVaultTui(const std::string& sessionsPath,
+                           const std::string& passphrase,
+                           bool isEncrypted,
+                           const std::vector<SessionConfig>& savedSessions,
+                           const struct termios& rawMode) {
+    if (!isEncrypted || passphrase.empty()) {
+        tuiWrite(STDOUT_FILENO, "\x1b[2J\x1b[H\x1b[1;33mEmbedded Key Vault requires an encrypted sessions file.\x1b[0m\r\n"
+                                "Run `niceterm-cli --encrypt-sessions` or create an encrypted file first (Ctrl+O).\r\n"
+                                "\r\nPress any key to return...");
+        readTuiKey(rawMode);
+        return;
+    }
+
+    const char* homeEnv = std::getenv("HOME");
+    std::string homeStr = homeEnv ? std::string(homeEnv) : ".";
+    size_t cursor = 0;
+    std::string statusMsg;
+
+    while (true) {
+        auto& keys = sessionBundleCache()[sessionsPath].keys;
+        size_t totalRows = keys.size() + 1; // +1 for Import action
+        if (cursor >= totalRows) cursor = totalRows - 1;
+
+        std::ostringstream oss;
+        oss << "\x1b[2J\x1b[H";
+        oss << "\x1b[1;36m==========================================================================\x1b[0m\n";
+        oss << "  \x1b[1;37mEmbedded SSH Key Vault\x1b[0m  |  " << keys.size() << " key(s)  (scrypt + AES-256-GCM)\n";
+        oss << "\x1b[1;36m==========================================================================\x1b[0m\n";
+        oss << "  \x1b[33ma/Enter\x1b[0m: Import  \x1b[33mp\x1b[0m: Passphrase  \x1b[33mr\x1b[0m: Rename  \x1b[33md\x1b[0m: Delete  \x1b[33mq/Esc\x1b[0m: Back\n";
+        if (!statusMsg.empty()) oss << "  \x1b[32m" << statusMsg << "\x1b[0m\n";
+        oss << "\n";
+
+        for (size_t i = 0; i < keys.size(); ++i) {
+            const auto& k = keys[i];
+            std::string prot = k.encryptedPrivateKey.empty() ? "AES-GCM" : "scrypt";
+            if (!k.keyPassphrase.empty()) prot += "+Pass";
+            std::string line = k.name + "  (" + k.keyType + ", " + prot + ")";
+            if (i == cursor) oss << "  \x1b[1;44;97m * " << line << " \x1b[0m\n";
+            else oss << "    " << line << "\n";
+        }
+        std::string importLabel = "[+ Import SSH Key File...]";
+        if (cursor == keys.size()) oss << "  \x1b[1;44;97m > " << importLabel << " \x1b[0m\n";
+        else oss << "    \x1b[36m" << importLabel << "\x1b[0m\n";
+
+        tuiWrite(STDOUT_FILENO, oss.str());
+        int k = readTuiKey(rawMode);
+        if (k < 0 || k == 0x1b || k == 'q' || k == 'Q') return;
+
+        if (k == 1000 && cursor > 0) --cursor;
+        else if (k == 1001 && cursor + 1 < totalRows) ++cursor;
+        else if (k == 'a' || k == 'A' || ((k == '\r' || k == '\n') && cursor == keys.size())) {
+            std::string picked = runFileBrowserTui(homeStr + "/.ssh", "Select SSH Private Key to Import", rawMode, false);
+            if (!picked.empty()) {
+                std::string rawPem = readFileString(picked);
+                if (rawPem.find("PRIVATE KEY") == std::string::npos) {
+                    secureZero(rawPem);
+                    statusMsg = "Not a valid SSH/PEM private key.";
+                } else {
+                    size_t sl = picked.find_last_of('/');
+                    std::string defName = (sl != std::string::npos) ? picked.substr(sl + 1) : picked;
+                    std::string keyName = promptLineTui("Key Name", defName);
+                    if (keyName.empty()) keyName = defName;
+                    std::string keyPass = promptLineTui("OpenSSH Key Passphrase (optional)", "", true);
+
+                    EmbeddedKeyConfig ek;
+                    ek.id = generateSessionId();
+                    ek.name = keyName;
+                    ek.keyType = detectKeyTypeCli(rawPem);
+                    ek.encryptedPrivateKey = encryptVaultSecret(rawPem, passphrase);
+                    ek.keyPassphrase = keyPass;
+                    secureZero(rawPem);
+                    secureZero(keyPass);
+                    if (ek.encryptedPrivateKey.empty()) {
+                        statusMsg = "Failed to encrypt key.";
+                    } else {
+                        keys.push_back(std::move(ek));
+                        saveSessionsFile(sessionsPath, passphrase, savedSessions);
+                        statusMsg = "Imported key: " + keyName;
+                        cursor = keys.size() - 1;
+                    }
+                }
+            }
+        } else if ((k == 'p' || k == 'P') && cursor < keys.size()) {
+            std::string newPass = promptLineTui("Key Passphrase (leave empty to remove)", "", true);
+            secureZero(keys[cursor].keyPassphrase);
+            keys[cursor].keyPassphrase = newPass;
+            secureZero(newPass);
+            saveSessionsFile(sessionsPath, passphrase, savedSessions);
+            statusMsg = keys[cursor].keyPassphrase.empty() ? "Removed key passphrase." : "Updated key passphrase.";
+        } else if ((k == 'r' || k == 'R') && cursor < keys.size()) {
+            std::string newName = promptLineTui("Rename Key", keys[cursor].name);
+            if (!newName.empty()) {
+                keys[cursor].name = newName;
+                saveSessionsFile(sessionsPath, passphrase, savedSessions);
+                statusMsg = "Renamed key to: " + newName;
+            }
+        } else if ((k == 'd' || k == 'D') && cursor < keys.size()) {
+            std::string ans = promptLineTui("Delete key '" + keys[cursor].name + "'? (y/N)", "n");
+            if (toLowerStr(ans) == "y" || toLowerStr(ans) == "yes") {
+                std::string removed = keys[cursor].name;
+                keys[cursor].scrubSecrets();
+                keys.erase(keys.begin() + static_cast<ptrdiff_t>(cursor));
+                saveSessionsFile(sessionsPath, passphrase, savedSessions);
+                statusMsg = "Deleted key: " + removed;
+            }
+        }
+    }
+}
+
+inline bool runSessionEditorTui(SessionConfig& cfg,
+                                bool isNew,
+                                const struct termios& rawMode,
+                                const std::string& sessionsPath = "") {
     if (isNew && cfg.id.empty()) cfg.id = generateSessionId();
 
     struct Field {
@@ -327,6 +449,12 @@ inline bool runSessionEditorTui(SessionConfig& cfg, bool isNew, const struct ter
             fields.push_back({"Username", cfg.username, 0});
             fields.push_back({"Auth Type (Enter to cycle)", cfg.authType, 2});
             fields.push_back({"Private Key Path (Browse)", cfg.keyPath, 0});
+            std::string vaultKeyLabel = "(None)";
+            if (!cfg.embeddedKeyId.empty() && !sessionsPath.empty()) {
+                EmbeddedKeyConfig ek = findCachedVaultKey(sessionsPath, cfg.embeddedKeyId);
+                vaultKeyLabel = ek.isValid() ? (ek.name + " (" + ek.keyType + ")") : ("Missing (" + cfg.embeddedKeyId + ")");
+            }
+            fields.push_back({"Embedded Key Vault (Enter to cycle)", vaultKeyLabel, 12});
             fields.push_back({"Password", cfg.password.empty() ? "" : "********", 0});
             fields.push_back({"TOTP 2FA Secret", cfg.totpSecret.empty() ? "" : "********", 0});
             fields.push_back({"Auto Submit 2FA (toggle)", cfg.autoSubmit2Fa ? "true" : "false", 10});
@@ -427,6 +555,21 @@ inline bool runSessionEditorTui(SessionConfig& cfg, bool isNew, const struct ter
                 cfg.autoSubmit2Fa = !cfg.autoSubmit2Fa;
             } else if (f.action == 11) {
                 cfg.logAppend = !cfg.logAppend;
+            } else if (f.action == 12) {
+                auto vKeys = sessionsPath.empty() ? std::vector<EmbeddedKeyConfig>{} : getCachedVaultKeys(sessionsPath);
+                if (vKeys.empty()) {
+                    cfg.embeddedKeyId.clear();
+                } else if (cfg.embeddedKeyId.empty()) {
+                    cfg.embeddedKeyId = vKeys[0].id;
+                    if (cfg.authType == "interactive") cfg.authType = "key";
+                } else {
+                    size_t pos = vKeys.size();
+                    for (size_t vi = 0; vi < vKeys.size(); ++vi) {
+                        if (vKeys[vi].id == cfg.embeddedKeyId) { pos = vi; break; }
+                    }
+                    if (pos + 1 < vKeys.size()) cfg.embeddedKeyId = vKeys[pos + 1].id;
+                    else cfg.embeddedKeyId.clear();
+                }
             } else {
                 if (f.label == "Name") cfg.name = promptLineTui("Session Name", cfg.name);
                 else if (f.label == "Folder") cfg.folder = promptLineTui("Folder", cfg.folder);
@@ -689,6 +832,7 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         addAction("Quick UART / Serial Connect...", "[UART]", "Connect to a serial/UART port", 3);
         addAction("Import from SSH Config (~/.ssh/config)...", "[IMPORT]", "Browse & import hosts from ~/.ssh/config", 5);
         addAction("New Session...", "[NEW]", "Create a new saved session", 7);
+        addAction("Embedded Key Vault...", "[VAULT]", "Import, passphrase, rename, or delete vault SSH keys (Ctrl+K)", 8);
         addAction("Open / Switch Sessions File...", "[FILE]", "Browse or create a sessions.json file", 6);
         addAction("Quit", "[EXIT]", "Exit NiceTerm CLI", 4);
 
@@ -723,7 +867,7 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         oss << "\x1b[1;97m  NiceTerm CLI Workspace\x1b[0;37m  |  " << savedSessions.size() << " saved session(s)\x1b[0m\n";
         oss << "  \x1b[2mFile: " << sessionsPath << (isEncrypted ? " [Encrypted]" : " [Plain]") << "\x1b[0m\n";
         oss << "\x1b[1;36m==========================================================================\x1b[0m\n";
-        oss << "  \x1b[33mEnter\x1b[0m: Open/Toggle  \x1b[33mCtrl+N\x1b[0m: New  \x1b[33mCtrl+E\x1b[0m: Edit  \x1b[33mCtrl+D\x1b[0m: Del  \x1b[33mCtrl+S\x1b[0m: Import  \x1b[33mCtrl+O\x1b[0m: File\n";
+        oss << "  \x1b[33mEnter\x1b[0m: Open/Toggle  \x1b[33mCtrl+N\x1b[0m: New  \x1b[33mCtrl+E\x1b[0m: Edit  \x1b[33mCtrl+D\x1b[0m: Del  \x1b[33mCtrl+K\x1b[0m: Vault  \x1b[33mCtrl+S\x1b[0m: Import  \x1b[33mCtrl+O\x1b[0m: File\n";
         if (!filter.empty()) oss << "  \x1b[33mFilter:\x1b[0m " << filter << "\n";
         if (!statusMsg.empty()) oss << "  \x1b[32m" << statusMsg << "\x1b[0m\n";
         oss << "\n";
@@ -805,7 +949,7 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
             else expandedFolders.insert(fp);
         } else if (k == 14 || k == 1012) { // Ctrl+N or F3 -> New Session
             SessionConfig newCfg;
-            if (runSessionEditorTui(newCfg, true, raw)) {
+            if (runSessionEditorTui(newCfg, true, raw, sessionsPath)) {
                 savedSessions.push_back(newCfg);
                 if (saveSessionsFile(sessionsPath, passphrase, savedSessions)) {
                     statusMsg = "Saved new session: " + newCfg.name;
@@ -814,12 +958,14 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         } else if (k == 5 || k == 1011) { // Ctrl+E or F2 -> Edit Selected
             if (!visible.empty() && items[visible[selected]].kind == 0) {
                 size_t idx = items[visible[selected]].sessionIdx;
-                if (runSessionEditorTui(savedSessions[idx], false, raw)) {
+                if (runSessionEditorTui(savedSessions[idx], false, raw, sessionsPath)) {
                     if (saveSessionsFile(sessionsPath, passphrase, savedSessions)) {
                         statusMsg = "Updated session: " + savedSessions[idx].name;
                     }
                 }
             }
+        } else if (k == 11) { // Ctrl+K -> Embedded Key Vault
+            runKeyVaultTui(sessionsPath, passphrase, isEncrypted, savedSessions, raw);
         } else if (k == 4 || k == 1002) { // Ctrl+D or Del -> Delete Selected
             if (!visible.empty() && items[visible[selected]].kind == 0) {
                 size_t idx = items[visible[selected]].sessionIdx;
@@ -870,12 +1016,16 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
             }
             if (picked.kind == 7) {
                 SessionConfig newCfg;
-                if (runSessionEditorTui(newCfg, true, raw)) {
+                if (runSessionEditorTui(newCfg, true, raw, sessionsPath)) {
                     savedSessions.push_back(newCfg);
                     if (saveSessionsFile(sessionsPath, passphrase, savedSessions)) {
                         statusMsg = "Saved new session: " + newCfg.name;
                     }
                 }
+                continue;
+            }
+            if (picked.kind == 8) {
+                runKeyVaultTui(sessionsPath, passphrase, isEncrypted, savedSessions, raw);
                 continue;
             }
             cleanupAndExit(PickerAction::ConnectSession);
