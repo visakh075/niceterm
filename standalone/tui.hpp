@@ -318,7 +318,7 @@ inline void runKeyVaultTui(const std::string& sessionsPath,
                            const struct termios& rawMode) {
     if (!isEncrypted || passphrase.empty()) {
         tuiWrite(STDOUT_FILENO, "\x1b[2J\x1b[H\x1b[1;33mEmbedded Key Vault requires an encrypted sessions file.\x1b[0m\r\n"
-                                "Run `niceterm-cli --encrypt-sessions` or create an encrypted file first (Ctrl+O).\r\n"
+                                "Use 'Session File Security / Password...' in the main menu or `niceterm-cli --encrypt-sessions`.\r\n"
                                 "\r\nPress any key to return...");
         readTuiKey(rawMode);
         return;
@@ -870,6 +870,63 @@ inline void runAppLogTui(const struct termios& rawMode,
     }
 }
 
+inline std::string runSessionFileSecurityTui(const std::string& sessionsPath,
+                                               std::string& passphrase,
+                                               bool& isEncrypted,
+                                               const std::vector<SessionConfig>& savedSessions) {
+    std::string newPass = promptLineTui("New passphrase (empty = save as plain JSON)", "", true);
+    if (newPass.empty()) {
+        if (!getCachedVaultKeys(sessionsPath).empty()) {
+            return "Vault keys present: cannot save as plain JSON.";
+        }
+        std::string confirm = promptLineTui("Save sessions file as UNENCRYPTED plain JSON? (y/N)", "n");
+        if (toLowerStr(confirm) != "y" && toLowerStr(confirm) != "yes") {
+            return "Cancelled.";
+        }
+        if (saveSessionsFile(sessionsPath, "", savedSessions)) {
+            secureZero(passphrase);
+            passphrase.clear();
+            isEncrypted = false;
+            appLogInfo("Sessions file saved as plain JSON: " + sessionsPath);
+            return "Sessions file saved as plain JSON.";
+        }
+        return "Failed to save sessions file.";
+    }
+
+    std::string confirmPass = promptLineTui("Confirm new passphrase", "", true);
+    if (newPass != confirmPass) {
+        secureZero(newPass);
+        secureZero(confirmPass);
+        return "Passphrases do not match.";
+    }
+    secureZero(confirmPass);
+
+    // Re-wrap any existing vault keys under the new file passphrase
+    auto& keys = sessionBundleCache()[sessionsPath].keys;
+    for (auto& ek : keys) {
+        if (!ek.encryptedPrivateKey.empty()) {
+            std::string rawPem;
+            if (!decryptVaultSecret(ek.encryptedPrivateKey, passphrase, rawPem)) {
+                secureZero(newPass);
+                return "Failed to re-wrap vault key '" + ek.name + "' with old passphrase.";
+            }
+            ek.encryptedPrivateKey = encryptVaultSecret(rawPem, newPass);
+            secureZero(rawPem);
+        }
+    }
+
+    if (saveSessionsFile(sessionsPath, newPass, savedSessions)) {
+        secureZero(passphrase);
+        passphrase = newPass;
+        secureZero(newPass);
+        isEncrypted = true;
+        appLogInfo("Sessions file encrypted/passphrase updated: " + sessionsPath);
+        return "Sessions file encrypted and saved.";
+    }
+    secureZero(newPass);
+    return "Failed to save encrypted sessions file.";
+}
+
 inline void runSwitchSessionsFileTui(std::string& sessionsPath,
                                      std::string& passphrase,
                                      bool& isEncrypted,
@@ -1025,6 +1082,7 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
         addAction("Import from SSH Config (~/.ssh/config)...", "[IMPORT]", "Browse & import hosts from ~/.ssh/config", 5);
         addAction("New Session...", "[NEW]", "Create a new saved session", 7);
         addAction("Embedded Key Vault...", "[VAULT]", "Import, passphrase, rename, or delete vault SSH keys (Ctrl+K)", 8);
+        addAction("Session File Security / Password...", "[LOCK]", "Encrypt sessions file, change password, or decrypt to plain JSON", 10);
         addAction("Application Logs...", "[LOGS]", "View niceterm-cli application & SSH diagnostics log (Ctrl+G)", 9);
         addAction("Open / Switch Sessions File...", "[FILE]", "Browse or create a sessions.json file", 6);
         addAction("Quit", "[EXIT]", "Exit NiceTerm CLI", 4);
@@ -1225,6 +1283,10 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
             }
             if (picked.kind == 9) {
                 runAppLogTui(raw);
+                continue;
+            }
+            if (picked.kind == 10) {
+                statusMsg = runSessionFileSecurityTui(sessionsPath, passphrase, isEncrypted, savedSessions);
                 continue;
             }
             cleanupAndExit(PickerAction::ConnectSession);
