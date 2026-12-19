@@ -2,6 +2,20 @@
 
 All notable changes to NiceTerm are documented in this file.
 
+## [2.3.0] - 2026-12-19
+
+### Added
+- **SFTP Live PTY Progress & Transfer Statistics**:
+  - Updated `SftpClient` to execute file transfers over a PTY on Unix with `progress` enabled, parsing OpenSSH `sftp`'s real server-acknowledged progress (`%`, bytes, speed, ETA) and interpolating smoothly between 1s ticks for uploads while reading live disk size for downloads.
+  - Added resizable columns and **Transferred** / **Remaining** byte statistics in the SFTP Transfers table.
+- **Embedded Key Vault Import during SSH Config Import**:
+  - Added **"Import referenced private keys into Embedded Key Vault"** in `SshConfigImportDialog` (GUI) and `k` / confirmation prompt / `--import-vault-keys` in `niceterm-cli`, deduplicating shared keys and linking `embeddedKeyId`.
+- **`niceterm-cli` Feature Parity & Enhancements**:
+  - Added **Embedded Key Vault** TUI (`Ctrl+K`, `--vault`, `--list-keys`), **Session File Security / Password...** TUI menu (encrypt, change passphrase with vault re-wrapping, decrypt), and `ProxyJumpResolver` support.
+  - Added **Application Logs** (`~/.niceterm/logs/niceterm-cli.log`) with TUI viewer (`Ctrl+G`) and `--logs` CLI flag.
+  - Added **Test 2FA OTP** verification and a per-entry list editor (`Local Forwards`, `Remote Forwards`, `Extra -o Options`) in the CLI Session Editor.
+  - Synced CLI SSH Config Import with recursive `Include` expansion, `ssh -G` evaluation, wildcard templates, port forward normalization, and upsert support.
+
 ## [2.2.0] - 2026-12-18
 
 ### Added

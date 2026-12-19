@@ -118,10 +118,10 @@ ctest --test-dir build --output-on-failure
 
 `standalone/` provides **`niceterm-cli`**, a **zero-Qt** (pure C++17 + OpenSSL + POSIX) terminal client designed for headless Linux servers, `tmux`, and **Termux (Android)**:
 
-- **Compatible Vaults**: Reads and writes NiceTerm's `sessions.json` (both plain and AES-256-GCM encrypted `formatVersion: 3`).
-- **Interactive TUI Workspace**: Collapsible folder tree (`Enter`/`Space`/`Right` to expand, `Left` to collapse), live search filter, and bottom details bar showing badges & target.
-- **Full Session Editor & File Browser**: Create/edit SSH, UART/Serial, and Local sessions with a built-in POSIX file browser for SSH private keys (`~/.ssh`), custom `-F` configs, UART `/dev` ports, log directories, and `sessions.json` files.
-- **SSH Config Import**: Import hosts from `~/.ssh/config` via the TUI or `--import-ssh`.
+- **Compatible Vaults & Session Security**: Reads and writes NiceTerm's `sessions.json` (plain or AES-256-GCM encrypted `formatVersion: 3`), with in-TUI **Session File Security / Password...** management and **Embedded Key Vault** (`Ctrl+K`, `--vault`, `--list-keys`).
+- **Interactive TUI Workspace**: Collapsible folder tree (`Enter`/`Space`/`Right` to expand, `Left` to collapse), live search filter, bottom details bar, and **Application Logs** viewer (`Ctrl+G` / `--logs`).
+- **Full Session Editor & File Browser**: Create/edit SSH, UART/Serial, and Local sessions with a POSIX file browser, per-entry list editor for `-L`/`-R`/extra `-o` options, and live **Test 2FA OTP** verification.
+- **SSH Config Import**: Import hosts from `~/.ssh/config` (`Ctrl+S` or `--import-ssh`) with `Include` expansion, `ssh -G` resolution, wildcard templates, port forwards, upsert support, and optional vault key import (`k` / `--import-vault-keys`).
 - **SSH, Keys, 2FA & Proxy**: Supports SSH keys, `ProxyJump` (`-J`), `ProxyCommand`, `-L`/`-R`/`-D` port forwards, and automatic TOTP 2FA submission (`--totp` or saved `totpSecret`).
 - **UART / Serial**: Pure POSIX `termios` serial support (`--serial /dev/ttyUSB0 --baud 115200`).
 - **Session Logging**: `Plain` (ANSI-stripped), `Raw`, and `Timestamped` modes with `autoLog`, `-l`/`--log`, and `Ctrl+]` in-session controls (`l` toggle log, `p` pause/resume, `r` redraw, `q` disconnect).
