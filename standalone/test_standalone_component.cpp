@@ -195,6 +195,59 @@ int main() {
     assert(generateTotp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59) == "287082");
     assert(generateTotp("!!!").empty());
 
+    // 9. SSH Config import: wildcard templates, forwards, Include, and upsert preserving 2FA/vault keys
+    const std::string sshIncFile = "/tmp/niceterm_cli_ssh_inc.conf";
+    const std::string sshMainFile = "/tmp/niceterm_cli_ssh_main.conf";
+    {
+        std::ofstream incOut(sshIncFile);
+        incOut << "Host prod_*\n"
+               << "  User ops\n"
+               << "  ForwardAgent yes\n"
+               << "  LocalForward 8080 localhost:80\n"
+               << "\n"
+               << "Host prod_web\n"
+               << "  HostName 10.20.30.40\n"
+               << "  Port 2222\n"
+               << "  ProxyJump bastion\n"
+               << "  DynamicForward 1080\n"
+               << "  Compression yes\n"
+               << "  RemoteCommand tmux new -A -s main\n";
+    }
+    {
+        std::ofstream mainOut(sshMainFile);
+        mainOut << "Include " << sshIncFile << "\n";
+    }
+    auto importedSsh = parseSshConfigFile(sshMainFile, "SSH Config", false);
+    assert(importedSsh.size() == 1);
+    assert(importedSsh[0].name == "prod_web");
+    assert(importedSsh[0].host == "10.20.30.40");
+    assert(importedSsh[0].username == "ops");
+    assert(importedSsh[0].port == 2222);
+    assert(importedSsh[0].proxyType == "ProxyJump");
+    assert(importedSsh[0].proxyJump == "bastion");
+    assert(importedSsh[0].forwardAgent);
+    assert(importedSsh[0].compression);
+    assert(importedSsh[0].dynamicForward == "1080");
+    assert(importedSsh[0].initialCommand == "tmux new -A -s main");
+    assert(importedSsh[0].localForwards.size() == 1 && importedSsh[0].localForwards[0] == "8080:localhost:80");
+    assert(importedSsh[0].customConfigFile == sshMainFile);
+
+    std::vector<SessionConfig> existingList;
+    SessionConfig prev = importedSsh[0];
+    prev.id = "keep-id-1";
+    prev.totpSecret = "JBSWY3DPEHPK3PXP";
+    prev.embeddedKeyId = "vault-key-1";
+    existingList.push_back(prev);
+    importedSsh[0].port = 2223;
+    assert(upsertImportedSessions(existingList, importedSsh, true) == 1);
+    assert(existingList.size() == 1);
+    assert(existingList[0].id == "keep-id-1");
+    assert(existingList[0].port == 2223);
+    assert(existingList[0].totpSecret == "JBSWY3DPEHPK3PXP");
+    assert(existingList[0].embeddedKeyId == "vault-key-1");
+    std::remove(sshIncFile.c_str());
+    std::remove(sshMainFile.c_str());
+
     std::cout << "All zero-Qt standalone tests passed.\n";
     return 0;
 }

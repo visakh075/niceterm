@@ -32,6 +32,8 @@ public:
     static QString defaultSshConfigPath();
     static QList<SshConfigEntry> parseFile(const QString& filePath);
     static QList<SshConfigEntry> parseString(const QString& content);
+    static QString expandIncludes(const QString& filePath);
+    static SshConfigEntry parseSshGOutput(const QString& hostAlias, const QString& sshGOutput);
     static SessionConfig entryToSessionConfig(const SshConfigEntry& entry, const QString& targetFolder = "SSH Config");
     static QString normalizeForwardSpec(const QString& raw);
     static QStringList parseForwardList(const QString& text);

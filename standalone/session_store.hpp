@@ -8,9 +8,13 @@
 #include <cstring>
 #include <ctime>
 #include <deque>
+#include <dirent.h>
+#include <fnmatch.h>
 #include <fstream>
 #include <iomanip>
 #include <mutex>
+#include <set>
+#include <sys/wait.h>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -718,53 +722,519 @@ inline void saveAppConfigSessionsPath(const std::string& sessionsPath) {
     }
 }
 
-inline std::vector<SessionConfig> parseSshConfigFile(const std::string& path) {
-    std::vector<SessionConfig> out;
-    std::ifstream f(path);
-    if (!f.is_open()) return out;
+inline std::string expandTildePath(const std::string& path) {
+    const char* home = std::getenv("HOME");
+    std::string homeStr = (home && home[0] != '\0') ? std::string(home) : ".";
+    if (path == "~") return homeStr;
+    if (path.size() >= 2 && path[0] == '~' && (path[1] == '/' || path[1] == '\\')) {
+        return homeStr + path.substr(1);
+    }
+    return path;
+}
 
-    SessionConfig cur;
-    bool inHost = false;
-    std::string line;
-    auto flushCur = [&]() {
-        if (inHost && !cur.name.empty() &&
-            cur.name.find('*') == std::string::npos &&
-            cur.name.find('?') == std::string::npos) {
-            if (cur.host.empty()) cur.host = cur.name;
-            cur.id = generateSessionId();
-            out.push_back(cur);
+inline std::string normalizeForwardSpec(const std::string& raw) {
+    std::string t = trimStr(raw);
+    if (t.empty()) return {};
+    if (t.size() >= 2 && ((t.front() == '"' && t.back() == '"') || (t.front() == '\'' && t.back() == '\''))) {
+        t = trimStr(t.substr(1, t.size() - 2));
+    }
+    std::istringstream iss(t);
+    std::vector<std::string> parts;
+    std::string tok;
+    while (iss >> tok) parts.push_back(tok);
+    if (parts.size() >= 2) {
+        std::string joined;
+        for (size_t i = 0; i < parts.size(); ++i) {
+            if (i > 0) joined += ':';
+            joined += parts[i];
         }
+        return joined;
+    }
+    return t;
+}
+
+inline std::vector<std::string> resolveSshIncludePattern(const std::string& pattern, const std::string& parentFilePath) {
+    std::string expanded = expandTildePath(trimStr(pattern));
+    if (expanded.empty()) return {};
+
+    auto matchFiles = [](const std::string& fullPat) -> std::vector<std::string> {
+        size_t slash = fullPat.find_last_of('/');
+        std::string dirPath = (slash == std::string::npos) ? "." : (slash == 0 ? "/" : fullPat.substr(0, slash));
+        std::string filePat = (slash == std::string::npos) ? fullPat : fullPat.substr(slash + 1);
+        DIR* d = ::opendir(dirPath.c_str());
+        if (!d) return {};
+        std::vector<std::string> matched;
+        while (struct dirent* ent = ::readdir(d)) {
+            std::string name = ent->d_name;
+            if (name == "." || name == "..") continue;
+            if (::fnmatch(filePat.c_str(), name.c_str(), 0) == 0) {
+                std::string full = (dirPath == "/" ? "" : dirPath) + "/" + name;
+                struct stat st {};
+                if (::stat(full.c_str(), &st) == 0 && S_ISREG(st.st_mode) && ::access(full.c_str(), R_OK) == 0) {
+                    matched.push_back(full);
+                }
+            }
+        }
+        ::closedir(d);
+        std::sort(matched.begin(), matched.end());
+        return matched;
+    };
+
+    if (!expanded.empty() && expanded[0] == '/') {
+        return matchFiles(expanded);
+    }
+    const char* home = std::getenv("HOME");
+    std::string homeStr = (home && home[0] != '\0') ? std::string(home) : ".";
+    auto sshMatches = matchFiles(homeStr + "/.ssh/" + expanded);
+    if (!sshMatches.empty()) return sshMatches;
+
+    if (!parentFilePath.empty()) {
+        size_t slash = parentFilePath.find_last_of('/');
+        std::string parentDir = (slash == std::string::npos) ? "." : (slash == 0 ? "/" : parentFilePath.substr(0, slash));
+        return matchFiles(parentDir + "/" + expanded);
+    }
+    return {};
+}
+
+inline std::string expandSshIncludesRecursive(const std::string& filePath, std::set<std::string>& visited) {
+    char* rp = ::realpath(filePath.c_str(), nullptr);
+    std::string canonical = rp ? std::string(rp) : filePath;
+    if (rp) std::free(rp);
+    if (canonical.empty() || visited.count(canonical)) return {};
+    visited.insert(canonical);
+
+    std::ifstream f(filePath);
+    if (!f.is_open()) return {};
+
+    std::ostringstream out;
+    std::string line;
+    bool first = true;
+    auto appendLine = [&](const std::string& s) {
+        if (!first) out << '\n';
+        out << s;
+        first = false;
     };
 
     while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         std::string t = trimStr(line);
-        if (t.empty() || t[0] == '#') continue;
-        std::istringstream iss(t);
-        std::string key;
-        iss >> key;
-        std::string val;
-        std::getline(iss, val);
-        val = trimStr(val);
-        std::string lkey = toLowerStr(key);
-        if (lkey == "host") {
-            flushCur();
-            cur = SessionConfig{};
-            cur.folder = "SSH Import";
-            cur.protocol = "SSH";
-            cur.name = val;
-            cur.host = val;
-            inHost = true;
-        } else if (inHost) {
-            if (lkey == "hostname") cur.host = val;
-            else if (lkey == "user") cur.username = val;
-            else if (lkey == "port") cur.port = std::atoi(val.c_str());
-            else if (lkey == "identityfile") { cur.keyPath = val; cur.authType = "key"; }
-            else if (lkey == "proxyjump") { cur.proxyType = "ProxyJump"; cur.proxyJump = val; }
-            else if (lkey == "proxycommand") { cur.proxyType = "ProxyCommand"; cur.proxyCommand = val; }
+        std::string lt = toLowerStr(t);
+        if (lt.rfind("include", 0) == 0 && t.size() > 7 && (std::isspace(static_cast<unsigned char>(t[7])) || t[7] == '=')) {
+            std::string rest = trimStr(t.substr(7));
+            if (!rest.empty() && rest[0] == '=') rest = trimStr(rest.substr(1));
+            std::istringstream piss(rest);
+            std::string pat;
+            while (piss >> pat) {
+                if (pat.size() >= 2 && ((pat.front() == '"' && pat.back() == '"') || (pat.front() == '\'' && pat.back() == '\''))) {
+                    pat = pat.substr(1, pat.size() - 2);
+                }
+                for (const auto& inc : resolveSshIncludePattern(pat, filePath)) {
+                    std::string incContent = expandSshIncludesRecursive(inc, visited);
+                    if (!incContent.empty()) appendLine(incContent);
+                }
+            }
+        } else {
+            appendLine(line);
         }
     }
-    flushCur();
+    return out.str();
+}
+
+inline std::vector<SessionConfig> parseSshConfigString(const std::string& content,
+                                                       const std::string& targetFolder = "SSH Config") {
+    std::vector<SessionConfig> rawEntries;
+    SessionConfig globalDefaults;
+    globalDefaults.folder = targetFolder;
+    globalDefaults.protocol = "SSH";
+    bool hasCurrent = false;
+    bool currentIsGlobal = true;
+    size_t currentIdx = 0;
+
+    auto curPtr = [&]() -> SessionConfig& {
+        return currentIsGlobal ? globalDefaults : rawEntries[currentIdx];
+    };
+
+    std::istringstream f(content);
+    std::string line;
+    while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::string t = trimStr(line);
+        if (t.empty() || t[0] == '#') continue;
+
+        size_t pos = 0;
+        while (pos < t.size() && (std::isalnum(static_cast<unsigned char>(t[pos])) || t[pos] == '_')) ++pos;
+        if (pos == 0 || pos >= t.size()) continue;
+        std::string rawKey = t.substr(0, pos);
+        std::string rest = trimStr(t.substr(pos));
+        if (!rest.empty() && rest[0] == '=') rest = trimStr(rest.substr(1));
+        if (rest.empty()) continue;
+
+        std::string val = rest;
+        if (val.size() >= 2 && ((val.front() == '"' && val.back() == '"') || (val.front() == '\'' && val.back() == '\''))) {
+            val = val.substr(1, val.size() - 2);
+        }
+        std::string lkey = toLowerStr(rawKey);
+
+        if (lkey == "host") {
+            std::istringstream hiss(val);
+            std::string h;
+            while (hiss >> h) {
+                hasCurrent = true;
+                if (h == "*") {
+                    currentIsGlobal = true;
+                } else {
+                    SessionConfig entry = globalDefaults;
+                    entry.name = h;
+                    entry.host = h;
+                    entry.folder = targetFolder;
+                    entry.protocol = "SSH";
+                    rawEntries.push_back(std::move(entry));
+                    currentIsGlobal = false;
+                    currentIdx = rawEntries.size() - 1;
+                }
+            }
+            continue;
+        }
+
+        if (!hasCurrent) {
+            hasCurrent = true;
+            currentIsGlobal = true;
+        }
+        SessionConfig& cur = curPtr();
+
+        if (lkey == "hostname") cur.host = val;
+        else if (lkey == "user") cur.username = val;
+        else if (lkey == "port") {
+            int p = std::atoi(val.c_str());
+            if (p > 0) cur.port = p;
+        } else if (lkey == "identityfile") {
+            cur.keyPath = expandTildePath(val);
+            if (!cur.keyPath.empty()) cur.authType = "key";
+        } else if (lkey == "proxyjump") {
+            if (toLowerStr(val) != "none") {
+                cur.proxyType = "ProxyJump";
+                cur.proxyJump = val;
+            }
+        } else if (lkey == "proxycommand") {
+            if (toLowerStr(val) != "none") {
+                cur.proxyType = "ProxyCommand";
+                cur.proxyCommand = val;
+            }
+        } else if (lkey == "forwardagent") {
+            std::string lv = toLowerStr(val);
+            cur.forwardAgent = (lv == "yes" || lv == "true");
+        } else if (lkey == "compression") {
+            std::string lv = toLowerStr(val);
+            cur.compression = (lv == "yes" || lv == "true");
+        } else if (lkey == "serveraliveinterval") {
+            cur.keepaliveInterval = std::atoi(val.c_str());
+        } else if (lkey == "localforward") {
+            std::string norm = normalizeForwardSpec(val);
+            if (!norm.empty() && std::find(cur.localForwards.begin(), cur.localForwards.end(), norm) == cur.localForwards.end()) {
+                cur.localForwards.push_back(norm);
+            }
+        } else if (lkey == "remoteforward") {
+            std::string norm = normalizeForwardSpec(val);
+            if (!norm.empty() && std::find(cur.remoteForwards.begin(), cur.remoteForwards.end(), norm) == cur.remoteForwards.end()) {
+                cur.remoteForwards.push_back(norm);
+            }
+        } else if (lkey == "dynamicforward") {
+            if (toLowerStr(val) != "none") cur.dynamicForward = val;
+        } else if (lkey == "remotecommand") {
+            if (toLowerStr(val) != "none") cur.initialCommand = val;
+        } else {
+            std::string opt = rawKey + "=" + val;
+            if (std::find(cur.extraOptions.begin(), cur.extraOptions.end(), opt) == cur.extraOptions.end()) {
+                cur.extraOptions.push_back(opt);
+            }
+        }
+    }
+
+    std::vector<SessionConfig> templates;
+    std::vector<SessionConfig> concrete;
+    for (auto& e : rawEntries) {
+        if (e.name.find('*') != std::string::npos || e.name.find('?') != std::string::npos) {
+            templates.push_back(std::move(e));
+        } else {
+            concrete.push_back(std::move(e));
+        }
+    }
+
+    for (auto& c : concrete) {
+        for (const auto& tmpl : templates) {
+            if (::fnmatch(tmpl.name.c_str(), c.name.c_str(), 0) == 0) {
+                if (c.username.empty() && !tmpl.username.empty()) c.username = tmpl.username;
+                if (c.keyPath.empty() && !tmpl.keyPath.empty()) {
+                    c.keyPath = tmpl.keyPath;
+                    c.authType = "key";
+                }
+                if ((c.port == 22 || c.port == 0) && tmpl.port > 0) c.port = tmpl.port;
+                if (c.dynamicForward.empty() && !tmpl.dynamicForward.empty()) c.dynamicForward = tmpl.dynamicForward;
+                if (c.proxyJump.empty() && !tmpl.proxyJump.empty()) {
+                    c.proxyType = "ProxyJump";
+                    c.proxyJump = tmpl.proxyJump;
+                }
+                if (c.proxyCommand.empty() && !tmpl.proxyCommand.empty()) {
+                    if (c.proxyType == "None") c.proxyType = "ProxyCommand";
+                    c.proxyCommand = tmpl.proxyCommand;
+                }
+                if (c.initialCommand.empty() && !tmpl.initialCommand.empty()) c.initialCommand = tmpl.initialCommand;
+                if (!c.forwardAgent && tmpl.forwardAgent) c.forwardAgent = true;
+                if (!c.compression && tmpl.compression) c.compression = true;
+                for (const auto& lf : tmpl.localForwards) {
+                    if (std::find(c.localForwards.begin(), c.localForwards.end(), lf) == c.localForwards.end()) {
+                        c.localForwards.push_back(lf);
+                    }
+                }
+                for (const auto& rf : tmpl.remoteForwards) {
+                    if (std::find(c.remoteForwards.begin(), c.remoteForwards.end(), rf) == c.remoteForwards.end()) {
+                        c.remoteForwards.push_back(rf);
+                    }
+                }
+                for (const auto& opt : tmpl.extraOptions) {
+                    if (std::find(c.extraOptions.begin(), c.extraOptions.end(), opt) == c.extraOptions.end()) {
+                        c.extraOptions.push_back(opt);
+                    }
+                }
+            }
+        }
+        if (c.username.empty() && !globalDefaults.username.empty()) c.username = globalDefaults.username;
+        if (c.keyPath.empty() && !globalDefaults.keyPath.empty()) {
+            c.keyPath = globalDefaults.keyPath;
+            c.authType = "key";
+        }
+        if ((c.port == 22 || c.port == 0) && globalDefaults.port > 0) c.port = globalDefaults.port;
+        if (c.keepaliveInterval == 60 && globalDefaults.keepaliveInterval != 60) {
+            c.keepaliveInterval = globalDefaults.keepaliveInterval;
+        }
+        if (c.dynamicForward.empty() && !globalDefaults.dynamicForward.empty()) c.dynamicForward = globalDefaults.dynamicForward;
+        if (c.proxyJump.empty() && !globalDefaults.proxyJump.empty()) {
+            c.proxyType = "ProxyJump";
+            c.proxyJump = globalDefaults.proxyJump;
+        }
+        if (c.proxyCommand.empty() && !globalDefaults.proxyCommand.empty()) {
+            if (c.proxyType == "None") c.proxyType = "ProxyCommand";
+            c.proxyCommand = globalDefaults.proxyCommand;
+        }
+        if (c.initialCommand.empty() && !globalDefaults.initialCommand.empty()) c.initialCommand = globalDefaults.initialCommand;
+        if (!c.forwardAgent && globalDefaults.forwardAgent) c.forwardAgent = true;
+        if (!c.compression && globalDefaults.compression) c.compression = true;
+        for (const auto& opt : globalDefaults.extraOptions) {
+            if (std::find(c.extraOptions.begin(), c.extraOptions.end(), opt) == c.extraOptions.end()) {
+                c.extraOptions.push_back(opt);
+            }
+        }
+        c.id = generateSessionId();
+    }
+    return concrete;
+}
+
+inline SessionConfig parseSshGOutput(const std::string& hostAlias,
+                                     const std::string& sshGOutput,
+                                     const std::string& targetFolder = "SSH Config") {
+    SessionConfig entry;
+    entry.id = generateSessionId();
+    entry.name = hostAlias;
+    entry.host = hostAlias;
+    entry.folder = targetFolder;
+    entry.protocol = "SSH";
+
+    std::vector<std::string> candidateIdentities;
+    std::istringstream iss(sshGOutput);
+    std::string line;
+    while (std::getline(iss, line)) {
+        std::string t = trimStr(line);
+        if (t.empty()) continue;
+        size_t sp = t.find(' ');
+        if (sp == std::string::npos || sp == 0) continue;
+        std::string key = toLowerStr(trimStr(t.substr(0, sp)));
+        std::string val = trimStr(t.substr(sp + 1));
+
+        if (key == "hostname") entry.host = val;
+        else if (key == "user") entry.username = val;
+        else if (key == "port") {
+            int p = std::atoi(val.c_str());
+            if (p > 0) entry.port = p;
+        } else if (key == "identityfile") {
+            std::string p = expandTildePath(val);
+            if (!p.empty() && std::find(candidateIdentities.begin(), candidateIdentities.end(), p) == candidateIdentities.end()) {
+                candidateIdentities.push_back(p);
+            }
+        } else if (key == "proxyjump" && toLowerStr(val) != "none") {
+            entry.proxyType = "ProxyJump";
+            entry.proxyJump = val;
+        } else if (key == "proxycommand" && toLowerStr(val) != "none") {
+            if (entry.proxyType == "None") entry.proxyType = "ProxyCommand";
+            entry.proxyCommand = val;
+        } else if (key == "forwardagent") {
+            std::string lv = toLowerStr(val);
+            entry.forwardAgent = (lv == "yes" || lv == "true");
+        } else if (key == "compression") {
+            std::string lv = toLowerStr(val);
+            entry.compression = (lv == "yes" || lv == "true");
+        } else if (key == "serveraliveinterval") {
+            entry.keepaliveInterval = std::atoi(val.c_str());
+        } else if (key == "localforward") {
+            std::string norm = normalizeForwardSpec(val);
+            if (!norm.empty() && std::find(entry.localForwards.begin(), entry.localForwards.end(), norm) == entry.localForwards.end()) {
+                entry.localForwards.push_back(norm);
+            }
+        } else if (key == "remoteforward") {
+            std::string norm = normalizeForwardSpec(val);
+            if (!norm.empty() && std::find(entry.remoteForwards.begin(), entry.remoteForwards.end(), norm) == entry.remoteForwards.end()) {
+                entry.remoteForwards.push_back(norm);
+            }
+        } else if (key == "dynamicforward" && toLowerStr(val) != "none") {
+            entry.dynamicForward = val;
+        } else if (key == "remotecommand" && toLowerStr(val) != "none") {
+            entry.initialCommand = val;
+        }
+    }
+
+    for (const auto& idPath : candidateIdentities) {
+        if (::access(idPath.c_str(), F_OK) == 0) {
+            entry.keyPath = idPath;
+            entry.authType = "key";
+            break;
+        }
+    }
+    return entry;
+}
+
+inline bool runSshGForHost(const std::string& configFilePath, const std::string& hostAlias, std::string& outText) {
+    int pipefd[2];
+    if (::pipe(pipefd) != 0) return false;
+    pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(pipefd[0]);
+        ::close(pipefd[1]);
+        return false;
+    }
+    if (pid == 0) {
+        ::close(pipefd[0]);
+        ::dup2(pipefd[1], STDOUT_FILENO);
+        ::close(pipefd[1]);
+        int devNull = ::open("/dev/null", O_WRONLY);
+        if (devNull >= 0) {
+            ::dup2(devNull, STDERR_FILENO);
+            ::close(devNull);
+        }
+        std::vector<const char*> argv;
+        argv.push_back("ssh");
+        argv.push_back("-G");
+        if (!configFilePath.empty()) {
+            argv.push_back("-F");
+            argv.push_back(configFilePath.c_str());
+        }
+        argv.push_back(hostAlias.c_str());
+        argv.push_back(nullptr);
+        ::execvp("ssh", const_cast<char* const*>(argv.data()));
+        ::_exit(127);
+    }
+    ::close(pipefd[1]);
+    outText.clear();
+    char buf[4096];
+    ssize_t n;
+    while ((n = ::read(pipefd[0], buf, sizeof(buf))) > 0) {
+        outText.append(buf, static_cast<size_t>(n));
+    }
+    ::close(pipefd[0]);
+    int status = 0;
+    if (::waitpid(pid, &status, 0) < 0) return false;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 && !outText.empty();
+}
+
+inline std::vector<SessionConfig> parseSshConfigFile(const std::string& path,
+                                                     const std::string& targetFolder = "SSH Config",
+                                                     bool useSshG = true) {
+    std::set<std::string> visited;
+    std::string expanded = expandSshIncludesRecursive(path, visited);
+    if (expanded.empty()) return {};
+
+    std::vector<SessionConfig> fallback = parseSshConfigString(expanded, targetFolder);
+    if (fallback.empty()) return {};
+
+    const char* home = std::getenv("HOME");
+    std::string defaultSshCfg = (home && home[0] != '\0' ? std::string(home) : ".") + "/.ssh/config";
+    bool isCustomFile = (path != defaultSshCfg);
+
+    std::string tmpExpandedPath;
+    if (useSshG) {
+        char tmpl[] = "/tmp/niceterm_ssh_imp_XXXXXX";
+        int fd = ::mkstemp(tmpl);
+        if (fd >= 0) {
+            size_t off = 0;
+            while (off < expanded.size()) {
+                ssize_t w = ::write(fd, expanded.data() + off, expanded.size() - off);
+                if (w <= 0) break;
+                off += static_cast<size_t>(w);
+            }
+            ::close(fd);
+            tmpExpandedPath = tmpl;
+        }
+    }
+
+    std::vector<SessionConfig> out;
+    out.reserve(fallback.size());
+    std::string cfgForSshG = tmpExpandedPath.empty() ? path : tmpExpandedPath;
+    for (auto entry : fallback) {
+        if (useSshG && entry.name.find('*') == std::string::npos &&
+            entry.name.find('?') == std::string::npos && entry.name[0] != '!') {
+            std::string sshGOut;
+            if (runSshGForHost(cfgForSshG, entry.name, sshGOut)) {
+                SessionConfig resolved = parseSshGOutput(entry.name, sshGOut, targetFolder);
+                if (resolved.keyPath.empty() && !entry.keyPath.empty()) {
+                    resolved.keyPath = entry.keyPath;
+                    resolved.authType = "key";
+                }
+                if (resolved.extraOptions.empty() && !entry.extraOptions.empty()) {
+                    resolved.extraOptions = entry.extraOptions;
+                }
+                entry = std::move(resolved);
+            }
+        }
+        if (isCustomFile) entry.customConfigFile = path;
+        out.push_back(std::move(entry));
+    }
+
+    if (!tmpExpandedPath.empty()) {
+        ::unlink(tmpExpandedPath.c_str());
+    }
     return out;
+}
+
+inline int upsertImportedSessions(std::vector<SessionConfig>& savedSessions,
+                                  const std::vector<SessionConfig>& imported,
+                                  bool updateExisting = true) {
+    int count = 0;
+    for (const auto& imp : imported) {
+        bool updated = false;
+        if (updateExisting) {
+            for (auto& existing : savedSessions) {
+                if (existing.name == imp.name && existing.folder == imp.folder) {
+                    std::string keepId = existing.id;
+                    std::string keepTotp = existing.totpSecret;
+                    bool keepAuto2Fa = existing.autoSubmit2Fa;
+                    std::string keepEmbKey = existing.embeddedKeyId;
+                    std::string keepPass = existing.password;
+                    existing = imp;
+                    if (!keepId.empty()) existing.id = keepId;
+                    existing.totpSecret = keepTotp;
+                    existing.autoSubmit2Fa = keepAuto2Fa;
+                    existing.embeddedKeyId = keepEmbKey;
+                    existing.password = keepPass;
+                    updated = true;
+                    ++count;
+                    break;
+                }
+            }
+        }
+        if (!updated) {
+            savedSessions.push_back(imp);
+            ++count;
+        }
+    }
+    return count;
 }
 
 inline std::string generateUuid() {

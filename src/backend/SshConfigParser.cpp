@@ -1,25 +1,248 @@
 #include "SshConfigParser.h"
+#include "../core/AppConfig.h"
 #include <QFile>
 #include <QTextStream>
 #include <QDir>
 #include <QFileInfo>
+#include <QProcess>
 #include <QRegularExpression>
+#include <QSet>
+#include <QTemporaryFile>
 
 namespace NiceTerm {
+
+namespace {
+
+QString expandTildePath(QString path) {
+    if (path == "~") {
+        return QDir::homePath();
+    }
+    if (path.startsWith("~/") || path.startsWith("~\\")) {
+        return QDir::homePath() + path.mid(1);
+    }
+    return path;
+}
+
+QStringList resolveIncludePattern(const QString& pattern, const QString& parentFilePath) {
+    QString expanded = expandTildePath(pattern.trimmed());
+    if (expanded.isEmpty()) return {};
+
+    auto matchFiles = [](const QString& fullPattern) -> QStringList {
+        QFileInfo fi(fullPattern);
+        QString dirPath = fi.path();
+        QString filePattern = fi.fileName();
+        QDir dir(dirPath);
+        if (!dir.exists()) return {};
+
+        QStringList matched;
+        const QFileInfoList entries = dir.entryInfoList(QStringList{filePattern}, QDir::Files | QDir::Readable, QDir::Name);
+        for (const QFileInfo& entry : entries) {
+            matched.append(entry.absoluteFilePath());
+        }
+        return matched;
+    };
+
+    if (QFileInfo(expanded).isAbsolute()) {
+        return matchFiles(expanded);
+    }
+
+    // OpenSSH resolves relative Include patterns under ~/.ssh/ first, then relative to the parent config file
+    QStringList sshDirMatches = matchFiles(QDir::homePath() + "/.ssh/" + expanded);
+    if (!sshDirMatches.isEmpty()) {
+        return sshDirMatches;
+    }
+    if (!parentFilePath.isEmpty()) {
+        return matchFiles(QFileInfo(parentFilePath).absolutePath() + "/" + expanded);
+    }
+    return {};
+}
+
+QString expandIncludesRecursive(const QString& filePath, QSet<QString>& visited) {
+    QFileInfo fi(filePath);
+    QString canonical = fi.exists() ? fi.canonicalFilePath() : fi.absoluteFilePath();
+    if (canonical.isEmpty() || visited.contains(canonical)) {
+        return QString();
+    }
+    visited.insert(canonical);
+
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QString();
+    }
+    QString content = QTextStream(&file).readAll();
+    file.close();
+
+    QStringList outLines;
+    const QStringList lines = content.split('\n');
+    static const QRegularExpression includeRegex("^include[\\s=]+(.*)$", QRegularExpression::CaseInsensitiveOption);
+
+    for (const QString& rawLine : lines) {
+        QString trimmed = rawLine.trimmed();
+        auto match = includeRegex.match(trimmed);
+        if (match.hasMatch()) {
+            QString rest = match.captured(1).trimmed();
+            const QStringList patterns = rest.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+            for (QString pat : patterns) {
+                if ((pat.startsWith('"') && pat.endsWith('"')) ||
+                    (pat.startsWith('\'') && pat.endsWith('\''))) {
+                    pat = pat.mid(1, pat.length() - 2);
+                }
+                const QStringList includedFiles = resolveIncludePattern(pat, filePath);
+                for (const QString& inc : includedFiles) {
+                    QString incContent = expandIncludesRecursive(inc, visited);
+                    if (!incContent.isEmpty()) {
+                        outLines.append(incContent);
+                    }
+                }
+            }
+        } else {
+            outLines.append(rawLine);
+        }
+    }
+    return outLines.join('\n');
+}
+
+bool runSshG(const QString& sshExe, const QString& configFilePath, const QString& hostAlias, QString& outText) {
+    QProcess proc;
+    QStringList args;
+    args << "-G";
+    if (!configFilePath.isEmpty()) {
+        args << "-F" << configFilePath;
+    }
+    args << hostAlias;
+    proc.start(sshExe, args);
+    if (!proc.waitForStarted(2000)) {
+        return false;
+    }
+    if (!proc.waitForFinished(3000)) {
+        proc.kill();
+        return false;
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        return false;
+    }
+    outText = QString::fromUtf8(proc.readAllStandardOutput());
+    return !outText.isEmpty();
+}
+
+} // namespace
 
 QString SshConfigParser::defaultSshConfigPath() {
     return QDir::homePath() + "/.ssh/config";
 }
 
+QString SshConfigParser::expandIncludes(const QString& filePath) {
+    QSet<QString> visited;
+    return expandIncludesRecursive(filePath, visited);
+}
+
+SshConfigEntry SshConfigParser::parseSshGOutput(const QString& hostAlias, const QString& sshGOutput) {
+    SshConfigEntry entry;
+    entry.hostPattern = hostAlias;
+
+    QStringList candidateIdentities;
+    const QStringList lines = sshGOutput.split('\n');
+    for (QString line : lines) {
+        line = line.trimmed();
+        if (line.isEmpty()) continue;
+        int spaceIdx = line.indexOf(' ');
+        if (spaceIdx <= 0) continue;
+
+        QString key = line.left(spaceIdx).trimmed().toLower();
+        QString val = line.mid(spaceIdx + 1).trimmed();
+
+        if (key == "hostname") {
+            entry.hostName = val;
+        } else if (key == "user") {
+            entry.user = val;
+        } else if (key == "port") {
+            int p = val.toInt();
+            if (p > 0) entry.port = p;
+        } else if (key == "identityfile") {
+            QString path = expandTildePath(val);
+            if (!path.isEmpty() && !candidateIdentities.contains(path)) {
+                candidateIdentities.append(path);
+            }
+        } else if (key == "proxyjump" && val.compare("none", Qt::CaseInsensitive) != 0) {
+            entry.proxyJump = val;
+        } else if (key == "proxycommand" && val.compare("none", Qt::CaseInsensitive) != 0) {
+            entry.proxyCommand = val;
+        } else if (key == "forwardagent") {
+            entry.forwardAgent = (val.compare("yes", Qt::CaseInsensitive) == 0 || val.compare("true", Qt::CaseInsensitive) == 0);
+        } else if (key == "compression") {
+            entry.compression = (val.compare("yes", Qt::CaseInsensitive) == 0 || val.compare("true", Qt::CaseInsensitive) == 0);
+        } else if (key == "serveraliveinterval") {
+            entry.serverAliveInterval = val.toInt();
+        } else if (key == "localforward") {
+            QString norm = normalizeForwardSpec(val);
+            if (!norm.isEmpty() && !entry.localForwards.contains(norm)) {
+                entry.localForwards.append(norm);
+                if (entry.localForward.isEmpty()) entry.localForward = norm;
+            }
+        } else if (key == "remoteforward") {
+            QString norm = normalizeForwardSpec(val);
+            if (!norm.isEmpty() && !entry.remoteForwards.contains(norm)) {
+                entry.remoteForwards.append(norm);
+                if (entry.remoteForward.isEmpty()) entry.remoteForward = norm;
+            }
+        } else if (key == "dynamicforward" && val.compare("none", Qt::CaseInsensitive) != 0) {
+            entry.dynamicForward = val;
+        } else if (key == "remotecommand" && val.compare("none", Qt::CaseInsensitive) != 0) {
+            entry.remoteCommand = val;
+        }
+    }
+
+    // ssh -G lists explicit IdentityFile entries first, followed by built-in defaults (~/.ssh/id_rsa, etc.).
+    // Prefer the first existing key file so defaults that don't exist on disk don't mask a missing/password auth setup.
+    for (const QString& idPath : candidateIdentities) {
+        if (QFileInfo::exists(idPath)) {
+            entry.identityFile = idPath;
+            break;
+        }
+    }
+    return entry;
+}
+
 QList<SshConfigEntry> SshConfigParser::parseFile(const QString& filePath) {
-    QFile file(filePath);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    QString expanded = expandIncludes(filePath);
+    if (expanded.isEmpty()) {
         return {};
     }
-    QTextStream in(&file);
-    QString content = in.readAll();
-    file.close();
-    return parseString(content);
+
+    QList<SshConfigEntry> fallbackEntries = parseString(expanded);
+    const QString sshExe = AppConfig::instance().resolveSshBinary();
+
+    QTemporaryFile tempExpanded;
+    QString sshGConfigPath = filePath;
+    if (tempExpanded.open()) {
+        tempExpanded.write(expanded.toUtf8());
+        tempExpanded.flush();
+        sshGConfigPath = tempExpanded.fileName();
+    }
+
+    QList<SshConfigEntry> resolvedEntries;
+    for (const SshConfigEntry& fallback : fallbackEntries) {
+        // Skip pure wildcard templates for ssh -G evaluation
+        if (fallback.hostPattern.contains('*') || fallback.hostPattern.contains('?') || fallback.hostPattern.startsWith('!')) {
+            resolvedEntries.append(fallback);
+            continue;
+        }
+
+        QString sshGOut;
+        if (!sshExe.isEmpty() && runSshG(sshExe, sshGConfigPath, fallback.hostPattern, sshGOut)) {
+            SshConfigEntry resolved = parseSshGOutput(fallback.hostPattern, sshGOut);
+            if (resolved.identityFile.isEmpty() && !fallback.identityFile.isEmpty()) {
+                resolved.identityFile = fallback.identityFile;
+            }
+            if (resolved.customOptions.isEmpty() && !fallback.customOptions.isEmpty()) {
+                resolved.customOptions = fallback.customOptions;
+            }
+            resolvedEntries.append(resolved);
+        } else {
+            resolvedEntries.append(fallback);
+        }
+    }
+    return resolvedEntries;
 }
 
 QList<SshConfigEntry> SshConfigParser::parseString(const QString& content) {
@@ -163,6 +386,25 @@ QList<SshConfigEntry> SshConfigParser::parseString(const QString& content) {
                     }
                 }
             }
+        }
+    }
+
+    // Apply Host * globalDefaults (including when Host * appears after Include or concrete hosts)
+    for (auto& concrete : concreteEntries) {
+        if (concrete.user.isEmpty() && !globalDefaults.user.isEmpty()) concrete.user = globalDefaults.user;
+        if (concrete.identityFile.isEmpty() && !globalDefaults.identityFile.isEmpty()) concrete.identityFile = globalDefaults.identityFile;
+        if ((concrete.port == 22 || concrete.port == 0) && globalDefaults.port > 0) concrete.port = globalDefaults.port;
+        if (concrete.serverAliveInterval == 60 && globalDefaults.serverAliveInterval != 60) {
+            concrete.serverAliveInterval = globalDefaults.serverAliveInterval;
+        }
+        if (concrete.dynamicForward.isEmpty() && !globalDefaults.dynamicForward.isEmpty()) concrete.dynamicForward = globalDefaults.dynamicForward;
+        if (concrete.proxyJump.isEmpty() && !globalDefaults.proxyJump.isEmpty()) concrete.proxyJump = globalDefaults.proxyJump;
+        if (concrete.proxyCommand.isEmpty() && !globalDefaults.proxyCommand.isEmpty()) concrete.proxyCommand = globalDefaults.proxyCommand;
+        if (concrete.remoteCommand.isEmpty() && !globalDefaults.remoteCommand.isEmpty()) concrete.remoteCommand = globalDefaults.remoteCommand;
+        if (!concrete.forwardAgent && globalDefaults.forwardAgent) concrete.forwardAgent = true;
+        if (!concrete.compression && globalDefaults.compression) concrete.compression = true;
+        for (const auto& opt : globalDefaults.customOptions) {
+            if (!concrete.customOptions.contains(opt)) concrete.customOptions.append(opt);
         }
     }
 

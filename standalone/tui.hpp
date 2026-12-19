@@ -645,7 +645,9 @@ inline int runSshImportTui(std::vector<SessionConfig>& savedSessions, const stru
     std::string startDir = (home ? std::string(home) : ".") + "/.ssh";
     std::string sshPath = runFileBrowserTui(startDir, "Select SSH Config File to Import", rawMode, false);
     if (sshPath.empty()) return 0;
-    auto imported = parseSshConfigFile(sshPath);
+    std::string targetFolder = "SSH Config";
+    bool updateExisting = true;
+    auto imported = parseSshConfigFile(sshPath, targetFolder);
     if (imported.empty()) {
         tuiWrite(STDOUT_FILENO, "\n  No hosts found in " + sshPath + ". Press Enter...");
         readTuiKey(rawMode);
@@ -659,14 +661,16 @@ inline int runSshImportTui(std::vector<SessionConfig>& savedSessions, const stru
     while (true) {
         int rows = 24, cols = 80;
         getTuiViewportSize(rows, cols);
-        size_t maxVisible = static_cast<size_t>(std::max(5, rows - 6));
+        size_t maxVisible = static_cast<size_t>(std::max(5, rows - 8));
         if (cursor < scrollOff) scrollOff = cursor;
         if (cursor >= scrollOff + maxVisible) scrollOff = cursor - maxVisible + 1;
 
         std::ostringstream oss;
         oss << "\x1b[2J\x1b[H";
         oss << "\x1b[1;36m=== Import from " << sshPath << " ===\x1b[0m\n";
-        oss << "  \x1b[2mUp/Down: Move  |  Space: Toggle  |  a: All/None  |  Enter: Import Selected  |  Esc: Cancel\x1b[0m\n\n";
+        oss << "  Folder: \x1b[33m" << targetFolder << "\x1b[0m  |  Update Existing: \x1b[33m"
+            << (updateExisting ? "ON" : "OFF") << "\x1b[0m\n";
+        oss << "  \x1b[2mUp/Down: Move | Space: Toggle | a: All/None | f: Folder | u: Update | Enter: Import | Esc: Cancel\x1b[0m\n\n";
         size_t endIdx = std::min(imported.size(), scrollOff + maxVisible);
         for (size_t i = scrollOff; i < endIdx; ++i) {
             const auto& s = imported[i];
@@ -675,6 +679,9 @@ inline int runSshImportTui(std::vector<SessionConfig>& savedSessions, const stru
             else oss << "    " << mark << " ";
             oss << s.name << " (" << (s.username.empty() ? std::string() : s.username + "@")
                 << s.host << ":" << s.port << ")";
+            if (s.proxyType == "ProxyJump" && !s.proxyJump.empty()) oss << " [J:" << s.proxyJump << "]";
+            else if (s.proxyType == "ProxyCommand" && !s.proxyCommand.empty()) oss << " [ProxyCmd]";
+            if (!s.localForwards.empty() || !s.remoteForwards.empty() || !s.dynamicForward.empty()) oss << " [Fwd]";
             if (i == cursor) oss << " \x1b[0m\n";
             else oss << "\n";
         }
@@ -688,13 +695,23 @@ inline int runSshImportTui(std::vector<SessionConfig>& savedSessions, const stru
         else if (k == 'a' || k == 'A') {
             bool anyUnselected = std::find(selected.begin(), selected.end(), false) != selected.end();
             std::fill(selected.begin(), selected.end(), anyUnselected);
+        } else if (k == 'u' || k == 'U') {
+            updateExisting = !updateExisting;
+        } else if (k == 'f' || k == 'F') {
+            std::string nf = promptLineTui("Target Folder", targetFolder);
+            if (!nf.empty()) targetFolder = nf;
         } else if (k == '\r' || k == '\n') {
-            int count = 0;
+            std::vector<SessionConfig> chosen;
             for (size_t i = 0; i < imported.size(); ++i) {
                 if (selected[i]) {
-                    savedSessions.push_back(imported[i]);
-                    ++count;
+                    SessionConfig cfg = imported[i];
+                    cfg.folder = targetFolder;
+                    chosen.push_back(std::move(cfg));
                 }
+            }
+            int count = upsertImportedSessions(savedSessions, chosen, updateExisting);
+            if (count > 0) {
+                appLogInfo("Imported/updated " + std::to_string(count) + " SSH host(s) from " + sshPath + " into folder '" + targetFolder + "'");
             }
             return count;
         }

@@ -1,6 +1,8 @@
 #include <QApplication>
 #include <QTest>
 #include <QTemporaryFile>
+#include <QTemporaryDir>
+#include <QDir>
 #include "../src/backend/SshConfigParser.h"
 #include "../src/ui/SessionDialog.h"
 #include "../src/ui/SshConfigImportDialog.h"
@@ -238,6 +240,69 @@ Host server2
         QCOMPARE(list2[0], QString("127.0.0.1:8096:10.0.0.5:8096"));
         QCOMPARE(list2[1], QString("9000:localhost:9000"));
         QCOMPARE(list2[2], QString("8081:localhost:81"));
+    }
+
+    void testIncludeExpansionAndSshG() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QVERIFY(QDir(tempDir.path()).mkpath("conf.d"));
+
+        // Create a dummy key file so identityFile existence check passes
+        QString keyPath = tempDir.filePath("shared_key");
+        {
+            QFile kf(keyPath);
+            QVERIFY(kf.open(QIODevice::WriteOnly));
+            kf.write("DUMMY");
+        }
+
+        // Write included server file
+        {
+            QFile f1(tempDir.filePath("conf.d/app.conf"));
+            QVERIFY(f1.open(QIODevice::WriteOnly));
+            f1.write("Host app-prod\n    HostName 10.20.30.40\n    Port 2222\n");
+        }
+
+        // Write main config with Include + common Host * defaults
+        QString mainCfg = tempDir.filePath("config");
+        {
+            QFile f0(mainCfg);
+            QVERIFY(f0.open(QIODevice::WriteOnly));
+            f0.write(QString("Include conf.d/*.conf\n\nHost *\n    User shared-user\n    IdentityFile %1\n    ServerAliveInterval 45\n")
+                         .arg(keyPath).toUtf8());
+        }
+
+        auto entries = SshConfigParser::parseFile(mainCfg);
+        QCOMPARE(entries.size(), 1);
+        QCOMPARE(entries[0].hostPattern, QString("app-prod"));
+        QCOMPARE(entries[0].hostName, QString("10.20.30.40"));
+        QCOMPARE(entries[0].port, 2222);
+        QCOMPARE(entries[0].user, QString("shared-user"));
+        QCOMPARE(entries[0].identityFile, keyPath);
+        QCOMPARE(entries[0].serverAliveInterval, 45);
+
+        // Also test parseSshGOutput directly
+        QString sampleSshG = QString(
+            "hostname 10.20.30.40\n"
+            "user deploy\n"
+            "port 2202\n"
+            "identityfile /nonexistent/default_key\n"
+            "identityfile %1\n"
+            "proxyjump bastion.internal\n"
+            "forwardagent yes\n"
+            "compression yes\n"
+            "serveraliveinterval 30\n"
+            "localforward 8080 127.0.0.1:80\n").arg(keyPath);
+        SshConfigEntry parsed = SshConfigParser::parseSshGOutput("web1", sampleSshG);
+        QCOMPARE(parsed.hostPattern, QString("web1"));
+        QCOMPARE(parsed.hostName, QString("10.20.30.40"));
+        QCOMPARE(parsed.user, QString("deploy"));
+        QCOMPARE(parsed.port, 2202);
+        QCOMPARE(parsed.identityFile, keyPath);
+        QCOMPARE(parsed.proxyJump, QString("bastion.internal"));
+        QVERIFY(parsed.forwardAgent);
+        QVERIFY(parsed.compression);
+        QCOMPARE(parsed.serverAliveInterval, 30);
+        QCOMPARE(parsed.localForward, QString("8080:127.0.0.1:80"));
     }
 };
 

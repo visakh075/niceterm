@@ -756,17 +756,18 @@ int main(int argc, char* argv[]) {
             const char* home = std::getenv("HOME");
             importSshPath = (home ? std::string(home) : ".") + "/.ssh/config";
         }
-        auto imported = parseSshConfigFile(importSshPath);
+        auto imported = parseSshConfigFile(importSshPath, "SSH Config");
         if (imported.empty()) {
             std::cerr << "No hosts found in: " << importSshPath << "\n";
             return 1;
         }
-        sessions.insert(sessions.end(), imported.begin(), imported.end());
+        int count = upsertImportedSessions(sessions, imported, true);
         if (!saveSavedSessions(activeSessionsPath, activePassphrase, sessions, activeEncrypted)) {
             std::cerr << "Failed to save sessions to: " << activeSessionsPath << "\n";
             return 1;
         }
-        std::cout << "Imported " << imported.size() << " host(s) from " << importSshPath
+        appLogInfo("Imported/updated " + std::to_string(count) + " host(s) from " + importSshPath);
+        std::cout << "Imported/updated " << count << " host(s) from " << importSshPath
                   << " into " << activeSessionsPath << "\n";
         return 0;
     }
