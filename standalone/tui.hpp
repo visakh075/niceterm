@@ -420,6 +420,62 @@ inline void runKeyVaultTui(const std::string& sessionsPath,
     }
 }
 
+inline void runListEditorTui(const std::string& title,
+                             const std::string& itemLabel,
+                             const std::string& hint,
+                             std::vector<std::string>& items,
+                             const struct termios& rawMode) {
+    size_t cursor = 0;
+    std::string statusMsg;
+    while (true) {
+        size_t totalRows = items.size() + 1; // +1 for Add Entry
+        if (cursor >= totalRows) cursor = totalRows - 1;
+
+        std::ostringstream oss;
+        oss << "\x1b[2J\x1b[H";
+        oss << "\x1b[1;36m=== " << title << " (" << items.size() << ") ===\x1b[0m\n";
+        oss << "  \x1b[33mUp/Dn\x1b[0m: Move  \x1b[33mEnter\x1b[0m: Edit/Add  \x1b[33ma\x1b[0m: Add  \x1b[33md/Del\x1b[0m: Delete  \x1b[33mq/Esc\x1b[0m: Back\n";
+        if (!statusMsg.empty()) oss << "  \x1b[32m" << statusMsg << "\x1b[0m\n";
+        oss << "\n";
+
+        for (size_t i = 0; i < items.size(); ++i) {
+            bool active = (i == cursor);
+            if (active) oss << "  \x1b[1;44;97m > " << (i + 1) << ". " << items[i] << " \x1b[0m\n";
+            else oss << "    " << (i + 1) << ". " << items[i] << "\n";
+        }
+        std::string addLabel = "[ + Add " + itemLabel + " ]";
+        if (cursor == items.size()) oss << "  \x1b[1;44;97m > " << addLabel << " \x1b[0m\n";
+        else oss << "    \x1b[36m" << addLabel << "\x1b[0m\n";
+
+        tuiWrite(STDOUT_FILENO, oss.str());
+        int k = readTuiKey(rawMode);
+        statusMsg.clear();
+        if (k < 0 || k == 0x1b || k == 'q' || k == 'Q') return;
+        if (k == 1000 && cursor > 0) --cursor;
+        else if (k == 1001 && cursor + 1 < totalRows) ++cursor;
+        else if (k == 'a' || k == 'A' || ((k == '\r' || k == '\n') && cursor == items.size())) {
+            std::string val = trimStr(promptLineTui("Add " + itemLabel + " (" + hint + ")", ""));
+            if (!val.empty()) {
+                items.push_back(val);
+                cursor = items.size() - 1;
+                statusMsg = "Added: " + val;
+            }
+        } else if ((k == '\r' || k == '\n') && cursor < items.size()) {
+            std::string val = trimStr(promptLineTui("Edit " + itemLabel + " (empty = remove)", items[cursor]));
+            if (val.empty()) {
+                statusMsg = "Removed: " + items[cursor];
+                items.erase(items.begin() + static_cast<ptrdiff_t>(cursor));
+            } else {
+                items[cursor] = val;
+                statusMsg = "Updated entry.";
+            }
+        } else if ((k == 'd' || k == 'D' || k == 1002) && cursor < items.size()) {
+            statusMsg = "Removed: " + items[cursor];
+            items.erase(items.begin() + static_cast<ptrdiff_t>(cursor));
+        }
+    }
+}
+
 inline bool runSessionEditorTui(SessionConfig& cfg,
                                 bool isNew,
                                 const struct termios& rawMode,
@@ -469,10 +525,16 @@ inline bool runSessionEditorTui(SessionConfig& cfg,
             fields.push_back({"Forward Agent -A (toggle)", cfg.forwardAgent ? "true" : "false", 8});
             fields.push_back({"Compression -C (toggle)", cfg.compression ? "true" : "false", 9});
             fields.push_back({"Keepalive Interval (sec)", std::to_string(cfg.keepaliveInterval), 0});
-            fields.push_back({"Local Forwards (-L)", joinCommaList(cfg.localForwards), 0});
-            fields.push_back({"Remote Forwards (-R)", joinCommaList(cfg.remoteForwards), 0});
+            auto summarizeList = [](const std::vector<std::string>& v) -> std::string {
+                if (v.empty()) return "";
+                std::string s = std::to_string(v.size()) + " entry(s): " + v[0];
+                if (v.size() > 1) s += ", ...";
+                return s;
+            };
+            fields.push_back({"Local Forwards (-L) [Edit List]", summarizeList(cfg.localForwards), 14});
+            fields.push_back({"Remote Forwards (-R) [Edit List]", summarizeList(cfg.remoteForwards), 15});
             fields.push_back({"Dynamic SOCKS (-D)", cfg.dynamicForward, 0});
-            fields.push_back({"Extra -o Options", joinCommaList(cfg.extraOptions), 0});
+            fields.push_back({"Extra -o Options [Edit List]", summarizeList(cfg.extraOptions), 16});
             fields.push_back({"Initial Command", cfg.initialCommand, 0});
         } else if (cfg.protocol == "Serial") {
             fields.push_back({"UART Port (Browse /dev)", cfg.portName.empty() ? "/dev/ttyUSB0" : cfg.portName, 0});
@@ -593,6 +655,12 @@ inline bool runSessionEditorTui(SessionConfig& cfg,
                     if (pos + 1 < vKeys.size()) cfg.embeddedKeyId = vKeys[pos + 1].id;
                     else cfg.embeddedKeyId.clear();
                 }
+            } else if (f.action == 14) {
+                runListEditorTui("Local Forwards (-L)", "Local Forward", "e.g. 8080:localhost:80", cfg.localForwards, rawMode);
+            } else if (f.action == 15) {
+                runListEditorTui("Remote Forwards (-R)", "Remote Forward", "e.g. 9000:localhost:3000", cfg.remoteForwards, rawMode);
+            } else if (f.action == 16) {
+                runListEditorTui("Extra -o Options", "SSH Option", "e.g. StrictHostKeyChecking=no", cfg.extraOptions, rawMode);
             } else {
                 if (f.label == "Name") cfg.name = promptLineTui("Session Name", cfg.name);
                 else if (f.label == "Folder") cfg.folder = promptLineTui("Folder", cfg.folder);
@@ -615,10 +683,7 @@ inline bool runSessionEditorTui(SessionConfig& cfg,
                     if (!picked.empty()) cfg.customConfigFile = picked;
                 }
                 else if (f.label == "Keepalive Interval (sec)") cfg.keepaliveInterval = std::atoi(promptLineTui("Keepalive Interval (sec)", std::to_string(cfg.keepaliveInterval)).c_str());
-                else if (f.label == "Local Forwards (-L)") cfg.localForwards = splitCommaList(promptLineTui("Local Forwards (-L, comma-separated)", joinCommaList(cfg.localForwards)));
-                else if (f.label == "Remote Forwards (-R)") cfg.remoteForwards = splitCommaList(promptLineTui("Remote Forwards (-R, comma-separated)", joinCommaList(cfg.remoteForwards)));
                 else if (f.label == "Dynamic SOCKS (-D)") cfg.dynamicForward = promptLineTui("Dynamic SOCKS Port/Bind (-D)", cfg.dynamicForward);
-                else if (f.label == "Extra -o Options") cfg.extraOptions = splitCommaList(promptLineTui("Extra -o Options (comma-separated)", joinCommaList(cfg.extraOptions)));
                 else if (f.label == "Initial Command") cfg.initialCommand = promptLineTui("Initial Command", cfg.initialCommand);
                 else if (f.label == "UART Port (Browse /dev)") {
                     std::string picked = runFileBrowserTui("/dev", "Select UART/Serial Device", rawMode, false);
