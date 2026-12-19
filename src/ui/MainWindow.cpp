@@ -75,7 +75,13 @@ void MainWindow::setupUi() {
     });
     connect(m_tabManager, &TabManager::importSshConfigRequested, this, [this]() {
         SshConfigImportDialog dlg(QString(), this);
-        dlg.exec();
+        if (dlg.exec() == QDialog::Accepted) {
+            int count = SshConfigImportDialog::applyImport(dlg, this);
+            if (count > 0 && m_navigator) {
+                m_navigator->refreshTree();
+                statusBar()->showMessage(QString("Imported %1 host(s) into '%2'.").arg(count).arg(dlg.targetFolder()), 4000);
+            }
+        }
     });
     connect(m_tabManager, &TabManager::openWorkspaceRequested, this, [this](const QString& workspaceId) {
         WorkspaceConfig ws = ConfigManager::instance().getWorkspace(workspaceId);

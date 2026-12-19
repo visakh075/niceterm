@@ -627,29 +627,14 @@ void SessionNavigator::onImportSshConfigTriggered() {
         return;
     }
 
-    auto sessions = dlg.selectedSessions();
-    if (sessions.isEmpty()) {
+    int count = SshConfigImportDialog::applyImport(dlg, this);
+    if (count <= 0) {
         return;
     }
 
-    QString folder = dlg.targetFolder();
-    bool updateExisting = dlg.updateExisting();
-
-    ConfigManager::instance().addFolder(folder);
-    int count = 0;
-    for (const auto& cfg : sessions) {
-        if (updateExisting) {
-            ConfigManager::instance().addOrUpdateSession(cfg);
-        } else {
-            ConfigManager::instance().addSession(cfg);
-        }
-        count++;
-    }
-
-    ConfigManager::instance().save();
     refreshTree();
     QMessageBox::information(this, "Import Complete",
-                             QString("Successfully imported %1 host configurations into folder '%2'!").arg(count).arg(folder));
+                             QString("Successfully imported %1 host configurations into folder '%2'!").arg(count).arg(dlg.targetFolder()));
 }
 
 void SessionNavigator::onEditSelected() {

@@ -1237,6 +1237,51 @@ inline int upsertImportedSessions(std::vector<SessionConfig>& savedSessions,
     return count;
 }
 
+inline bool importKeyFileToVault(const std::string& sessionsPath,
+                                 const std::string& filePassphrase,
+                                 const std::string& keyFilePath,
+                                 const std::string& keyPassphrase,
+                                 std::string& outKeyId) {
+    if (sessionsPath.empty() || keyFilePath.empty()) return false;
+    std::ifstream kf(keyFilePath, std::ios::binary);
+    if (!kf.is_open()) return false;
+    std::ostringstream ss;
+    ss << kf.rdbuf();
+    std::string rawPem = ss.str();
+    kf.close();
+    if (rawPem.find("PRIVATE KEY") == std::string::npos) {
+        secureZero(rawPem);
+        return false;
+    }
+
+    size_t sl = keyFilePath.find_last_of('/');
+    std::string keyName = (sl != std::string::npos) ? keyFilePath.substr(sl + 1) : keyFilePath;
+    if (keyName.empty()) keyName = "imported_key";
+
+    std::string keyType = "Private Key";
+    if (rawPem.find("BEGIN OPENSSH PRIVATE KEY") != std::string::npos) keyType = "OpenSSH";
+    else if (rawPem.find("BEGIN RSA PRIVATE KEY") != std::string::npos) keyType = "PEM RSA";
+    else if (rawPem.find("BEGIN EC PRIVATE KEY") != std::string::npos) keyType = "PEM EC";
+    else if (rawPem.find("BEGIN PRIVATE KEY") != std::string::npos ||
+             rawPem.find("BEGIN ENCRYPTED PRIVATE KEY") != std::string::npos) keyType = "PKCS#8";
+
+    EmbeddedKeyConfig ek;
+    ek.id = generateSessionId();
+    ek.name = keyName;
+    ek.keyType = keyType;
+    ek.encryptedPrivateKey = encryptVaultSecret(rawPem, filePassphrase);
+    ek.keyPassphrase = keyPassphrase;
+    secureZero(rawPem);
+    if (ek.encryptedPrivateKey.empty()) {
+        secureZero(ek.keyPassphrase);
+        return false;
+    }
+
+    outKeyId = ek.id;
+    sessionBundleCache()[sessionsPath].keys.push_back(std::move(ek));
+    return true;
+}
+
 inline std::string generateUuid() {
     uint8_t bytes[16] = {};
     if (RAND_bytes(bytes, 16) != 1) {

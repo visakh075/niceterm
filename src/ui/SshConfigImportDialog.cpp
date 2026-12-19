@@ -1,4 +1,5 @@
 #include "SshConfigImportDialog.h"
+#include "KeyVaultDialog.h"
 #include "Theme.h"
 #include "IconHelper.h"
 #include "../core/ConfigManager.h"
@@ -7,6 +8,7 @@
 #include <QHeaderView>
 #include <QDialogButtonBox>
 #include <QFileInfo>
+#include <QMap>
 
 namespace NiceTerm {
 
@@ -92,6 +94,15 @@ void SshConfigImportDialog::setupUi() {
     m_updateExistingCheck = new QCheckBox("Update existing sessions with matching names (preserve saved passwords)", this);
     m_updateExistingCheck->setChecked(true);
     mainLayout->addWidget(m_updateExistingCheck);
+
+    bool vaultAvailable = ConfigManager::instance().isFileLocked() && ConfigManager::instance().hasFilePassphrase();
+    m_importKeysToVaultCheck = new QCheckBox("Import referenced private keys into Embedded Key Vault", this);
+    m_importKeysToVaultCheck->setChecked(false);
+    m_importKeysToVaultCheck->setEnabled(vaultAvailable);
+    if (!vaultAvailable) {
+        m_importKeysToVaultCheck->setToolTip("Encrypt/lock the session file first (File -> Session File Security / Password...) to store keys in the Embedded Key Vault.");
+    }
+    mainLayout->addWidget(m_importKeysToVaultCheck);
 
     // Dialog Button Box
     auto btnBox = new QDialogButtonBox(this);
@@ -212,6 +223,55 @@ QString SshConfigImportDialog::targetFolder() const {
 
 bool SshConfigImportDialog::updateExisting() const {
     return m_updateExistingCheck ? m_updateExistingCheck->isChecked() : true;
+}
+
+bool SshConfigImportDialog::importKeysToVault() const {
+    return m_importKeysToVaultCheck && m_importKeysToVaultCheck->isEnabled() && m_importKeysToVaultCheck->isChecked();
+}
+
+int SshConfigImportDialog::applyImport(const SshConfigImportDialog& dlg, QWidget* parent) {
+    auto sessions = dlg.selectedSessions();
+    if (sessions.isEmpty()) return 0;
+
+    QString folder = dlg.targetFolder();
+    bool updateExisting = dlg.updateExisting();
+    bool importToVault = dlg.importKeysToVault();
+
+    QMap<QString, QString> importedKeyMap;
+    if (importToVault) {
+        for (auto& cfg : sessions) {
+            if (cfg.keyPath.isEmpty()) continue;
+            if (!importedKeyMap.contains(cfg.keyPath)) {
+                if (QFileInfo::exists(cfg.keyPath)) {
+                    QString newKeyId;
+                    if (KeyVaultDialog::importKeyFromFile(parent, cfg.keyPath, &newKeyId) && !newKeyId.isEmpty()) {
+                        importedKeyMap.insert(cfg.keyPath, newKeyId);
+                    } else {
+                        importedKeyMap.insert(cfg.keyPath, QString());
+                    }
+                } else {
+                    importedKeyMap.insert(cfg.keyPath, QString());
+                }
+            }
+            const QString mappedId = importedKeyMap.value(cfg.keyPath);
+            if (!mappedId.isEmpty()) {
+                cfg.embeddedKeyId = mappedId;
+            }
+        }
+    }
+
+    ConfigManager::instance().addFolder(folder);
+    int count = 0;
+    for (const auto& cfg : sessions) {
+        if (updateExisting) {
+            ConfigManager::instance().addOrUpdateSession(cfg);
+        } else {
+            ConfigManager::instance().addSession(cfg);
+        }
+        count++;
+    }
+    ConfigManager::instance().save();
+    return count;
 }
 
 QList<SessionConfig> SshConfigImportDialog::selectedSessions() const {

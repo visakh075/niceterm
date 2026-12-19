@@ -568,6 +568,7 @@ void printHelp() {
               << "  --list-keys                 List Embedded SSH Key Vault entries\n"
               << "  --logs                      View application diagnostics log\n"
               << "  --import-ssh [path]         Import hosts from ~/.ssh/config into sessions.json\n"
+              << "  --import-vault-keys         Also import referenced private keys to vault (with --import-ssh)\n"
               << "  --add-session               Interactively add & save a new session\n"
               << "  --delete-session <name|id>  Delete a saved session\n"
               << "  --init-sessions             Create a new sessions.json file\n"
@@ -597,7 +598,7 @@ void printHelp() {
 int main(int argc, char* argv[]) {
     bool hasHost = false, hasSession = false, listSessions = false, forceLocal = false, hasSerial = false;
     bool addSession = false, deleteSession = false, initSessions = false, encryptSessions = false, decryptSessions = false, encryptFlag = false;
-    bool hasLog = false, noAppend = false, importSsh = false, openVault = false, listKeys = false, showLogs = false;
+    bool hasLog = false, noAppend = false, importSsh = false, importVaultKeys = false, openVault = false, listKeys = false, showLogs = false;
     std::string hostArg, sessionArg, deleteArg, sessionsFileArg, passphraseArg, serialArg, userArg, keyArg, authArg, totpArg, passArg, cmdArg, logArg, importSshPath;
     std::string logModeArg = "plain";
     int portArg = 22, baudArg = 115200;
@@ -625,6 +626,7 @@ int main(int argc, char* argv[]) {
                 importSshPath = argv[++i];
             }
         }
+        else if (a == "--import-vault-keys") { importVaultKeys = true; }
         else if (a == "--add-session") { addSession = true; }
         else if (a == "--delete-session") { deleteSession = true; deleteArg = needVal(a.c_str()); }
         else if (a == "--init-sessions") { initSessions = true; }
@@ -760,6 +762,25 @@ int main(int argc, char* argv[]) {
         if (imported.empty()) {
             std::cerr << "No hosts found in: " << importSshPath << "\n";
             return 1;
+        }
+        if (importVaultKeys && activeEncrypted) {
+            std::map<std::string, std::string> importedKeyMap;
+            for (auto& cfg : imported) {
+                if (cfg.keyPath.empty()) continue;
+                if (importedKeyMap.find(cfg.keyPath) == importedKeyMap.end()) {
+                    std::string newKeyId;
+                    if (importKeyFileToVault(activeSessionsPath, activePassphrase, cfg.keyPath, "", newKeyId)) {
+                        importedKeyMap[cfg.keyPath] = newKeyId;
+                    } else {
+                        importedKeyMap[cfg.keyPath] = "";
+                    }
+                }
+                if (!importedKeyMap[cfg.keyPath].empty()) {
+                    cfg.embeddedKeyId = importedKeyMap[cfg.keyPath];
+                }
+            }
+        } else if (importVaultKeys && !activeEncrypted) {
+            std::cerr << "Warning: --import-vault-keys ignored because sessions file is not encrypted.\n";
         }
         int count = upsertImportedSessions(sessions, imported, true);
         if (!saveSavedSessions(activeSessionsPath, activePassphrase, sessions, activeEncrypted)) {

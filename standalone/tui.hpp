@@ -640,13 +640,18 @@ inline bool runSessionEditorTui(SessionConfig& cfg,
     }
 }
 
-inline int runSshImportTui(std::vector<SessionConfig>& savedSessions, const struct termios& rawMode) {
+inline int runSshImportTui(std::vector<SessionConfig>& savedSessions,
+                             const struct termios& rawMode,
+                             const std::string& sessionsPath = "",
+                             const std::string& passphrase = "",
+                             bool isEncrypted = false) {
     const char* home = std::getenv("HOME");
     std::string startDir = (home ? std::string(home) : ".") + "/.ssh";
     std::string sshPath = runFileBrowserTui(startDir, "Select SSH Config File to Import", rawMode, false);
     if (sshPath.empty()) return 0;
     std::string targetFolder = "SSH Config";
     bool updateExisting = true;
+    bool importVaultKeys = false;
     auto imported = parseSshConfigFile(sshPath, targetFolder);
     if (imported.empty()) {
         tuiWrite(STDOUT_FILENO, "\n  No hosts found in " + sshPath + ". Press Enter...");
@@ -669,8 +674,9 @@ inline int runSshImportTui(std::vector<SessionConfig>& savedSessions, const stru
         oss << "\x1b[2J\x1b[H";
         oss << "\x1b[1;36m=== Import from " << sshPath << " ===\x1b[0m\n";
         oss << "  Folder: \x1b[33m" << targetFolder << "\x1b[0m  |  Update Existing: \x1b[33m"
-            << (updateExisting ? "ON" : "OFF") << "\x1b[0m\n";
-        oss << "  \x1b[2mUp/Down: Move | Space: Toggle | a: All/None | f: Folder | u: Update | Enter: Import | Esc: Cancel\x1b[0m\n\n";
+            << (updateExisting ? "ON" : "OFF") << "\x1b[0m  |  Vault Keys: \x1b[33m"
+            << (isEncrypted ? (importVaultKeys ? "ON" : "OFF") : "N/A (Plain file)") << "\x1b[0m\n";
+        oss << "  \x1b[2mUp/Dn: Move | Space: Toggle | a: All | f: Folder | u: Update | k: Vault Keys | Enter: Import | Esc: Cancel\x1b[0m\n\n";
         size_t endIdx = std::min(imported.size(), scrollOff + maxVisible);
         for (size_t i = scrollOff; i < endIdx; ++i) {
             const auto& s = imported[i];
@@ -697,15 +703,33 @@ inline int runSshImportTui(std::vector<SessionConfig>& savedSessions, const stru
             std::fill(selected.begin(), selected.end(), anyUnselected);
         } else if (k == 'u' || k == 'U') {
             updateExisting = !updateExisting;
+        } else if (k == 'k' || k == 'K') {
+            if (isEncrypted) importVaultKeys = !importVaultKeys;
         } else if (k == 'f' || k == 'F') {
             std::string nf = promptLineTui("Target Folder", targetFolder);
             if (!nf.empty()) targetFolder = nf;
         } else if (k == '\r' || k == '\n') {
             std::vector<SessionConfig> chosen;
+            std::map<std::string, std::string> importedKeyMap;
             for (size_t i = 0; i < imported.size(); ++i) {
                 if (selected[i]) {
                     SessionConfig cfg = imported[i];
                     cfg.folder = targetFolder;
+                    if (importVaultKeys && isEncrypted && !cfg.keyPath.empty()) {
+                        if (importedKeyMap.find(cfg.keyPath) == importedKeyMap.end()) {
+                            std::string keyPass = promptLineTui("Passphrase for key " + cfg.keyPath + " (optional)", "", true);
+                            std::string newKeyId;
+                            if (importKeyFileToVault(sessionsPath, passphrase, cfg.keyPath, keyPass, newKeyId)) {
+                                importedKeyMap[cfg.keyPath] = newKeyId;
+                            } else {
+                                importedKeyMap[cfg.keyPath] = "";
+                            }
+                            secureZero(keyPass);
+                        }
+                        if (!importedKeyMap[cfg.keyPath].empty()) {
+                            cfg.embeddedKeyId = importedKeyMap[cfg.keyPath];
+                        }
+                    }
                     chosen.push_back(std::move(cfg));
                 }
             }
@@ -1136,7 +1160,7 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
                 }
             }
         } else if (k == 19 || k == 1013) { // Ctrl+S or F4 -> Import from ~/.ssh/config
-            int added = runSshImportTui(savedSessions, raw);
+            int added = runSshImportTui(savedSessions, raw, sessionsPath, passphrase, isEncrypted);
             if (added > 0) {
                 saveSessionsFile(sessionsPath, passphrase, savedSessions);
                 statusMsg = "Imported " + std::to_string(added) + " session(s).";
@@ -1160,7 +1184,7 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
                 continue;
             }
             if (picked.kind == 5) {
-                int added = runSshImportTui(savedSessions, raw);
+                int added = runSshImportTui(savedSessions, raw, sessionsPath, passphrase, isEncrypted);
                 if (added > 0) {
                     saveSessionsFile(sessionsPath, passphrase, savedSessions);
                     statusMsg = "Imported " + std::to_string(added) + " session(s).";

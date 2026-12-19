@@ -20,6 +20,8 @@ public:
     QList<SessionConfig> selectedSessions() const;
     QString targetFolder() const;
     bool updateExisting() const;
+    bool importKeysToVault() const;
+    static int applyImport(const SshConfigImportDialog& dlg, QWidget* parent);
 
 private slots:
     void selectAll(bool select);
@@ -36,6 +38,7 @@ private:
     QTableWidget* m_table = nullptr;
     QComboBox* m_folderCombo = nullptr;
     QCheckBox* m_updateExistingCheck = nullptr;
+    QCheckBox* m_importKeysToVaultCheck = nullptr;
     QPushButton* m_importBtn = nullptr;
     QLabel* m_statusLabel = nullptr;
 };
