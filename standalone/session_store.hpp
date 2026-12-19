@@ -13,6 +13,9 @@
 #include <sstream>
 #include <string>
 #include <sys/stat.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <map>
 #include <vector>
 
 namespace niceterm_cli {
@@ -29,6 +32,7 @@ struct SessionConfig {
     std::string username;
     std::string authType = "interactive";
     std::string keyPath;
+    std::string embeddedKeyId;
     std::string password;
     std::string initialCommand;
     int keepaliveInterval = 60;
@@ -198,6 +202,147 @@ private:
     std::string lineBuf_;
 };
 
+struct EmbeddedKeyConfig {
+    std::string id;
+    std::string name;
+    std::string keyType = "SSH";
+    std::string privateKey;
+    std::string encryptedPrivateKey;
+    std::string keyPassphrase;
+    std::string createdAt;
+
+    bool isValid() const {
+        return !id.empty() && !name.empty() &&
+               (!privateKey.empty() || !encryptedPrivateKey.empty());
+    }
+    void scrubSecrets() {
+        secureZero(privateKey);
+        secureZero(keyPassphrase);
+    }
+};
+
+struct SessionBundleExtras {
+    std::vector<EmbeddedKeyConfig> keys;
+    std::vector<JsonValue> workspaces;
+    std::vector<JsonValue> folders;
+};
+
+inline std::map<std::string, SessionBundleExtras>& sessionBundleCache() {
+    static std::map<std::string, SessionBundleExtras> cache;
+    return cache;
+}
+
+inline EmbeddedKeyConfig embeddedKeyFromJson(const JsonValue& obj) {
+    EmbeddedKeyConfig k;
+    if (obj.contains("id")) k.id = obj.get("id").asString();
+    if (obj.contains("name")) k.name = obj.get("name").asString();
+    if (obj.contains("keyType")) k.keyType = obj.get("keyType").asString("SSH");
+    if (obj.contains("privateKey")) k.privateKey = obj.get("privateKey").asString();
+    if (obj.contains("encryptedPrivateKey")) k.encryptedPrivateKey = obj.get("encryptedPrivateKey").asString();
+    if (obj.contains("keyPassphrase")) k.keyPassphrase = obj.get("keyPassphrase").asString();
+    if (obj.contains("createdAt")) k.createdAt = obj.get("createdAt").asString();
+    return k;
+}
+
+inline JsonValue embeddedKeyToJson(const EmbeddedKeyConfig& k) {
+    JsonObject obj;
+    obj["id"] = JsonValue{k.id};
+    obj["name"] = JsonValue{k.name};
+    obj["keyType"] = JsonValue{k.keyType};
+    if (!k.encryptedPrivateKey.empty()) {
+        obj["encryptedPrivateKey"] = JsonValue{k.encryptedPrivateKey};
+    } else if (!k.privateKey.empty()) {
+        obj["privateKey"] = JsonValue{k.privateKey};
+    }
+    if (!k.keyPassphrase.empty()) {
+        obj["keyPassphrase"] = JsonValue{k.keyPassphrase};
+    }
+    if (!k.createdAt.empty()) {
+        obj["createdAt"] = JsonValue{k.createdAt};
+    }
+    return JsonValue{std::move(obj)};
+}
+
+inline std::string runtimeTempDir() {
+    const char* xdgRun = std::getenv("XDG_RUNTIME_DIR");
+    if (xdgRun && xdgRun[0] && access(xdgRun, W_OK) == 0) return std::string(xdgRun);
+    const char* tmp = std::getenv("TMPDIR");
+    if (tmp && tmp[0] && access(tmp, W_OK) == 0) return std::string(tmp);
+    return "/tmp";
+}
+
+inline bool writeSecureTempFile(const std::string& prefix,
+                                const std::string& content,
+                                std::string& outPath) {
+    std::string tmpl = runtimeTempDir() + "/" + prefix + "_XXXXXX";
+    std::vector<char> buf(tmpl.begin(), tmpl.end());
+    buf.push_back('\0');
+    int fd = mkstemp(buf.data());
+    if (fd < 0) return false;
+    fchmod(fd, S_IRUSR | S_IWUSR);
+    size_t off = 0;
+    while (off < content.size()) {
+        ssize_t n = write(fd, content.data() + off, content.size() - off);
+        if (n <= 0) {
+            close(fd);
+            unlink(buf.data());
+            return false;
+        }
+        off += static_cast<size_t>(n);
+    }
+    close(fd);
+    outPath = std::string(buf.data());
+    return true;
+}
+
+inline void cleanupSecureTempFile(const std::string& path) {
+    if (path.empty()) return;
+    int fd = open(path.c_str(), O_RDWR);
+    if (fd >= 0) {
+        struct stat st {};
+        if (fstat(fd, &st) == 0 && st.st_size > 0) {
+            std::vector<char> zeros(static_cast<size_t>(std::min<off_t>(st.st_size, 65536)), '\0');
+            off_t rem = st.st_size;
+            while (rem > 0) {
+                size_t chunk = static_cast<size_t>(std::min<off_t>(rem, static_cast<off_t>(zeros.size())));
+                if (write(fd, zeros.data(), chunk) <= 0) break;
+                rem -= static_cast<off_t>(chunk);
+            }
+            fsync(fd);
+        }
+        close(fd);
+    }
+    unlink(path.c_str());
+}
+
+inline bool materializeEmbeddedKey(const EmbeddedKeyConfig& k,
+                                   const std::string& vaultPassphrase,
+                                   std::string& outTempPath,
+                                   std::string* errorOut = nullptr) {
+    std::string plain;
+    if (!k.privateKey.empty()) {
+        plain = k.privateKey;
+    } else if (!k.encryptedPrivateKey.empty()) {
+        if (vaultPassphrase.empty()) {
+            if (errorOut) *errorOut = "Vault passphrase required to unlock embedded key.";
+            return false;
+        }
+        if (!decryptVaultSecret(k.encryptedPrivateKey, vaultPassphrase, plain) || plain.empty()) {
+            secureZero(plain);
+            if (errorOut) *errorOut = "Failed to decrypt embedded key.";
+            return false;
+        }
+    } else {
+        if (errorOut) *errorOut = "Embedded key contains no private key data.";
+        return false;
+    }
+    if (plain.back() != '\n') plain.push_back('\n');
+    bool ok = writeSecureTempFile("niceterm_cli_key", plain, outTempPath);
+    secureZero(plain);
+    if (!ok && errorOut) *errorOut = "Failed to write temporary key file.";
+    return ok;
+}
+
 inline std::string trimStr(std::string s) {
     size_t a = 0;
     while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
@@ -280,6 +425,7 @@ inline SessionConfig sessionFromJson(const JsonValue& obj, const std::string& pa
     if (dataObj.contains("password")) cfg.password = decField(dataObj.get("password").asString());
     if (dataObj.contains("initialCommand")) cfg.initialCommand = dataObj.get("initialCommand").asString();
     if (dataObj.contains("keyPath")) cfg.keyPath = dataObj.get("keyPath").asString();
+    if (dataObj.contains("embeddedKeyId")) cfg.embeddedKeyId = dataObj.get("embeddedKeyId").asString();
     if (dataObj.contains("keepaliveInterval")) cfg.keepaliveInterval = static_cast<int>(dataObj.get("keepaliveInterval").asInt(60));
     if (dataObj.contains("proxyType")) cfg.proxyType = dataObj.get("proxyType").asString("None");
     if (dataObj.contains("proxyJump")) cfg.proxyJump = dataObj.get("proxyJump").asString();
@@ -361,7 +507,41 @@ inline bool loadSavedSessions(const std::string& path,
             }
         }
     }
+
+    SessionBundleExtras extras;
+    if (doc.contains("keys") && doc.get("keys").isArray()) {
+        for (const auto& k : doc.get("keys").asArray()) {
+            if (k.isObject()) {
+                EmbeddedKeyConfig ek = embeddedKeyFromJson(k);
+                if (ek.isValid()) extras.keys.push_back(std::move(ek));
+            }
+        }
+    }
+    if (doc.contains("workspaces") && doc.get("workspaces").isArray()) {
+        extras.workspaces = doc.get("workspaces").asArray();
+    }
+    if (doc.contains("folders") && doc.get("folders").isArray()) {
+        extras.folders = doc.get("folders").asArray();
+    }
+    sessionBundleCache()[path] = std::move(extras);
     return true;
+}
+
+inline std::vector<EmbeddedKeyConfig> getCachedVaultKeys(const std::string& path) {
+    auto it = sessionBundleCache().find(path);
+    if (it != sessionBundleCache().end()) return it->second.keys;
+    return {};
+}
+
+inline EmbeddedKeyConfig findCachedVaultKey(const std::string& path, const std::string& keyId) {
+    if (keyId.empty()) return {};
+    auto it = sessionBundleCache().find(path);
+    if (it != sessionBundleCache().end()) {
+        for (const auto& k : it->second.keys) {
+            if (k.id == keyId) return k;
+        }
+    }
+    return {};
 }
 
 inline std::string generateSessionId() {
@@ -390,6 +570,7 @@ inline JsonValue sessionToJson(const SessionConfig& cfg) {
         obj["password"] = JsonValue{cfg.password};
         obj["initialCommand"] = JsonValue{cfg.initialCommand};
         obj["keyPath"] = JsonValue{cfg.keyPath};
+        if (!cfg.embeddedKeyId.empty()) obj["embeddedKeyId"] = JsonValue{cfg.embeddedKeyId};
         obj["keepaliveInterval"] = JsonValue{static_cast<int64_t>(cfg.keepaliveInterval)};
         obj["proxyType"] = JsonValue{cfg.proxyType};
         obj["proxyJump"] = JsonValue{cfg.proxyJump};
@@ -447,19 +628,36 @@ inline bool saveSessionsFile(const std::string& path,
 
     JsonObject root;
     root["sessions"] = JsonValue{std::move(arr)};
+    auto cacheIt = sessionBundleCache().find(path);
+    if (cacheIt != sessionBundleCache().end()) {
+        if (!cacheIt->second.folders.empty()) {
+            root["folders"] = JsonValue{cacheIt->second.folders};
+        }
+        if (!cacheIt->second.workspaces.empty()) {
+            root["workspaces"] = JsonValue{cacheIt->second.workspaces};
+        }
+        if (!passphrase.empty() && !cacheIt->second.keys.empty()) {
+            JsonArray kArr;
+            for (const auto& k : cacheIt->second.keys) kArr.push_back(embeddedKeyToJson(k));
+            root["keys"] = JsonValue{std::move(kArr)};
+        }
+    }
     std::string jsonText = JsonWriter::stringify(JsonValue{std::move(root)}, 2);
 
     std::string finalOut = jsonText;
     if (!passphrase.empty()) {
+        const int kIters = 600000;
         std::vector<uint8_t> salt, iv, tag, cipher;
-        if (!encryptAes256Gcm(jsonText, passphrase, salt, iv, tag, cipher, 100000)) {
+        if (!encryptAes256Gcm(jsonText, passphrase, salt, iv, tag, cipher, kIters)) {
+            secureZero(jsonText);
             return false;
         }
+        secureZero(jsonText);
         JsonObject env;
         env["formatVersion"] = JsonValue{static_cast<int64_t>(3)};
         env["encrypted"] = JsonValue{true};
         env["kdf"] = JsonValue{std::string("PBKDF2-SHA256")};
-        env["iterations"] = JsonValue{static_cast<int64_t>(100000)};
+        env["iterations"] = JsonValue{static_cast<int64_t>(kIters)};
         env["salt"] = JsonValue{base64Encode(salt)};
         env["iv"] = JsonValue{base64Encode(iv)};
         env["tag"] = JsonValue{base64Encode(tag)};
@@ -645,44 +843,7 @@ inline bool saveSavedSessions(const std::string& path,
                               const std::string& passphrase,
                               const std::vector<SessionConfig>& sessions,
                               bool encryptFile) {
-    ensureParentDir(path);
-
-    std::ostringstream plain;
-    plain << "{\n  \"sessions\": [\n";
-    for (size_t i = 0; i < sessions.size(); ++i) {
-        plain << sessionToJsonString(sessions[i], "    ");
-        if (i + 1 < sessions.size()) plain << ",";
-        plain << "\n";
-    }
-    plain << "  ]\n}\n";
-
-    std::string output;
-    if (encryptFile) {
-        std::vector<uint8_t> salt, iv, tag, cipher;
-        if (!encryptAes256Gcm(plain.str(), passphrase, salt, iv, tag, cipher, 100000)) {
-            return false;
-        }
-        std::ostringstream enc;
-        enc << "{\n"
-            << "  \"formatVersion\": 3,\n"
-            << "  \"encrypted\": true,\n"
-            << "  \"kdf\": \"PBKDF2-SHA256\",\n"
-            << "  \"iterations\": 100000,\n"
-            << "  \"salt\": \"" << base64Encode(salt) << "\",\n"
-            << "  \"iv\": \"" << base64Encode(iv) << "\",\n"
-            << "  \"tag\": \"" << base64Encode(tag) << "\",\n"
-            << "  \"ciphertext\": \"" << base64Encode(cipher) << "\"\n"
-            << "}\n";
-        output = enc.str();
-    } else {
-        output = plain.str();
-    }
-
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
-    if (!f.is_open()) return false;
-    f.write(output.data(), static_cast<std::streamsize>(output.size()));
-    f.flush();
-    return f.good();
+    return saveSessionsFile(path, encryptFile ? passphrase : std::string(), sessions);
 }
 
 } // namespace niceterm_cli

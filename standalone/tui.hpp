@@ -54,7 +54,8 @@ inline void drawStatusBar(int rows,
         if (!cfg.username.empty()) left += cfg.username + "@";
         left += cfg.host + ":" + std::to_string(cfg.port);
         if (!cfg.totpSecret.empty()) left += " [2FA]";
-        if (!cfg.keyPath.empty()) left += " [Key]";
+        if (!cfg.embeddedKeyId.empty()) left += " [VaultKey]";
+        else if (!cfg.keyPath.empty()) left += " [Key]";
     } else if (cfg.protocol == "Serial") {
         left += (cfg.portName.empty() ? "UART" : cfg.portName) + " @ " + std::to_string(cfg.baudRate);
     } else {
@@ -642,7 +643,8 @@ inline PickerAction runInteractivePicker(std::vector<SessionConfig>& savedSessio
             std::string target;
             if (s.protocol == "SSH") {
                 if (!s.totpSecret.empty()) badge += "[2FA]";
-                if (!s.keyPath.empty()) badge += "[Key]";
+                if (!s.embeddedKeyId.empty()) badge += "[VaultKey]";
+                else if (!s.keyPath.empty()) badge += "[Key]";
                 target = (s.username.empty() ? std::string() : s.username + "@") + s.host + ":" + std::to_string(s.port);
             } else if (s.protocol == "Serial") {
                 target = (s.portName.empty() ? "auto" : s.portName) + " @ " + std::to_string(s.baudRate);

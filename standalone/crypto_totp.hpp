@@ -4,6 +4,7 @@
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
 #include <openssl/sha.h>
+#include <openssl/crypto.h>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -73,6 +74,116 @@ inline std::vector<uint8_t> defaultMachineKey() {
     return hash;
 }
 
+inline void secureZero(std::string& s) {
+    if (!s.empty()) {
+        OPENSSL_cleanse(&s[0], s.size());
+        s.clear();
+    }
+}
+
+inline void secureZero(std::vector<uint8_t>& v) {
+    if (!v.empty()) {
+        OPENSSL_cleanse(v.data(), v.size());
+        v.clear();
+    }
+}
+
+inline std::vector<uint8_t> deriveScryptKey(const std::string& passphrase,
+                                            const std::vector<uint8_t>& salt) {
+    if (passphrase.empty() || salt.size() != 16) return {};
+    std::vector<uint8_t> key(32);
+    const uint64_t N = 32768;
+    const uint64_t r = 8;
+    const uint64_t p = 1;
+    const uint64_t maxmem = 64ULL * 1024ULL * 1024ULL;
+    if (EVP_PBE_scrypt(passphrase.data(), passphrase.size(),
+                       salt.data(), salt.size(),
+                       N, r, p, maxmem,
+                       key.data(), key.size()) != 1) {
+        secureZero(key);
+        return {};
+    }
+    return key;
+}
+
+inline std::vector<uint8_t> base64Decode(const std::string& b64);
+inline bool decryptAes256GcmWithKey(const std::vector<uint8_t>& key,
+                                    const std::vector<uint8_t>& iv,
+                                    const std::vector<uint8_t>& tag,
+                                    const std::vector<uint8_t>& ciphertext,
+                                    std::string& outPlain) {
+    if (key.size() != 32 || iv.size() != 12 || tag.size() != 16 || ciphertext.empty()) return false;
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) return false;
+    bool ok = false;
+    std::vector<uint8_t> plain(ciphertext.size());
+    int outlen = 0, finlen = 0;
+    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, static_cast<int>(iv.size()), nullptr) == 1 &&
+        EVP_DecryptInit_ex(ctx, nullptr, nullptr, key.data(), iv.data()) == 1 &&
+        EVP_DecryptUpdate(ctx, plain.data(), &outlen, ciphertext.data(), static_cast<int>(ciphertext.size())) == 1 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, static_cast<int>(tag.size()),
+                            const_cast<uint8_t*>(tag.data())) == 1 &&
+        EVP_DecryptFinal_ex(ctx, plain.data() + outlen, &finlen) == 1) {
+        plain.resize(static_cast<size_t>(outlen + finlen));
+        outPlain.assign(reinterpret_cast<const char*>(plain.data()), plain.size());
+        ok = true;
+    }
+    secureZero(plain);
+    EVP_CIPHER_CTX_free(ctx);
+    return ok;
+}
+
+inline std::string encryptVaultSecret(const std::string& plain, const std::string& passphrase) {
+    if (plain.empty() || passphrase.empty()) return "";
+    std::vector<uint8_t> salt(16), iv(12), tag(16);
+    if (RAND_bytes(salt.data(), static_cast<int>(salt.size())) != 1 ||
+        RAND_bytes(iv.data(), static_cast<int>(iv.size())) != 1) {
+        return "";
+    }
+    auto key = deriveScryptKey(passphrase, salt);
+    if (key.empty()) return "";
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) { secureZero(key); return ""; }
+
+    std::vector<uint8_t> cipher(plain.size() + 16);
+    int outlen = 0, finlen = 0;
+    bool ok = (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
+               EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, static_cast<int>(iv.size()), nullptr) == 1 &&
+               EVP_EncryptInit_ex(ctx, nullptr, nullptr, key.data(), iv.data()) == 1 &&
+               EVP_EncryptUpdate(ctx, cipher.data(), &outlen,
+                                 reinterpret_cast<const unsigned char*>(plain.data()),
+                                 static_cast<int>(plain.size())) == 1 &&
+               EVP_EncryptFinal_ex(ctx, cipher.data() + outlen, &finlen) == 1 &&
+               EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, static_cast<int>(tag.size()), tag.data()) == 1);
+    EVP_CIPHER_CTX_free(ctx);
+    secureZero(key);
+    if (!ok) return "";
+    cipher.resize(static_cast<size_t>(outlen + finlen));
+    return "enc:scrypt:" + base64Encode(salt) + ":" + base64Encode(iv) + ":" +
+           base64Encode(tag) + ":" + base64Encode(cipher);
+}
+
+inline bool decryptVaultSecret(const std::string& encodedCipher,
+                               const std::string& passphrase,
+                               std::string& outPlain) {
+    outPlain.clear();
+    if (passphrase.empty() || encodedCipher.rfind("enc:scrypt:", 0) != 0) return false;
+    std::vector<std::string> parts;
+    std::stringstream ss(encodedCipher);
+    std::string item;
+    while (std::getline(ss, item, ':')) parts.push_back(item);
+    if (parts.size() != 6) return false;
+    auto salt = base64Decode(parts[2]);
+    auto iv = base64Decode(parts[3]);
+    auto tag = base64Decode(parts[4]);
+    auto cipher = base64Decode(parts[5]);
+    auto key = deriveScryptKey(passphrase, salt);
+    bool ok = decryptAes256GcmWithKey(key, iv, tag, cipher, outPlain);
+    secureZero(key);
+    return ok;
+}
+
 inline std::vector<uint8_t> deriveAesKey(const std::string& passphrase,
                                          const std::vector<uint8_t>& salt,
                                          int iterations = 100000) {
@@ -87,14 +198,17 @@ inline std::vector<uint8_t> deriveAesKey(const std::string& passphrase,
     }
 
     std::vector<uint8_t> key(32);
-    if (PKCS5_PBKDF2_HMAC(reinterpret_cast<const char*>(secret.data()),
-                          static_cast<int>(secret.size()),
-                          salt.data(),
-                          static_cast<int>(salt.size()),
-                          iterations,
-                          EVP_sha256(),
-                          static_cast<int>(key.size()),
-                          key.data()) != 1) {
+    int ok = PKCS5_PBKDF2_HMAC(reinterpret_cast<const char*>(secret.data()),
+                               static_cast<int>(secret.size()),
+                               salt.data(),
+                               static_cast<int>(salt.size()),
+                               iterations,
+                               EVP_sha256(),
+                               static_cast<int>(key.size()),
+                               key.data());
+    secureZero(secret);
+    if (ok != 1) {
+        secureZero(key);
         return {};
     }
     return key;
@@ -131,6 +245,8 @@ inline bool decryptAes256Gcm(const std::vector<uint8_t>& salt,
         outPlain.assign(reinterpret_cast<const char*>(plain.data()), plain.size());
         ok = true;
     }
+    secureZero(plain);
+    secureZero(key);
     EVP_CIPHER_CTX_free(ctx);
     return ok;
 }

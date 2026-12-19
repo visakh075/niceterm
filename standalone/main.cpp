@@ -130,20 +130,185 @@ int openSerialPort(const SessionConfig& cfg) {
     return fd;
 }
 
-std::vector<std::string> buildSshArgs(const SessionConfig& cfg) {
+inline std::string quoteSshCfgVal(const std::string& v) {
+    if (v.find_first_of(" \t\"") != std::string::npos) {
+        std::string escaped = v;
+        size_t p = 0;
+        while ((p = escaped.find('"', p)) != std::string::npos) {
+            escaped.replace(p, 1, "\\\"");
+            p += 2;
+        }
+        return "\"" + escaped + "\"";
+    }
+    return v;
+}
+
+inline std::string sanitizeSshAlias(const std::string& name, int idx) {
+    std::string out;
+    for (char ch : name) {
+        if (std::isalnum(static_cast<unsigned char>(ch)) || ch == '-' || ch == '_') {
+            out.push_back(ch);
+        } else {
+            out.push_back('_');
+        }
+    }
+    if (out.empty()) out = "jump_" + std::to_string(idx);
+    return out;
+}
+
+bool resolveProxyJumpCli(const SessionConfig& targetCfg,
+                         const std::vector<SessionConfig>& allSessions,
+                         const std::string& sessionsPath,
+                         const std::string& vaultPassphrase,
+                         std::string& outTempConfigPath,
+                         std::string& outJumpArg,
+                         std::vector<std::string>& outTempFiles,
+                         std::string& outError) {
+    outTempConfigPath.clear();
+    outJumpArg.clear();
+    if (targetCfg.proxyType != "ProxyJump" || trimStr(targetCfg.proxyJump).empty()) return true;
+
+    std::vector<std::string> configBlocks;
+    std::vector<std::string> visitedIds;
+    if (!targetCfg.id.empty()) visitedIds.push_back(targetCfg.id);
+    int aliasCounter = 0;
+
+    auto findSessionForHop = [&](const std::string& token) -> const SessionConfig* {
+        std::string lt = toLowerStr(token);
+        for (const auto& s : allSessions) {
+            if (s.protocol == "SSH" && toLowerStr(s.name) == lt) return &s;
+        }
+        for (const auto& s : allSessions) {
+            if (s.protocol != "SSH") continue;
+            std::string uh = s.username.empty() ? s.host : (s.username + "@" + s.host);
+            if (toLowerStr(s.host) == lt || toLowerStr(uh) == lt) return &s;
+        }
+        return nullptr;
+    };
+
+    std::function<bool(const std::string&, std::vector<std::string>&)> resolveHopList =
+        [&](const std::string& rawList, std::vector<std::string>& outHops) -> bool {
+            std::stringstream ss(rawList);
+            std::string rawToken;
+            while (std::getline(ss, rawToken, ',')) {
+                std::string token = trimStr(rawToken);
+                if (token.empty()) continue;
+                const SessionConfig* match = findSessionForHop(token);
+                if (!match) {
+                    outHops.push_back(token);
+                    continue;
+                }
+                if (!match->id.empty() &&
+                    std::find(visitedIds.begin(), visitedIds.end(), match->id) != visitedIds.end()) {
+                    outError = "Cyclic ProxyJump reference detected for session '" + match->name + "'.";
+                    return false;
+                }
+                if (!match->id.empty()) visitedIds.push_back(match->id);
+
+                std::string alias = sanitizeSshAlias(match->name, ++aliasCounter);
+                std::ostringstream blk;
+                blk << "Host " << alias << "\n"
+                    << "    HostName " << match->host << "\n"
+                    << "    Port " << (match->port > 0 ? match->port : 22) << "\n";
+                if (!match->username.empty()) {
+                    blk << "    User " << match->username << "\n";
+                }
+                if (!match->embeddedKeyId.empty()) {
+                    EmbeddedKeyConfig ek = findCachedVaultKey(sessionsPath, match->embeddedKeyId);
+                    std::string tmpKey, matErr;
+                    if (!ek.isValid() || !materializeEmbeddedKey(ek, vaultPassphrase, tmpKey, &matErr)) {
+                        ek.scrubSecrets();
+                        outError = matErr.empty() ? ("Embedded SSH key for jump host '" + match->name + "' not found.") : matErr;
+                        return false;
+                    }
+                    ek.scrubSecrets();
+                    outTempFiles.push_back(tmpKey);
+                    blk << "    IdentityFile " << quoteSshCfgVal(tmpKey) << "\n"
+                        << "    IdentitiesOnly yes\n";
+                } else if (!match->keyPath.empty()) {
+                    blk << "    IdentityFile " << quoteSshCfgVal(match->keyPath) << "\n"
+                        << "    IdentitiesOnly yes\n";
+                }
+                if (match->proxyType == "ProxyJump" && !trimStr(match->proxyJump).empty()) {
+                    std::vector<std::string> nested;
+                    if (!resolveHopList(match->proxyJump, nested)) return false;
+                    if (!nested.empty()) {
+                        blk << "    ProxyJump ";
+                        for (size_t i = 0; i < nested.size(); ++i) {
+                            if (i > 0) blk << ",";
+                            blk << nested[i];
+                        }
+                        blk << "\n";
+                    }
+                } else if (match->proxyType == "ProxyCommand" && !trimStr(match->proxyCommand).empty()) {
+                    blk << "    ProxyCommand " << match->proxyCommand << "\n";
+                }
+                if (match->keepaliveInterval > 0) blk << "    ServerAliveInterval " << match->keepaliveInterval << "\n";
+                if (match->forwardAgent) blk << "    ForwardAgent yes\n";
+                if (match->compression) blk << "    Compression yes\n";
+                configBlocks.push_back(blk.str());
+                outHops.push_back(alias);
+            }
+            return true;
+        };
+
+    std::vector<std::string> finalHops;
+    if (!resolveHopList(targetCfg.proxyJump, finalHops)) return false;
+    for (size_t i = 0; i < finalHops.size(); ++i) {
+        if (i > 0) outJumpArg += ",";
+        outJumpArg += finalHops[i];
+    }
+
+    if (!configBlocks.empty()) {
+        std::ostringstream cfgContent;
+        cfgContent << "# Ephemeral NiceTerm CLI ProxyJump configuration\n";
+        for (const auto& b : configBlocks) cfgContent << b << "\n";
+        if (!targetCfg.customConfigFile.empty()) {
+            cfgContent << "Include " << quoteSshCfgVal(targetCfg.customConfigFile) << "\n";
+        }
+        if (!writeSecureTempFile("niceterm_cli_sshcfg", cfgContent.str(), outTempConfigPath)) {
+            outError = "Failed to write temporary ProxyJump SSH config.";
+            return false;
+        }
+        outTempFiles.push_back(outTempConfigPath);
+    }
+    return true;
+}
+
+std::vector<std::string> buildSshArgs(const SessionConfig& cfg,
+                                      const std::vector<SessionConfig>& allSessions,
+                                      const std::string& sessionsPath,
+                                      const std::string& vaultPassphrase,
+                                      std::vector<std::string>& outTempFiles,
+                                      std::string& outKeyPassphrase,
+                                      std::string& outError) {
     std::vector<std::string> args;
     args.push_back(cfg.sshBinary.empty() ? "ssh" : cfg.sshBinary);
     args.push_back("-tt");
-    if (!cfg.customConfigFile.empty()) {
-        args.push_back("-F");
-        args.push_back(cfg.customConfigFile);
-    }
     if (cfg.proxyType == "ProxyJump" && !cfg.proxyJump.empty()) {
+        std::string tmpCfg, jumpArg;
+        if (!resolveProxyJumpCli(cfg, allSessions, sessionsPath, vaultPassphrase,
+                                 tmpCfg, jumpArg, outTempFiles, outError)) {
+            return {};
+        }
+        if (!tmpCfg.empty()) {
+            args.push_back("-F");
+            args.push_back(tmpCfg);
+        } else if (!cfg.customConfigFile.empty()) {
+            args.push_back("-F");
+            args.push_back(cfg.customConfigFile);
+        }
         args.push_back("-J");
-        args.push_back(cfg.proxyJump);
-    } else if (cfg.proxyType == "ProxyCommand" && !cfg.proxyCommand.empty()) {
-        args.push_back("-o");
-        args.push_back("ProxyCommand=" + cfg.proxyCommand);
+        args.push_back(jumpArg);
+    } else {
+        if (!cfg.customConfigFile.empty()) {
+            args.push_back("-F");
+            args.push_back(cfg.customConfigFile);
+        }
+        if (cfg.proxyType == "ProxyCommand" && !cfg.proxyCommand.empty()) {
+            args.push_back("-o");
+            args.push_back("ProxyCommand=" + cfg.proxyCommand);
+        }
     }
     if (cfg.forwardAgent) args.push_back("-A");
     if (cfg.compression) args.push_back("-C");
@@ -171,7 +336,22 @@ std::vector<std::string> buildSshArgs(const SessionConfig& cfg) {
         args.push_back("-p");
         args.push_back(std::to_string(cfg.port));
     }
-    if (!cfg.keyPath.empty()) {
+    if (!cfg.embeddedKeyId.empty()) {
+        EmbeddedKeyConfig ek = findCachedVaultKey(sessionsPath, cfg.embeddedKeyId);
+        std::string tmpKey, matErr;
+        if (!ek.isValid() || !materializeEmbeddedKey(ek, vaultPassphrase, tmpKey, &matErr)) {
+            ek.scrubSecrets();
+            outError = matErr.empty() ? "Embedded SSH key not found in vault." : matErr;
+            return {};
+        }
+        outKeyPassphrase = ek.keyPassphrase;
+        ek.scrubSecrets();
+        outTempFiles.push_back(tmpKey);
+        args.push_back("-i");
+        args.push_back(tmpKey);
+        args.push_back("-o");
+        args.push_back("IdentitiesOnly=yes");
+    } else if (!cfg.keyPath.empty()) {
         args.push_back("-i");
         args.push_back(cfg.keyPath);
     }
@@ -325,7 +505,11 @@ LogMode parseLogModeStr(const std::string& m) {
     return LogMode::Plain;
 }
 
-void checkAndAutoRespondAuth(const std::string& chunk, const SessionConfig& cfg, int fd, bool& authActive) {
+void checkAndAutoRespondAuth(const std::string& chunk,
+                             const SessionConfig& cfg,
+                             const std::string& keyPassphrase,
+                             int fd,
+                             bool& authActive) {
     if (!authActive) return;
 
     std::string clean = SessionLogger::stripAnsi(chunk);
@@ -351,11 +535,23 @@ void checkAndAutoRespondAuth(const std::string& chunk, const SessionConfig& cfg,
             }
         }
     }
+    if (!keyPassphrase.empty() &&
+        clean.find("passphrase") != std::string::npos &&
+        std::regex_search(clean, passRe)) {
+        if (now - lastPassTime >= 5) {
+            lastPassTime = now;
+            std::string kp = keyPassphrase + "\r";
+            writeAll(fd, kp.data(), kp.size());
+            secureZero(kp);
+            return;
+        }
+    }
     if (!cfg.password.empty() && std::regex_search(clean, passRe)) {
         if (now - lastPassTime >= 5) {
             lastPassTime = now;
             std::string pw = cfg.password + "\r";
             writeAll(fd, pw.data(), pw.size());
+            secureZero(pw);
         }
     }
 }
@@ -574,11 +770,11 @@ int main(int argc, char* argv[]) {
     }
 
     SessionConfig cfg;
+    std::vector<SessionConfig> allSavedSessions;
     if (hasSession) {
-        std::vector<SessionConfig> sessions;
-        if (!loadSessionsHelper(sessions, false)) return 1;
+        if (!loadSessionsHelper(allSavedSessions, false)) return 1;
         bool found = false;
-        for (const auto& s : sessions) {
+        for (const auto& s : allSavedSessions) {
             if (s.id == sessionArg || toLowerStr(s.name) == toLowerStr(sessionArg)) {
                 cfg = s;
                 found = true;
@@ -610,11 +806,10 @@ int main(int argc, char* argv[]) {
         cfg.name = "Local Shell";
     } else {
         // Interactive arrow-key TUI session picker using NiceTerm's sessions.json
-        std::vector<SessionConfig> candidates;
-        if (!loadSessionsHelper(candidates, true)) {
+        if (!loadSessionsHelper(allSavedSessions, true)) {
             return 1;
         }
-        if (runInteractivePicker(candidates, activeSessionsPath, activePassphrase, activeEncrypted, cfg) == PickerAction::Quit) {
+        if (runInteractivePicker(allSavedSessions, activeSessionsPath, activePassphrase, activeEncrypted, cfg) == PickerAction::Quit) {
             return 0;
         }
     }
@@ -647,10 +842,19 @@ int main(int argc, char* argv[]) {
     const bool useStatusBar = isatty(STDOUT_FILENO) && rows >= 4;
     const int ptyRows = useStatusBar ? (rows - 1) : rows;
 
+    std::vector<std::string> tempFilesToClean;
+    std::string activeKeyPassphrase;
+    auto cleanupTemps = [&]() {
+        for (const auto& f : tempFilesToClean) cleanupSecureTempFile(f);
+        tempFilesToClean.clear();
+        secureZero(activeKeyPassphrase);
+    };
+
     if (cfg.protocol == "Serial") {
         backendFd = openSerialPort(cfg);
         if (backendFd < 0) {
             std::cerr << "Failed to open UART/Serial port: " << cfg.portName << "\n";
+            cleanupTemps();
             return 1;
         }
     } else if (cfg.protocol == "Local") {
@@ -659,13 +863,21 @@ int main(int argc, char* argv[]) {
         childPid = spawnPtyCommand(args, ptyRows, cols, backendFd);
         isPty = true;
     } else {
-        auto args = buildSshArgs(cfg);
+        std::string sshErr;
+        auto args = buildSshArgs(cfg, allSavedSessions, activeSessionsPath, activePassphrase,
+                                 tempFilesToClean, activeKeyPassphrase, sshErr);
+        if (args.empty()) {
+            std::cerr << (sshErr.empty() ? "Failed to prepare SSH session." : sshErr) << "\n";
+            cleanupTemps();
+            return 1;
+        }
         childPid = spawnPtyCommand(args, ptyRows, cols, backendFd);
         isPty = true;
     }
 
     if (backendFd < 0 || (isPty && childPid < 0)) {
         std::cerr << "Failed to start session.\n";
+        cleanupTemps();
         return 1;
     }
 
@@ -809,7 +1021,7 @@ int main(int argc, char* argv[]) {
                     if (authActive && (std::time(nullptr) - sessionStartTime > 30)) {
                         authActive = false;
                     }
-                    checkAndAutoRespondAuth(chunk, cfg, backendFd, authActive);
+                    checkAndAutoRespondAuth(chunk, cfg, activeKeyPassphrase, backendFd, authActive);
                 }
             } else if (n == 0 || (fds[backendIdx].revents & (POLLHUP | POLLERR))) {
                 running = false;
@@ -829,5 +1041,6 @@ int main(int argc, char* argv[]) {
         int status = 0;
         waitpid(childPid, &status, WNOHANG);
     }
+    cleanupTemps();
     return 0;
 }

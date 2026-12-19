@@ -132,6 +132,51 @@ int main() {
     assert(decrypted[0].autoLog == true);
     std::remove(tmpEncSessions.c_str());
 
+    // 4. Test scrypt vault secret encryption, EmbeddedKeyConfig preservation, and 0600 materialization
+    const std::string vaultPass = "StandaloneVaultPass!2026";
+    const std::string samplePem = "-----BEGIN OPENSSH PRIVATE KEY-----\nSTANDALONE_KEY\n-----END OPENSSH PRIVATE KEY-----";
+    std::string encKey = encryptVaultSecret(samplePem, vaultPass);
+    assert(encKey.rfind("enc:scrypt:", 0) == 0);
+    std::string decKey;
+    assert(decryptVaultSecret(encKey, vaultPass, decKey));
+    assert(decKey == samplePem);
+    assert(!decryptVaultSecret(encKey, "WrongPass", decKey));
+
+    EmbeddedKeyConfig ek;
+    ek.id = "vault-key-1";
+    ek.name = "Portable Ed25519";
+    ek.keyType = "OpenSSH";
+    ek.encryptedPrivateKey = encKey;
+    ek.keyPassphrase = "key-unlock-pass";
+
+    std::string tmpKeyPath;
+    assert(materializeEmbeddedKey(ek, vaultPass, tmpKeyPath));
+    struct stat kst {};
+    assert(stat(tmpKeyPath.c_str(), &kst) == 0);
+    assert((kst.st_mode & 0777) == 0600);
+    cleanupSecureTempFile(tmpKeyPath);
+    assert(stat(tmpKeyPath.c_str(), &kst) != 0);
+
+    // Verify embeddedKeyId & cached keys/workspaces preservation across save/load
+    SessionConfig vaultSess;
+    vaultSess.id = "sess-vault-1";
+    vaultSess.name = "Vault Host";
+    vaultSess.protocol = "SSH";
+    vaultSess.host = "vault.example.com";
+    vaultSess.embeddedKeyId = ek.id;
+    const std::string tmpVaultFile = "/tmp/niceterm_cli_vault_bundle.json";
+    SessionBundleExtras extras;
+    extras.keys.push_back(ek);
+    sessionBundleCache()[tmpVaultFile] = extras;
+    assert(saveSavedSessions(tmpVaultFile, vaultPass, {vaultSess}, true));
+
+    std::vector<SessionConfig> loadedVaultSessions;
+    assert(loadSavedSessions(tmpVaultFile, vaultPass, loadedVaultSessions));
+    assert(loadedVaultSessions.size() == 1);
+    assert(loadedVaultSessions[0].embeddedKeyId == ek.id);
+    assert(getCachedVaultKeys(tmpVaultFile).size() == 1);
+    std::remove(tmpVaultFile.c_str());
+
     std::cout << "All zero-Qt standalone tests passed.\n";
     return 0;
 }
