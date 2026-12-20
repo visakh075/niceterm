@@ -124,6 +124,9 @@ target_link_libraries(niceterm_core PUBLIC
     OpenSSL::Crypto
     OpenSSL::SSL
 )
+if(WIN32)
+    target_link_libraries(niceterm_core PUBLIC advapi32)
+endif()
 
 # Executables
 qtapp_add_gui_executable(niceterm SOURCES src/main.cpp LINKS niceterm_core)

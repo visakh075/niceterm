@@ -6,6 +6,12 @@
 #include <QFileInfo>
 #include <QDir>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <aclapi.h>
+#include <vector>
+#endif
+
 namespace NiceTerm {
 
 EmbeddedKeyMaterializer::EmbeddedKeyMaterializer(QObject* parent)
@@ -76,6 +82,40 @@ bool EmbeddedKeyMaterializer::materialize(const EmbeddedKeyConfig& keyConfig,
     }
 
     QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#ifdef Q_OS_WIN
+    {
+        HANDLE token = nullptr;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+            DWORD len = 0;
+            GetTokenInformation(token, TokenUser, nullptr, 0, &len);
+            if (len > 0) {
+                std::vector<BYTE> buf(len);
+                if (GetTokenInformation(token, TokenUser, buf.data(), len, &len)) {
+                    auto* tu = reinterpret_cast<TOKEN_USER*>(buf.data());
+                    EXPLICIT_ACCESSW ea {};
+                    ea.grfAccessPermissions = GENERIC_READ | GENERIC_WRITE | DELETE;
+                    ea.grfAccessMode = SET_ACCESS;
+                    ea.grfInheritance = NO_INHERITANCE;
+                    ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+                    ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
+                    ea.Trustee.ptstrName = reinterpret_cast<LPWSTR>(tu->User.Sid);
+
+                    PACL newDacl = nullptr;
+                    if (SetEntriesInAclW(1, &ea, nullptr, &newDacl) == ERROR_SUCCESS && newDacl) {
+                        std::wstring nativePath = QDir::toNativeSeparators(path).toStdWString();
+                        SetNamedSecurityInfoW(
+                            const_cast<LPWSTR>(nativePath.c_str()),
+                            SE_FILE_OBJECT,
+                            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                            nullptr, nullptr, newDacl, nullptr);
+                        LocalFree(newDacl);
+                    }
+                }
+            }
+            CloseHandle(token);
+        }
+    }
+#endif
     m_tempKeyPath = path;
     return true;
 }
