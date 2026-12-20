@@ -296,6 +296,10 @@ bool AppConfig::resolveLogAppend(bool sessionLogAppend) const {
 
 QString AppConfig::detectSystemSsh() {
 #ifdef Q_OS_WIN
+    QString progFilesSsh = "C:\\Program Files\\OpenSSH\\ssh.exe";
+    if (QFileInfo::exists(progFilesSsh)) {
+        return progFilesSsh;
+    }
     QString winSsh = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
     if (QFileInfo::exists(winSsh)) {
         return winSsh;
@@ -503,6 +507,43 @@ QString AppConfig::resolveAskpassBinary(const QString& sessionOverride) const {
         return sessionOverride.trimmed();
     }
     return detectAskpass();
+}
+
+void AppConfig::appendPortableToolsToPath(QProcessEnvironment& env) {
+    QStringList extraDirs;
+    auto addDir = [&](const QString& d) {
+        if (d.isEmpty()) return;
+        QString native = QDir::toNativeSeparators(QDir::cleanPath(d));
+        if (!extraDirs.contains(native) && QFileInfo::exists(native)) {
+            extraDirs.append(native);
+        }
+    };
+
+    const QString pDir = portableDirectory();
+    if (!pDir.isEmpty()) {
+        addDir(pDir);
+        addDir(pDir + "/bin");
+    }
+    if (QCoreApplication::instance()) {
+        const QString appDir = QCoreApplication::applicationDirPath();
+        addDir(appDir);
+        addDir(appDir + "/bin");
+    }
+    if (extraDirs.isEmpty()) return;
+
+    const QChar sep = QDir::listSeparator();
+    const QString key = env.contains("PATH") ? QStringLiteral("PATH")
+                      : (env.contains("Path") ? QStringLiteral("Path") : QStringLiteral("PATH"));
+    QString cur = env.value(key);
+    for (const QString& dir : extraDirs) {
+        if (!cur.split(sep, Qt::SkipEmptyParts).contains(dir, Qt::CaseInsensitive)) {
+            if (!cur.isEmpty() && !cur.endsWith(sep)) {
+                cur.append(sep);
+            }
+            cur.append(dir);
+        }
+    }
+    env.insert(key, cur);
 }
 
 } // namespace NiceTerm

@@ -59,6 +59,7 @@ private:
     QStringList m_activeLocalForwards;
     QStringList m_activeRemoteForwards;
     QStringList m_activeDynamicForwards;
+    QString m_recentOutputBuffer;
 };
 
 } // namespace NiceTerm

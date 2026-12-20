@@ -396,6 +396,14 @@ pid_t spawnPtyCommand(const std::vector<std::string>& argvVec, int rows, int col
     if (pid == 0) {
         setenv("TERM", "xterm-256color", 1);
         setenv("COLORTERM", "truecolor", 1);
+        std::string extraPathDir = portableDataDir();
+        if (extraPathDir.empty()) extraPathDir = executableDir();
+        if (!extraPathDir.empty()) {
+            const char* curPath = std::getenv("PATH");
+            std::string newPath = (curPath && curPath[0]) ? std::string(curPath) + ":" : "";
+            newPath += extraPathDir + ":" + extraPathDir + "/bin";
+            setenv("PATH", newPath.c_str(), 1);
+        }
         std::vector<char*> cargs;
         cargs.reserve(argvVec.size() + 1);
         for (const auto& s : argvVec) cargs.push_back(const_cast<char*>(s.c_str()));

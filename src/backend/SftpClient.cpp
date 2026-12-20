@@ -447,6 +447,7 @@ QProcess* SftpClient::launchSftpBatch(const QStringList& commands, QString& outE
     args << target;
 
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    AppConfig::appendPortableToolsToPath(env);
     QString askpassPath = AppConfig::instance().resolveAskpassBinary();
     if (!askpassPath.isEmpty() && QFileInfo::exists(askpassPath)) {
         env.insert("SSH_ASKPASS", QDir::toNativeSeparators(askpassPath));

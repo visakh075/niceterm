@@ -221,9 +221,12 @@ void SshBackend::connectSession(const SessionConfig& config) {
         proxyInfo = QString(" [via ProxyCommand]");
     }
 
-    qInfo().noquote() << QString("[SshBackend] Connecting '%1' (%2) | ProxyJump=%3 | Command: %4 %5")
+    m_recentOutputBuffer.clear();
+
+    qInfo().noquote() << QString("[SshBackend] Connecting '%1' (%2) | Mode=%3 | ProxyJump=%4 | Command: %5 %6")
                              .arg(m_config.name,
                                   target,
+                                  m_useGlobalConfig ? AppConfig::instance().sshBinaryMode : QStringLiteral("Direct"),
                                   m_proxyJumpResolver && !m_proxyJumpResolver->resolvedJumpArg().isEmpty()
                                       ? m_proxyJumpResolver->resolvedJumpArg()
                                       : QString("(none)"),
@@ -257,6 +260,7 @@ void SshBackend::connectSession(const SessionConfig& config) {
 
     // Configure SSH_ASKPASS environment so OpenSSH routes password & 2FA prompts into NiceTerm
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    AppConfig::appendPortableToolsToPath(env);
     QString askpassPath = !m_askpassBinary.isEmpty()
         ? m_askpassBinary
         : (m_useGlobalConfig ? AppConfig::instance().resolveAskpassBinary() : QString());
@@ -356,6 +360,15 @@ QString SshBackend::statusString() const {
 
 void SshBackend::onPtyReadyRead(const QByteArray& data) {
     if (!data.isEmpty()) {
+        if (!m_authTimer.isValid() || m_authTimer.elapsed() < 30000) {
+            const QString clean = SessionLogger::stripAnsiCodes(QString::fromUtf8(data));
+            if (!clean.isEmpty()) {
+                m_recentOutputBuffer.append(clean);
+                if (m_recentOutputBuffer.size() > 4096) {
+                    m_recentOutputBuffer = m_recentOutputBuffer.right(4096);
+                }
+            }
+        }
         emit dataReceived(data);
         checkAuthPrompt(QString::fromUtf8(data));
     }
@@ -401,6 +414,11 @@ void SshBackend::onPtyFinished(int exitCode) {
     if (m_proxyJumpResolver) {
         m_proxyJumpResolver->cleanup();
     }
+    if (exitCode != 0 && !m_recentOutputBuffer.trimmed().isEmpty()) {
+        qWarning().noquote() << QString("[SshBackend] Failure details for '%1': %2")
+                                    .arg(m_config.name, m_recentOutputBuffer.trimmed());
+    }
+    m_recentOutputBuffer.clear();
     qInfo().noquote() << QString("[SshBackend] Disconnected '%1' (exit code %2)").arg(m_config.name).arg(exitCode);
     emit disconnected(QString("SSH process exited (code %1)").arg(exitCode));
 }
