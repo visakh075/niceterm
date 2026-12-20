@@ -448,8 +448,10 @@ QProcess* SftpClient::launchSftpBatch(const QStringList& commands, QString& outE
 
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     QString askpassPath = AppConfig::instance().resolveAskpassBinary();
-    env.insert("SSH_ASKPASS", askpassPath);
-    env.insert("SSH_ASKPASS_REQUIRE", "force");
+    if (!askpassPath.isEmpty() && QFileInfo::exists(askpassPath)) {
+        env.insert("SSH_ASKPASS", QDir::toNativeSeparators(askpassPath));
+        env.insert("SSH_ASKPASS_REQUIRE", "force");
+    }
 
     env.insert("NICETERM_SSH_HOST", m_config.host);
     env.insert("NICETERM_SSH_USER", m_config.username);

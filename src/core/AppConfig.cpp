@@ -458,19 +458,19 @@ QString AppConfig::detectAskpass() {
     // 1. Next to the main executable
     QString path = appDir + "/" + name;
     if (QFileInfo::exists(path)) {
-        return QFileInfo(path).canonicalFilePath();
+        return QDir::toNativeSeparators(QFileInfo(path).canonicalFilePath());
     }
 
     // 2. In ../bin (FHS or staged layout)
     path = appDir + "/../bin/" + name;
     if (QFileInfo::exists(path)) {
-        return QFileInfo(path).canonicalFilePath();
+        return QDir::toNativeSeparators(QFileInfo(path).canonicalFilePath());
     }
 
     // 3. In ./bin
     path = appDir + "/bin/" + name;
     if (QFileInfo::exists(path)) {
-        return QFileInfo(path).canonicalFilePath();
+        return QDir::toNativeSeparators(QFileInfo(path).canonicalFilePath());
     }
 
     // 4. In build/development trees
@@ -485,17 +485,17 @@ QString AppConfig::detectAskpass() {
     };
     for (const auto& c : candidates) {
         if (QFileInfo::exists(c)) {
-            return QFileInfo(c).canonicalFilePath();
+            return QDir::toNativeSeparators(QFileInfo(c).canonicalFilePath());
         }
     }
 
     // 5. Look in PATH
     QString found = QStandardPaths::findExecutable(name);
     if (!found.isEmpty()) {
-        return found;
+        return QDir::toNativeSeparators(found);
     }
 
-    return appDir + "/" + name;
+    return QString();
 }
 
 QString AppConfig::resolveAskpassBinary(const QString& sessionOverride) const {

@@ -260,14 +260,13 @@ void SshBackend::connectSession(const SessionConfig& config) {
     QString askpassPath = !m_askpassBinary.isEmpty()
         ? m_askpassBinary
         : (m_useGlobalConfig ? AppConfig::instance().resolveAskpassBinary() : QString());
-    if (!askpassPath.isEmpty()) {
-        env.insert("SSH_ASKPASS", askpassPath);
-    }
-
-    // Force SSH_ASKPASS when saved password or 2FA secret is available
-    bool hasSavedCredentials = !m_config.password.isEmpty() || !m_config.totpSecret.isEmpty() || !effectiveKeyPassphrase.isEmpty();
-    if (hasSavedCredentials) {
-        env.insert("SSH_ASKPASS_REQUIRE", "force");
+    if (!askpassPath.isEmpty() && QFileInfo::exists(askpassPath)) {
+        env.insert("SSH_ASKPASS", QDir::toNativeSeparators(askpassPath));
+        // Force SSH_ASKPASS when saved password or 2FA secret is available
+        bool hasSavedCredentials = !m_config.password.isEmpty() || !m_config.totpSecret.isEmpty() || !effectiveKeyPassphrase.isEmpty();
+        if (hasSavedCredentials) {
+            env.insert("SSH_ASKPASS_REQUIRE", "force");
+        }
     }
     env.insert("NICETERM_SSH_HOST", m_config.host);
     env.insert("NICETERM_SSH_USER", m_config.username);
