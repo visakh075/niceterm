@@ -115,6 +115,41 @@ private slots:
         QCOMPARE(loaded.font.terminalFontFamily, QString("JetBrainsMono Nerd Font"));
         QCOMPARE(loaded.font.terminalFontSize, 13);
     }
+
+    void testPortablePathDiscovery() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString pDir = tempDir.path();
+
+        qputenv("NICETERM_PORTABLE_DIR", pDir.toUtf8());
+        QVERIFY(AppConfig::isPortableMode());
+        QCOMPARE(AppConfig::portableDirectory(), QDir::cleanPath(pDir));
+        QCOMPARE(AppConfig::defaultDirectory(), QDir::cleanPath(pDir));
+        QCOMPARE(AppConfig::defaultAppConfigPath(), QDir::cleanPath(pDir) + "/app_config.json");
+        QCOMPARE(AppConfig::defaultSessionsPath(), QDir::cleanPath(pDir) + "/sessions.json");
+
+        // Relative paths inside portable app_config.json resolve relative to app_config.json dir
+        AppConfig cfg;
+        cfg.sessionConfigPath = "usb_sessions.json";
+        cfg.logging.defaultLogDirectory = "usb_logs";
+        QVERIFY(cfg.save(AppConfig::defaultAppConfigPath()));
+
+        AppConfig loaded;
+        QVERIFY(loaded.load(AppConfig::defaultAppConfigPath()));
+        QCOMPARE(loaded.sessionConfigPath, QDir::cleanPath(pDir) + "/usb_sessions.json");
+        QCOMPARE(loaded.logging.defaultLogDirectory, QDir::cleanPath(pDir) + "/usb_logs");
+
+        qunsetenv("NICETERM_PORTABLE_DIR");
+
+        // AppImage portable detection via APPIMAGE env var
+        QFile marker(pDir + "/sessions.json");
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+        qputenv("APPIMAGE", (pDir + "/NiceTerm-x86_64.AppImage").toUtf8());
+        QVERIFY(AppConfig::isPortableMode());
+        QCOMPARE(AppConfig::portableDirectory(), QDir::cleanPath(pDir));
+        qunsetenv("APPIMAGE");
+    }
 };
 
 QTEST_MAIN(TestAppConfig)

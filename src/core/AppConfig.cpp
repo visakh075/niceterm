@@ -18,7 +18,58 @@ AppConfig& AppConfig::instance() {
     return inst;
 }
 
+QString AppConfig::portableDirectory() {
+    const QString envDir = qEnvironmentVariable("NICETERM_PORTABLE_DIR").trimmed();
+    if (!envDir.isEmpty()) {
+        return QDir::cleanPath(envDir);
+    }
+
+    auto hasPortableMarker = [](const QString& dir) -> bool {
+        if (dir.isEmpty()) return false;
+        static const char* const kMarkers[] = {
+            "portable",
+            ".portable",
+            "niceterm.portable",
+            "app_config.json",
+            "sessions.json",
+            "theme.json"
+        };
+        for (const char* marker : kMarkers) {
+            if (QFileInfo::exists(dir + "/" + QLatin1String(marker))) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    const QString appImagePath = qEnvironmentVariable("APPIMAGE").trimmed();
+    if (!appImagePath.isEmpty()) {
+        const QString appImageDir = QDir::cleanPath(QFileInfo(appImagePath).absolutePath());
+        if (hasPortableMarker(appImageDir)) {
+            return appImageDir;
+        }
+    }
+
+    if (!QCoreApplication::instance()) {
+        return QString();
+    }
+    const QString appDir = QDir::cleanPath(QCoreApplication::applicationDirPath());
+    if (hasPortableMarker(appDir)) {
+        return appDir;
+    }
+    return QString();
+}
+
+bool AppConfig::isPortableMode() {
+    return !portableDirectory().isEmpty();
+}
+
 QString AppConfig::defaultDirectory() {
+    QString portableDir = portableDirectory();
+    if (!portableDir.isEmpty()) {
+        QDir().mkpath(portableDir);
+        return portableDir;
+    }
     QString dir = QDir::homePath() + "/.niceterm";
     if (!QDir().mkpath(dir)) {
         QString xdg = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
@@ -72,11 +123,13 @@ bool AppConfig::load(const QString& filePath) {
     if (!file.exists()) {
         initDefaults();
 
-        // Check if legacy sessions.json exists in ~/.config/niceterm/
-        QString legacyDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-        QString legacySessions = legacyDir + "/sessions.json";
-        if (QFile::exists(legacySessions) && !QFile::exists(sessionConfigPath)) {
-            QFile::copy(legacySessions, sessionConfigPath);
+        // Check if legacy sessions.json exists in ~/.config/niceterm/ (skip in portable mode)
+        if (!isPortableMode()) {
+            QString legacyDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+            QString legacySessions = legacyDir + "/sessions.json";
+            if (QFile::exists(legacySessions) && !QFile::exists(sessionConfigPath)) {
+                QFile::copy(legacySessions, sessionConfigPath);
+            }
         }
 
         save(targetPath);
@@ -112,11 +165,19 @@ bool AppConfig::load(const QString& filePath) {
         customSshPath = root["customSshPath"].toString();
     }
 
-    if (root.contains("sessionConfigPath") && root["sessionConfigPath"].isString()) {
-        QString sPath = root["sessionConfigPath"].toString().trimmed();
-        if (sPath.startsWith("~/")) {
-            sPath = QDir::homePath() + sPath.mid(1);
+    const QString baseDir = QFileInfo(targetPath).absolutePath();
+    auto resolveConfigPath = [&](QString p) -> QString {
+        p = p.trimmed();
+        if (p.startsWith("~/")) {
+            p = QDir::homePath() + p.mid(1);
+        } else if (!p.isEmpty() && QFileInfo(p).isRelative()) {
+            p = QDir::cleanPath(baseDir + "/" + p);
         }
+        return p;
+    };
+
+    if (root.contains("sessionConfigPath") && root["sessionConfigPath"].isString()) {
+        QString sPath = resolveConfigPath(root["sessionConfigPath"].toString());
         if (!sPath.isEmpty()) {
             sessionConfigPath = sPath;
         }
@@ -133,10 +194,7 @@ bool AppConfig::load(const QString& filePath) {
     if (root.contains("logging") && root["logging"].isObject()) {
         QJsonObject lObj = root["logging"].toObject();
         if (lObj.contains("defaultLogDirectory")) {
-            QString lDir = lObj["defaultLogDirectory"].toString().trimmed();
-            if (lDir.startsWith("~/")) {
-                lDir = QDir::homePath() + lDir.mid(1);
-            }
+            QString lDir = resolveConfigPath(lObj["defaultLogDirectory"].toString());
             if (!lDir.isEmpty()) {
                 logging.defaultLogDirectory = lDir;
             }
@@ -238,6 +296,10 @@ bool AppConfig::resolveLogAppend(bool sessionLogAppend) const {
 
 QString AppConfig::detectSystemSsh() {
 #ifdef Q_OS_WIN
+    QString progFilesSsh = "C:\\Program Files\\OpenSSH\\ssh.exe";
+    if (QFileInfo::exists(progFilesSsh)) {
+        return progFilesSsh;
+    }
     QString winSsh = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
     if (QFileInfo::exists(winSsh)) {
         return winSsh;
@@ -400,19 +462,19 @@ QString AppConfig::detectAskpass() {
     // 1. Next to the main executable
     QString path = appDir + "/" + name;
     if (QFileInfo::exists(path)) {
-        return QFileInfo(path).canonicalFilePath();
+        return QDir::toNativeSeparators(QFileInfo(path).canonicalFilePath());
     }
 
     // 2. In ../bin (FHS or staged layout)
     path = appDir + "/../bin/" + name;
     if (QFileInfo::exists(path)) {
-        return QFileInfo(path).canonicalFilePath();
+        return QDir::toNativeSeparators(QFileInfo(path).canonicalFilePath());
     }
 
     // 3. In ./bin
     path = appDir + "/bin/" + name;
     if (QFileInfo::exists(path)) {
-        return QFileInfo(path).canonicalFilePath();
+        return QDir::toNativeSeparators(QFileInfo(path).canonicalFilePath());
     }
 
     // 4. In build/development trees
@@ -427,17 +489,17 @@ QString AppConfig::detectAskpass() {
     };
     for (const auto& c : candidates) {
         if (QFileInfo::exists(c)) {
-            return QFileInfo(c).canonicalFilePath();
+            return QDir::toNativeSeparators(QFileInfo(c).canonicalFilePath());
         }
     }
 
     // 5. Look in PATH
     QString found = QStandardPaths::findExecutable(name);
     if (!found.isEmpty()) {
-        return found;
+        return QDir::toNativeSeparators(found);
     }
 
-    return appDir + "/" + name;
+    return QString();
 }
 
 QString AppConfig::resolveAskpassBinary(const QString& sessionOverride) const {
@@ -445,6 +507,43 @@ QString AppConfig::resolveAskpassBinary(const QString& sessionOverride) const {
         return sessionOverride.trimmed();
     }
     return detectAskpass();
+}
+
+void AppConfig::appendPortableToolsToPath(QProcessEnvironment& env) {
+    QStringList extraDirs;
+    auto addDir = [&](const QString& d) {
+        if (d.isEmpty()) return;
+        QString native = QDir::toNativeSeparators(QDir::cleanPath(d));
+        if (!extraDirs.contains(native) && QFileInfo::exists(native)) {
+            extraDirs.append(native);
+        }
+    };
+
+    const QString pDir = portableDirectory();
+    if (!pDir.isEmpty()) {
+        addDir(pDir);
+        addDir(pDir + "/bin");
+    }
+    if (QCoreApplication::instance()) {
+        const QString appDir = QCoreApplication::applicationDirPath();
+        addDir(appDir);
+        addDir(appDir + "/bin");
+    }
+    if (extraDirs.isEmpty()) return;
+
+    const QChar sep = QDir::listSeparator();
+    const QString key = env.contains("PATH") ? QStringLiteral("PATH")
+                      : (env.contains("Path") ? QStringLiteral("Path") : QStringLiteral("PATH"));
+    QString cur = env.value(key);
+    for (const QString& dir : extraDirs) {
+        if (!cur.split(sep, Qt::SkipEmptyParts).contains(dir, Qt::CaseInsensitive)) {
+            if (!cur.isEmpty() && !cur.endsWith(sep)) {
+                cur.append(sep);
+            }
+            cur.append(dir);
+        }
+    }
+    env.insert(key, cur);
 }
 
 } // namespace NiceTerm

@@ -392,7 +392,102 @@ inline std::string readFileString(const std::string& path) {
     return oss.str();
 }
 
+inline std::string executableDir() {
+    char buf[4096];
+    ssize_t len = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (len > 0) {
+        buf[len] = '\0';
+        std::string full(buf);
+        size_t pos = full.find_last_of('/');
+        if (pos != std::string::npos) {
+            return pos == 0 ? "/" : full.substr(0, pos);
+        }
+    }
+    return "";
+}
+
+inline std::string portableDataDir() {
+    const char* envDir = std::getenv("NICETERM_PORTABLE_DIR");
+    if (envDir && envDir[0] != '\0') {
+        std::string d(envDir);
+        while (d.size() > 1 && (d.back() == '/' || d.back() == '\\')) d.pop_back();
+        return d;
+    }
+
+    auto hasPortableMarker = [](const std::string& dir) -> bool {
+        if (dir.empty()) return false;
+        static const char* const kMarkers[] = {
+            "portable",
+            ".portable",
+            "niceterm.portable",
+            "app_config.json",
+            "sessions.json",
+            "theme.json"
+        };
+        struct stat st {};
+        for (const char* marker : kMarkers) {
+            std::string p = dir + "/" + marker;
+            if (stat(p.c_str(), &st) == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    const char* appImage = std::getenv("APPIMAGE");
+    if (appImage && appImage[0] != '\0') {
+        std::string full(appImage);
+        size_t pos = full.find_last_of('/');
+        if (pos != std::string::npos) {
+            std::string appImageDir = (pos == 0) ? "/" : full.substr(0, pos);
+            if (hasPortableMarker(appImageDir)) {
+                return appImageDir;
+            }
+        }
+    }
+
+    std::string exeDir = executableDir();
+    if (hasPortableMarker(exeDir)) {
+        return exeDir;
+    }
+    return "";
+}
+
+inline std::string resolveRelativeToDir(const std::string& baseDir, const std::string& p) {
+    if (p.empty()) return p;
+    if (p[0] == '/' || p[0] == '\\') return p;
+    if (p.size() >= 2 && p[0] == '~' && (p[1] == '/' || p[1] == '\\')) {
+        const char* home = std::getenv("HOME");
+        std::string homeStr = (home && home[0]) ? std::string(home) : ".";
+        return homeStr + p.substr(1);
+    }
+    return baseDir + "/" + p;
+}
+
+inline std::string defaultNiceTermAppConfigPath() {
+    std::string pDir = portableDataDir();
+    if (!pDir.empty()) {
+        return pDir + "/app_config.json";
+    }
+    const char* home = std::getenv("HOME");
+    std::string homeStr = home ? std::string(home) : ".";
+    return homeStr + "/.niceterm/app_config.json";
+}
+
 inline std::string defaultNiceTermSessionsPath() {
+    std::string pDir = portableDataDir();
+    if (!pDir.empty()) {
+        std::string appCfgContent = readFileString(pDir + "/app_config.json");
+        if (!appCfgContent.empty()) {
+            JsonValue doc;
+            if (JsonParser::parse(appCfgContent, doc) && doc.contains("sessionConfigPath")) {
+                std::string custom = trimStr(doc.get("sessionConfigPath").asString());
+                if (!custom.empty()) return resolveRelativeToDir(pDir, custom);
+            }
+        }
+        return pDir + "/sessions.json";
+    }
+
     const char* home = std::getenv("HOME");
     std::string homeStr = home ? std::string(home) : ".";
     std::string niceDir = homeStr + "/.niceterm";
@@ -401,8 +496,8 @@ inline std::string defaultNiceTermSessionsPath() {
     if (!appCfgContent.empty()) {
         JsonValue doc;
         if (JsonParser::parse(appCfgContent, doc) && doc.contains("sessionConfigPath")) {
-            std::string custom = doc.get("sessionConfigPath").asString();
-            if (!custom.empty()) return custom;
+            std::string custom = trimStr(doc.get("sessionConfigPath").asString());
+            if (!custom.empty()) return resolveRelativeToDir(niceDir, custom);
         }
     }
 
@@ -700,9 +795,7 @@ inline bool saveSessionsFile(const std::string& path,
 }
 
 inline void saveAppConfigSessionsPath(const std::string& sessionsPath) {
-    const char* home = std::getenv("HOME");
-    std::string niceDir = (home ? std::string(home) : ".") + "/.niceterm";
-    std::string appCfgPath = niceDir + "/app_config.json";
+    std::string appCfgPath = defaultNiceTermAppConfigPath();
     ensureParentDir(appCfgPath);
 
     JsonValue doc;

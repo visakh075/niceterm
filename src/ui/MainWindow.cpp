@@ -640,18 +640,20 @@ void MainWindow::applyThemePreset(ThemePreset preset) {
 }
 
 void MainWindow::applyCurrentTheme() {
-    if (qApp) {
-        qApp->setFont(Theme::defaultGuiFont());
-        qApp->setPalette(Theme::buildPalette());
-        QFont tipFont = Theme::defaultGuiFont();
-        tipFont.setPointSize(qMax(8, tipFont.pointSize() > 0 ? tipFont.pointSize() - 1 : 9));
-        QToolTip::setFont(tipFont);
-    }
     QString qss = Theme::getDarkStyleSheet();
     if (qApp) {
         if (!styleSheet().isEmpty()) {
             setStyleSheet(QString());
         }
+        // Detach active QStyleSheetStyle before mutating application font/palette in Qt 6
+        if (!qApp->styleSheet().isEmpty()) {
+            qApp->setStyleSheet(QString());
+        }
+        qApp->setFont(Theme::defaultGuiFont());
+        qApp->setPalette(Theme::buildPalette());
+        QFont tipFont = Theme::defaultGuiFont();
+        tipFont.setPointSize(qMax(8, tipFont.pointSize() > 0 ? tipFont.pointSize() - 1 : 9));
+        QToolTip::setFont(tipFont);
         qApp->setStyleSheet(qss);
     } else {
         setStyleSheet(qss);

@@ -512,6 +512,77 @@ private slots:
         QVERIFY(cm2.folders().contains("Hardware/Networking/Switches"));
         QCOMPARE(cm2.getSession("s1").folder, QString("Hardware/Networking/Switches"));
     }
+
+    void testSessionAndFolderReorderingPersistence() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QString filePath = tempDir.path() + "/reorder.json";
+
+        ConfigManager cm;
+        QVERIFY(cm.createNewSessionFile(filePath, ""));
+
+        // Clear default samples by removing them
+        for (const auto& s : cm.sessions()) cm.removeSession(s.id);
+        for (const auto& f : cm.folders()) cm.removeFolder(f);
+
+        cm.addFolder("Alpha");
+        cm.addFolder("Alpha/Sub1");
+        cm.addFolder("Alpha/Sub2");
+        cm.addFolder("Beta");
+        cm.addFolder("Gamma");
+
+        SessionConfig a1; a1.id = "a1"; a1.name = "A1"; a1.folder = "Alpha"; cm.addSession(a1);
+        SessionConfig a2; a2.id = "a2"; a2.name = "A2"; a2.folder = "Alpha"; cm.addSession(a2);
+        SessionConfig a3; a3.id = "a3"; a3.name = "A3"; a3.folder = "Alpha"; cm.addSession(a3);
+        SessionConfig b1; b1.id = "b1"; b1.name = "B1"; b1.folder = "Beta"; cm.addSession(b1);
+
+        // 1. Step move session up/down within Alpha
+        QVERIFY(!cm.moveSessionStep("a1", -1)); // already at top
+        QVERIFY(!cm.moveSessionStep("a3", 1));  // already at bottom
+        QVERIFY(cm.moveSessionStep("a3", -1)); // Alpha: a1, a3, a2
+        QVERIFY(cm.moveSessionStep("a1", 1));  // Alpha: a3, a1, a2
+
+        auto alphaSessions = cm.sessionsInFolder("Alpha");
+        QCOMPARE(alphaSessions.size(), 3);
+        QCOMPARE(alphaSessions[0].id, QString("a3"));
+        QCOMPARE(alphaSessions[1].id, QString("a1"));
+        QCOMPARE(alphaSessions[2].id, QString("a2"));
+
+        // 2. Move b1 into Alpha before a1
+        QVERIFY(cm.moveSessionTo("b1", "Alpha", "a1", true));
+        alphaSessions = cm.sessionsInFolder("Alpha");
+        QCOMPARE(alphaSessions.size(), 4);
+        QCOMPARE(alphaSessions[0].id, QString("a3"));
+        QCOMPARE(alphaSessions[1].id, QString("b1"));
+        QCOMPARE(alphaSessions[2].id, QString("a1"));
+        QCOMPARE(alphaSessions[3].id, QString("a2"));
+
+        // 3. Step move folders at root and subfolder level
+        QVERIFY(!cm.moveFolderStep("Alpha", -1)); // already first
+        QVERIFY(cm.moveFolderStep("Alpha", 1));   // Beta, Alpha (with Sub1, Sub2), Gamma
+        QCOMPARE(cm.siblingFolders("Alpha"), QStringList({"Beta", "Alpha", "Gamma"}));
+
+        QVERIFY(cm.moveFolderStep("Alpha/Sub2", -1)); // Alpha/Sub2 before Alpha/Sub1
+        QCOMPARE(cm.siblingFolders("Alpha/Sub2"), QStringList({"Alpha/Sub2", "Alpha/Sub1"}));
+
+        // 4. Move Gamma into Alpha before Alpha/Sub2
+        QVERIFY(cm.moveFolderTo("Gamma", "Alpha", "Alpha/Sub2", true));
+        QCOMPARE(cm.siblingFolders("Alpha/Gamma"), QStringList({"Alpha/Gamma", "Alpha/Sub2", "Alpha/Sub1"}));
+
+        // 5. Verify full persistence across reload
+        ConfigManager cm2;
+        QVERIFY(cm2.load(filePath));
+
+        auto reloadedAlpha = cm2.sessionsInFolder("Alpha");
+        QCOMPARE(reloadedAlpha.size(), 4);
+        QCOMPARE(reloadedAlpha[0].id, QString("a3"));
+        QCOMPARE(reloadedAlpha[1].id, QString("b1"));
+        QCOMPARE(reloadedAlpha[2].id, QString("a1"));
+        QCOMPARE(reloadedAlpha[3].id, QString("a2"));
+
+        QCOMPARE(cm2.siblingFolders("Alpha"), QStringList({"Beta", "Alpha"}));
+        QCOMPARE(cm2.siblingFolders("Alpha/Gamma"), QStringList({"Alpha/Gamma", "Alpha/Sub2", "Alpha/Sub1"}));
+    }
 };
 
 QTEST_MAIN(TestConfig)

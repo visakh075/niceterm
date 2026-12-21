@@ -4,6 +4,7 @@
 #include <QString>
 #include <QObject>
 #include <QDir>
+#include <QProcessEnvironment>
 
 namespace NiceTerm {
 
@@ -29,6 +30,8 @@ public:
     explicit AppConfig(QObject* parent = nullptr);
     static AppConfig& instance();
 
+    static bool isPortableMode();
+    static QString portableDirectory();
     static QString defaultDirectory();
     static QString defaultAppConfigPath();
     static QString defaultSessionsPath();
@@ -59,6 +62,7 @@ public:
 
     static QString detectAskpass();
     QString resolveAskpassBinary(const QString& sessionOverride = QString()) const;
+    static void appendPortableToolsToPath(QProcessEnvironment& env);
 
     // Priority resolution helpers: session-specific configs take precedence if set
     QString resolveLogDirectory(const QString& sessionDir = QString()) const;

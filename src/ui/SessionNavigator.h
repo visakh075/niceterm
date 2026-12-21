@@ -24,8 +24,10 @@ public:
     explicit SessionTreeWidget(QWidget* parent = nullptr);
 
 signals:
-    void sessionDropped(const QString& sessionId, const QString& targetFolder);
-    void folderDropped(const QString& folderPath, const QString& targetFolder);
+    void sessionDropped(const QString& sessionId, const QString& targetFolder,
+                        const QString& anchorSessionId, bool insertBefore);
+    void folderDropped(const QString& folderPath, const QString& targetFolder,
+                       const QString& anchorFolderPath, bool insertBefore);
 
 protected:
     void startDrag(Qt::DropActions supportedActions) override;
@@ -69,12 +71,16 @@ private slots:
     void onAddFolderTriggered(const QString& parentFolder = QString());
     void onRenameSelected();
     void onMoveSelected();
+    void onMoveUpSelected();
+    void onMoveDownSelected();
     void onEditSelected();
     void onDuplicateSelected();
     void onDeleteSelected();
 
-    void onSessionDropped(const QString& sessionId, const QString& targetFolder);
-    void onFolderDropped(const QString& folderPath, const QString& targetFolder);
+    void onSessionDropped(const QString& sessionId, const QString& targetFolder,
+                          const QString& anchorSessionId, bool insertBefore);
+    void onFolderDropped(const QString& folderPath, const QString& targetFolder,
+                         const QString& anchorFolderPath, bool insertBefore);
 
 private:
     void setupUi();

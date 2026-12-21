@@ -15,8 +15,14 @@ steps:
     commands:
       - apt-get update && apt-get install -y --no-install-recommends
           build-essential cmake ninja-build git python3 python3-minimal pkg-config
-          libssl-dev qt6-base-dev qt6-base-dev-tools qt6-svg-dev qt6-serialport-dev
-          qt6-tools-dev libqt6core5compat6-dev xvfb desktop-file-utils
+          libssl-dev qt6-base-dev qt6-base-dev-tools qt6-svg-dev qt6-svg-plugins
+          qt6-serialport-dev qt6-tools-dev libqt6core5compat6-dev xvfb desktop-file-utils
+          curl ca-certificates file
+      - curl -fsSL -o /usr/local/bin/linuxdeploy
+          https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+      - curl -fsSL -o /usr/local/bin/linuxdeploy-plugin-qt
+          https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+      - chmod +x /usr/local/bin/linuxdeploy /usr/local/bin/linuxdeploy-plugin-qt
       - python3 buildkit/scripts/qtbuild.py build --preset linux-release
       - python3 buildkit/scripts/qtbuild.py test --preset linux-release
       - python3 buildkit/scripts/qtbuild.py package --preset linux-release

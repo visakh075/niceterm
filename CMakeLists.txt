@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.23)
-project(niceterm VERSION 2.3.0 LANGUAGES CXX)
+project(niceterm VERSION 2.5.0 LANGUAGES CXX)
 
 # Include qt-buildkit modules
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/buildkit/cmake")
@@ -124,6 +124,9 @@ target_link_libraries(niceterm_core PUBLIC
     OpenSSL::Crypto
     OpenSSL::SSL
 )
+if(WIN32)
+    target_link_libraries(niceterm_core PUBLIC advapi32)
+endif()
 
 # Executables
 qtapp_add_gui_executable(niceterm SOURCES src/main.cpp LINKS niceterm_core)

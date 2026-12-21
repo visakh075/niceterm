@@ -41,6 +41,9 @@ public:
     void removeSession(const QString& sessionId);
     bool renameSession(const QString& sessionId, const QString& newName);
     bool moveSession(const QString& sessionId, const QString& targetFolder);
+    bool moveSessionTo(const QString& sessionId, const QString& targetFolder,
+                       const QString& anchorSessionId = QString(), bool insertBefore = false);
+    bool moveSessionStep(const QString& sessionId, int direction);
     SessionConfig getSession(const QString& sessionId) const;
     bool hasSession(const QString& sessionId) const;
     QList<SessionConfig> sessions() const;
@@ -50,6 +53,10 @@ public:
     void addFolder(const QString& folderPath);
     void removeFolder(const QString& folderPath);
     bool renameFolder(const QString& oldFolderPath, const QString& newFolderPath);
+    bool moveFolderTo(const QString& folderPath, const QString& targetParentFolder,
+                      const QString& anchorFolderPath = QString(), bool insertBefore = false);
+    bool moveFolderStep(const QString& folderPath, int direction);
+    QStringList siblingFolders(const QString& folderPath) const;
     QStringList folders() const;
 
     QString defaultStoragePath() const;
@@ -73,9 +80,11 @@ signals:
     void sessionAdded(const SessionConfig& session);
     void sessionUpdated(const SessionConfig& session);
     void sessionRemoved(const QString& sessionId);
+    void sessionsReordered();
     void folderAdded(const QString& folderPath);
     void folderRemoved(const QString& folderPath);
     void folderRenamed(const QString& oldFolderPath, const QString& newFolderPath);
+    void foldersReordered();
     void workspacesChanged();
     void embeddedKeysChanged();
     void configLoaded();

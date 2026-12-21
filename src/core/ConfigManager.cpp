@@ -11,6 +11,22 @@
 
 namespace NiceTerm {
 
+namespace {
+
+QString normalizeFolderPath(const QString& path) {
+    QString clean = path.trimmed();
+    while (clean.startsWith('/')) clean.remove(0, 1);
+    while (clean.endsWith('/')) clean.chop(1);
+    return clean;
+}
+
+QString parentFolderPath(const QString& folderPath) {
+    int lastSlash = folderPath.lastIndexOf('/');
+    return (lastSlash != -1) ? folderPath.left(lastSlash) : QString();
+}
+
+} // namespace
+
 ConfigManager::ConfigManager(QObject* parent) : QObject(parent) {
     m_currentFilePath = defaultStoragePath();
 }
@@ -418,9 +434,7 @@ bool ConfigManager::renameSession(const QString& sessionId, const QString& newNa
 }
 
 bool ConfigManager::moveSession(const QString& sessionId, const QString& targetFolder) {
-    QString cleanFolder = targetFolder.trimmed();
-    while (cleanFolder.startsWith('/')) cleanFolder.remove(0, 1);
-    while (cleanFolder.endsWith('/')) cleanFolder.chop(1);
+    QString cleanFolder = normalizeFolderPath(targetFolder);
 
     for (int i = 0; i < m_sessions.size(); ++i) {
         if (m_sessions[i].id == sessionId) {
@@ -435,6 +449,111 @@ bool ConfigManager::moveSession(const QString& sessionId, const QString& targetF
         }
     }
     return false;
+}
+
+bool ConfigManager::moveSessionTo(const QString& sessionId, const QString& targetFolder,
+                                  const QString& anchorSessionId, bool insertBefore) {
+    QString cleanFolder = normalizeFolderPath(targetFolder);
+
+    int srcIdx = -1;
+    for (int i = 0; i < m_sessions.size(); ++i) {
+        if (m_sessions[i].id == sessionId) {
+            srcIdx = i;
+            break;
+        }
+    }
+    if (srcIdx == -1) return false;
+
+    QString effectiveAnchor = (anchorSessionId == sessionId) ? QString() : anchorSessionId;
+    SessionConfig moved = m_sessions[srcIdx];
+    bool folderChanged = (moved.folder != cleanFolder);
+    moved.folder = cleanFolder;
+
+    QList<SessionConfig> next = m_sessions;
+    next.removeAt(srcIdx);
+
+    int targetIdx = next.size();
+    if (!effectiveAnchor.isEmpty()) {
+        int anchorIdx = -1;
+        for (int i = 0; i < next.size(); ++i) {
+            if (next[i].id == effectiveAnchor) {
+                anchorIdx = i;
+                break;
+            }
+        }
+        if (anchorIdx != -1) {
+            targetIdx = insertBefore ? anchorIdx : (anchorIdx + 1);
+        } else if (!folderChanged) {
+            targetIdx = srcIdx;
+        }
+    } else if (insertBefore) {
+        for (int i = 0; i < next.size(); ++i) {
+            if (next[i].folder == cleanFolder) {
+                targetIdx = i;
+                break;
+            }
+        }
+    } else if (!folderChanged) {
+        targetIdx = srcIdx;
+    }
+
+    next.insert(targetIdx, moved);
+
+    bool orderChanged = (next.size() != m_sessions.size());
+    if (!orderChanged) {
+        for (int i = 0; i < next.size(); ++i) {
+            if (next[i].id != m_sessions[i].id) {
+                orderChanged = true;
+                break;
+            }
+        }
+    }
+
+    bool folderAddedNow = (!cleanFolder.isEmpty() && !m_folders.contains(cleanFolder));
+    if (!folderChanged && !orderChanged && !folderAddedNow) {
+        return true;
+    }
+
+    if (folderAddedNow) {
+        m_folders.append(cleanFolder);
+    }
+    m_sessions = next;
+    save();
+    emit sessionsReordered();
+    return true;
+}
+
+bool ConfigManager::moveSessionStep(const QString& sessionId, int direction) {
+    if (direction == 0) return false;
+
+    int srcIdx = -1;
+    for (int i = 0; i < m_sessions.size(); ++i) {
+        if (m_sessions[i].id == sessionId) {
+            srcIdx = i;
+            break;
+        }
+    }
+    if (srcIdx == -1) return false;
+
+    const QString folder = m_sessions[srcIdx].folder;
+    QList<int> sameFolderIndices;
+    int posInFolder = -1;
+    for (int i = 0; i < m_sessions.size(); ++i) {
+        if (m_sessions[i].folder == folder) {
+            if (i == srcIdx) posInFolder = sameFolderIndices.size();
+            sameFolderIndices.append(i);
+        }
+    }
+
+    if (direction < 0) {
+        if (posInFolder <= 0) return false;
+        const QString anchorId = m_sessions[sameFolderIndices[posInFolder - 1]].id;
+        return moveSessionTo(sessionId, folder, anchorId, true);
+    } else {
+        if (posInFolder < 0 || posInFolder + 1 >= sameFolderIndices.size()) return false;
+        const QString anchorId = m_sessions[sameFolderIndices[posInFolder + 1]].id;
+        return moveSessionTo(sessionId, folder, anchorId, false);
+    }
 }
 
 SessionConfig ConfigManager::getSession(const QString& sessionId) const {
@@ -568,6 +687,142 @@ bool ConfigManager::renameFolder(const QString& oldFolderPath, const QString& ne
     save();
     emit folderRenamed(oldClean, newClean);
     return true;
+}
+
+QStringList ConfigManager::siblingFolders(const QString& folderPath) const {
+    QString clean = normalizeFolderPath(folderPath);
+    QString parent = parentFolderPath(clean);
+    QStringList siblings;
+    for (const auto& f : m_folders) {
+        if (parentFolderPath(f) == parent && !siblings.contains(f)) {
+            siblings.append(f);
+        }
+    }
+    return siblings;
+}
+
+bool ConfigManager::moveFolderTo(const QString& folderPath, const QString& targetParentFolder,
+                                 const QString& anchorFolderPath, bool insertBefore) {
+    QString cleanFolder = normalizeFolderPath(folderPath);
+    QString cleanParent = normalizeFolderPath(targetParentFolder);
+    QString cleanAnchor = normalizeFolderPath(anchorFolderPath);
+
+    if (cleanFolder.isEmpty() || !m_folders.contains(cleanFolder)) {
+        return false;
+    }
+
+    // Cycle check: cannot move a folder into itself or its own descendant
+    if (cleanParent == cleanFolder || cleanParent.startsWith(cleanFolder + "/")) {
+        return false;
+    }
+
+    if (cleanAnchor == cleanFolder || cleanAnchor.startsWith(cleanFolder + "/")) {
+        cleanAnchor.clear();
+    }
+
+    QString folderName = cleanFolder.split('/', Qt::SkipEmptyParts).last();
+    QString newPath = cleanParent.isEmpty() ? folderName : (cleanParent + "/" + folderName);
+    bool pathChanged = (newPath != cleanFolder);
+
+    if (pathChanged && m_folders.contains(newPath)) {
+        return false;
+    }
+
+    QStringList nextFolders = m_folders;
+    QList<SessionConfig> nextSessions = m_sessions;
+
+    if (pathChanged) {
+        QString oldPrefix = cleanFolder + "/";
+        for (int i = 0; i < nextFolders.size(); ++i) {
+            if (nextFolders[i] == cleanFolder) {
+                nextFolders[i] = newPath;
+            } else if (nextFolders[i].startsWith(oldPrefix)) {
+                nextFolders[i] = newPath + nextFolders[i].mid(cleanFolder.length());
+            }
+        }
+        nextFolders.removeDuplicates();
+
+        QStringList parts = newPath.split('/', Qt::SkipEmptyParts);
+        QString curPath;
+        for (int i = 0; i < parts.size() - 1; ++i) {
+            curPath = curPath.isEmpty() ? parts[i] : (curPath + "/" + parts[i]);
+            if (!nextFolders.contains(curPath)) {
+                nextFolders.append(curPath);
+            }
+        }
+
+        for (int i = 0; i < nextSessions.size(); ++i) {
+            if (nextSessions[i].folder == cleanFolder) {
+                nextSessions[i].folder = newPath;
+            } else if (nextSessions[i].folder.startsWith(oldPrefix)) {
+                nextSessions[i].folder = newPath + nextSessions[i].folder.mid(cleanFolder.length());
+            }
+        }
+    }
+
+    if (!cleanAnchor.isEmpty() && nextFolders.contains(cleanAnchor)) {
+        QString newPrefix = newPath + "/";
+        QStringList movedBlock;
+        QStringList remaining;
+        movedBlock.reserve(nextFolders.size());
+        remaining.reserve(nextFolders.size());
+
+        for (const auto& f : nextFolders) {
+            if (f == newPath || f.startsWith(newPrefix)) {
+                movedBlock.append(f);
+            } else {
+                remaining.append(f);
+            }
+        }
+
+        int anchorIdx = remaining.indexOf(cleanAnchor);
+        if (anchorIdx != -1) {
+            int insertIdx = anchorIdx;
+            if (!insertBefore) {
+                insertIdx = anchorIdx + 1;
+                QString anchorPrefix = cleanAnchor + "/";
+                while (insertIdx < remaining.size() && remaining[insertIdx].startsWith(anchorPrefix)) {
+                    ++insertIdx;
+                }
+            }
+            for (int i = 0; i < movedBlock.size(); ++i) {
+                remaining.insert(insertIdx + i, movedBlock[i]);
+            }
+            nextFolders = remaining;
+        }
+    }
+
+    if (!pathChanged && nextFolders == m_folders) {
+        return true;
+    }
+
+    m_folders = nextFolders;
+    m_sessions = nextSessions;
+    save();
+
+    if (pathChanged) {
+        emit folderRenamed(cleanFolder, newPath);
+    } else {
+        emit foldersReordered();
+    }
+    return true;
+}
+
+bool ConfigManager::moveFolderStep(const QString& folderPath, int direction) {
+    if (direction == 0) return false;
+    QString clean = normalizeFolderPath(folderPath);
+    QString parent = parentFolderPath(clean);
+    QStringList siblings = siblingFolders(clean);
+    int pos = siblings.indexOf(clean);
+    if (pos == -1) return false;
+
+    if (direction < 0) {
+        if (pos <= 0) return false;
+        return moveFolderTo(clean, parent, siblings[pos - 1], true);
+    } else {
+        if (pos + 1 >= siblings.size()) return false;
+        return moveFolderTo(clean, parent, siblings[pos + 1], false);
+    }
 }
 
 QStringList ConfigManager::folders() const {
