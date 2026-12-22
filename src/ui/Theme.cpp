@@ -1009,6 +1009,7 @@ QString Theme::getDarkStyleSheet() {
             font-size: 11px;
             font-weight: 500;
             min-height: 18px;
+            qproperty-iconSize: 14px 14px;
         }
         QPushButton:hover {
             background-color: %borderSubtle%;

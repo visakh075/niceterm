@@ -68,8 +68,7 @@ void AuthPromptDialog::setupUi() {
     // Optional Quick Fill button from TOTP Secret
     if (!m_config.totpSecret.isEmpty() && m_isTwoFactor) {
         auto totpLayout = new QHBoxLayout();
-        m_totpBtn = new QPushButton(IconHelper::lockIcon(), "Fill with Generated Code", this);
-        m_totpBtn->setIcon(IconHelper::sshIcon());
+        m_totpBtn = new QPushButton(IconHelper::lockIcon(QColor("#ffffff")), "Fill with Generated Code", this);
         m_totpBtn->setStyleSheet(Theme::authDialogTotpButtonStyle());
         connect(m_totpBtn, &QPushButton::clicked, this, &AuthPromptDialog::onUseTotpClicked);
         totpLayout->addWidget(m_totpBtn);
@@ -84,8 +83,14 @@ void AuthPromptDialog::setupUi() {
 
     // Dialog Button Box
     auto btnBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    btnBox->button(QDialogButtonBox::Ok)->setText("Submit");
-    btnBox->button(QDialogButtonBox::Ok)->setStyleSheet(Theme::authDialogOkButtonStyle());
+    if (auto okBtn = btnBox->button(QDialogButtonBox::Ok)) {
+        okBtn->setText("Submit");
+        okBtn->setIcon(IconHelper::checkIcon(QColor("#ffffff")));
+        okBtn->setStyleSheet(Theme::authDialogOkButtonStyle());
+    }
+    if (auto cancelBtn = btnBox->button(QDialogButtonBox::Cancel)) {
+        cancelBtn->setIcon(IconHelper::closeIcon());
+    }
     connect(btnBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(btnBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(m_codeEdit, &QLineEdit::returnPressed, this, &QDialog::accept);

@@ -62,7 +62,6 @@ void SessionSetupDialog::setupUi() {
     auto openGroup = new QGroupBox("Option 1: Open an Existing Session File", this);
     auto openLayout = new QVBoxLayout(openGroup);
     auto openBtn = new QPushButton(IconHelper::folderOpenIcon(), "Browse && Open Existing Session File...", openGroup);
-    openBtn->setIcon(IconHelper::folderIcon());
     openBtn->setStyleSheet(QString("padding: 8px 16px; font-weight: bold;"));
     connect(openBtn, &QPushButton::clicked, this, &SessionSetupDialog::onOpenExistingClicked);
     openLayout->addWidget(openBtn);

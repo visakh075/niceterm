@@ -491,6 +491,7 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
     m_pauseResumeBtn = new QToolButton(tab);
     m_pauseResumeBtn->setIcon(IconHelper::createIcon(
         R"(<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>)"));
+    m_pauseResumeBtn->setIconSize(QSize(14, 14));
     m_pauseResumeBtn->setText("Pause");
     m_pauseResumeBtn->setToolTip("Pause / Resume Transfer Queue");
     m_pauseResumeBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -501,6 +502,7 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
     // Retry Failed Button
     m_retryFailedBtn = new QToolButton(tab);
     m_retryFailedBtn->setIcon(IconHelper::refreshIcon());
+    m_retryFailedBtn->setIconSize(QSize(14, 14));
     m_retryFailedBtn->setText("Retry");
     m_retryFailedBtn->setToolTip("Retry Failed Transfers");
     m_retryFailedBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -511,6 +513,7 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
     // Clear Completed Button
     m_clearTransfersBtn = new QToolButton(tab);
     m_clearTransfersBtn->setIcon(IconHelper::trashIcon());
+    m_clearTransfersBtn->setIconSize(QSize(14, 14));
     m_clearTransfersBtn->setText("Clear");
     m_clearTransfersBtn->setToolTip("Clear Completed / Cancelled Transfers");
     m_clearTransfersBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -521,6 +524,7 @@ QWidget* SftpBrowserWidget::createTransfersTab() {
     // Cancel Active Button
     m_cancelTransfersBtn = new QToolButton(tab);
     m_cancelTransfersBtn->setIcon(IconHelper::closeIcon());
+    m_cancelTransfersBtn->setIconSize(QSize(14, 14));
     m_cancelTransfersBtn->setText("Cancel");
     m_cancelTransfersBtn->setToolTip("Cancel Active Transfers");
     m_cancelTransfersBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);

@@ -74,7 +74,7 @@ void AppLogWidget::setupUi() {
 
     m_refreshBtn = new QPushButton(IconHelper::refreshIcon(), "Refresh", this);
     m_clearBtn = new QPushButton(IconHelper::trashIcon(), "Clear View", this);
-    m_copyBtn = new QPushButton(IconHelper::fileIcon(), "Copy", this);
+    m_copyBtn = new QPushButton(IconHelper::duplicateIcon(), "Copy", this);
     m_openFolderBtn = new QPushButton(IconHelper::folderOpenIcon(), "Log Folder", this);
 
     connect(m_refreshBtn, &QPushButton::clicked, this, [this]() {

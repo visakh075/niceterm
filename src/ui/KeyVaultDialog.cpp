@@ -334,8 +334,8 @@ void KeyVaultDialog::onViewClicked() {
     layout->addWidget(editor, 1);
 
     auto btnRow = new QHBoxLayout();
-    auto copyBtn = new QPushButton("Copy to Clipboard", &dlg);
-    auto closeBtn = new QPushButton("Close", &dlg);
+    auto copyBtn = new QPushButton(IconHelper::duplicateIcon(), "Copy to Clipboard", &dlg);
+    auto closeBtn = new QPushButton(IconHelper::closeIcon(), "Close", &dlg);
     connect(copyBtn, &QPushButton::clicked, &dlg, [&plainKey]() {
         QGuiApplication::clipboard()->setText(plainKey);
     });
@@ -370,6 +370,7 @@ void KeyVaultDialog::onPassphraseClicked() {
 
     auto btnBox = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dlg);
     auto removeBtn = btnBox->addButton("Remove Passphrase", QDialogButtonBox::DestructiveRole);
+    removeBtn->setIcon(IconHelper::trashIcon());
     connect(removeBtn, &QPushButton::clicked, &dlg, [&passEdit, &dlg]() {
         passEdit->clear();
         dlg.accept();

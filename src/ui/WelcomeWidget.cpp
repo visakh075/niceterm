@@ -271,7 +271,9 @@ QWidget* WelcomeWidget::createSavedSessionsSection() {
     headerLayout->addStretch(1);
 
     m_newSessionBtn = new QToolButton(section);
-    m_newSessionBtn->setText("+ New Session");
+    m_newSessionBtn->setText("New Session");
+    m_newSessionBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_newSessionBtn->setIconSize(QSize(12, 12));
     m_newSessionBtn->setCursor(Qt::PointingHandCursor);
     connect(m_newSessionBtn, &QToolButton::clicked, this, &WelcomeWidget::newSessionDialogRequested);
     headerLayout->addWidget(m_newSessionBtn);
@@ -426,6 +428,7 @@ void WelcomeWidget::applyTheme() {
         m_sessionCountLabel->setStyleSheet(QString("background: transparent; font-size: %1px; color: %2;").arg(basePx).arg(c.textDim));
     }
     if (m_newSessionBtn) {
+        m_newSessionBtn->setIcon(IconHelper::plusIcon(QColor(c.accentBlue)));
         QColor hoverBg(c.accentBlue);
         hoverBg.setAlpha(25);
         m_newSessionBtn->setStyleSheet(QString(
@@ -602,7 +605,7 @@ QWidget* WelcomeWidget::createWorkspaceCard(const WorkspaceConfig& ws) {
 
     layout->addLayout(infoLayout, 1);
 
-    auto openBtn = new QPushButton(IconHelper::layoutIcon(), "Open", card);
+    auto openBtn = new QPushButton(IconHelper::layoutIcon(QColor("#ffffff")), "Open", card);
     openBtn->setCursor(Qt::PointingHandCursor);
     openBtn->setStyleSheet(QString(
         "QPushButton {"
@@ -791,7 +794,7 @@ QWidget* WelcomeWidget::createSessionCard(const SessionConfig& config) {
             "  color: %2;"
             "  border: 1px solid %3;"
             "  border-radius: %7;"
-            "  padding: 4px 10px;"
+            "  padding: 5px 12px;"
             "  font-size: %8px;"
             "}"
             "QPushButton:hover {"

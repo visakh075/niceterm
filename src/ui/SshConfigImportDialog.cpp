@@ -107,10 +107,11 @@ void SshConfigImportDialog::setupUi() {
     // Dialog Button Box
     auto btnBox = new QDialogButtonBox(this);
     m_importBtn = btnBox->addButton("Import Selected", QDialogButtonBox::AcceptRole);
-    m_importBtn->setIcon(IconHelper::sshIcon());
+    m_importBtn->setIcon(IconHelper::sshIcon(QColor("#ffffff")));
     m_importBtn->setStyleSheet(Theme::authDialogOkButtonStyle());
 
     auto cancelBtn = btnBox->addButton(QDialogButtonBox::Cancel);
+    cancelBtn->setIcon(IconHelper::closeIcon());
     connect(btnBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(btnBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     mainLayout->addWidget(btnBox);
